@@ -1,0 +1,221 @@
+# DMS — Database Design
+
+> Deliverables 3 (ERD & relationships) and 4 (schema). The full, validated schema is
+> [`prisma/schema.prisma`](../prisma/schema.prisma) (validated with Prisma 7.10.1 — 63 tables; migrations in `prisma/migrations`).
+
+## 1. Data-type conventions
+
+| Kind | PostgreSQL type | Why |
+|---|---|---|
+| Money (BDT) | `NUMERIC(18,2)` | exact; up to ৳ 9,999,999,999,999,999.99 |
+| Unit cost / purchase rate | `NUMERIC(18,4)` | weighted average needs sub-paisa precision; rounded to 2 dp only when it becomes a journal amount |
+| Quantity | `NUMERIC(18,3)` | kg / litre units; `units.allowDecimal` blocks fractions for pcs |
+| VAT / commission rate | `NUMERIC(5,2)` / `NUMERIC(18,4)` | |
+| Business dates | `DATE` | invoice date has no time-zone ambiguity; "today" computed in Asia/Dhaka |
+| Audit timestamps | `TIMESTAMP(3)` stored UTC | displayed Asia/Dhaka |
+| IDs | cuid text PK | human numbers (`INV-2627-000123`) are separate unique columns |
+
+## 2. ERD (core financial & stock relationships)
+
+```mermaid
+erDiagram
+  ROLES ||--o{ USERS : has
+  ROLES ||--o{ ROLE_PERMISSIONS : grants
+  PERMISSIONS ||--o{ ROLE_PERMISSIONS : in
+  USERS ||--o{ SESSIONS : opens
+  USERS ||--o| EMPLOYEES : "is"
+  EMPLOYEES ||--o| SALES_REPRESENTATIVES : "acts as"
+
+  PRODUCT_CATEGORIES ||--o{ PRODUCT_CATEGORIES : subcategory
+  PRODUCT_CATEGORIES ||--o{ PRODUCTS : classifies
+  BRANDS ||--o{ PRODUCTS : brands
+  UNITS ||--o{ PRODUCTS : measures
+
+  WAREHOUSES ||--o{ INVENTORY : holds
+  PRODUCTS ||--o{ INVENTORY : "stock state"
+  PRODUCTS ||--o{ STOCK_MOVEMENTS : ledger
+  WAREHOUSES ||--o{ STOCK_MOVEMENTS : at
+
+  SUPPLIERS ||--o{ PURCHASES : supplies
+  PURCHASES ||--|{ PURCHASE_ITEMS : contains
+  PURCHASES ||--o{ PURCHASE_COSTS : "landed costs"
+  PURCHASES ||--o{ PURCHASE_RETURNS : returned
+  SUPPLIERS ||--o{ PURCHASE_PAYMENTS : paid
+  PURCHASE_PAYMENTS ||--o{ PURCHASE_PAYMENT_ALLOCATIONS : settles
+  PURCHASES ||--o{ PURCHASE_PAYMENT_ALLOCATIONS : "settled by"
+
+  CUSTOMERS ||--o{ SALES_ORDERS : orders
+  SALES_ORDERS ||--o{ SALES : "invoiced as"
+  CUSTOMERS ||--o{ SALES : buys
+  SALES ||--|{ SALE_ITEMS : contains
+  SALES ||--o{ SALES_RETURNS : returned
+  CUSTOMERS ||--o{ SALES_PAYMENTS : pays
+  SALES_PAYMENTS ||--o{ SALES_PAYMENT_ALLOCATIONS : settles
+  SALES ||--o{ SALES_PAYMENT_ALLOCATIONS : "settled by"
+  CUSTOMERS ||--o{ CUSTOMER_PRODUCT_PRICES : "special price"
+
+  CHART_OF_ACCOUNTS ||--o{ CHART_OF_ACCOUNTS : parent
+  CHART_OF_ACCOUNTS ||--o| ACCOUNTS : "backs (cash/bank/bKash)"
+  JOURNAL_ENTRIES ||--|{ JOURNAL_ENTRY_LINES : "balanced lines"
+  CHART_OF_ACCOUNTS ||--o{ JOURNAL_ENTRY_LINES : posted
+  CUSTOMERS ||--o{ JOURNAL_ENTRY_LINES : "AR sub-ledger"
+  SUPPLIERS ||--o{ JOURNAL_ENTRY_LINES : "AP sub-ledger"
+  SALES_REPRESENTATIVES ||--o{ JOURNAL_ENTRY_LINES : "rep sub-ledger"
+  JOURNAL_ENTRIES ||--o{ STOCK_MOVEMENTS : "values"
+
+  SALES |o--|| JOURNAL_ENTRIES : posts
+  PURCHASES |o--|| JOURNAL_ENTRIES : posts
+  SALES_PAYMENTS ||--|| JOURNAL_ENTRIES : posts
+  PURCHASE_PAYMENTS ||--|| JOURNAL_ENTRIES : posts
+  EXPENSES ||--|| JOURNAL_ENTRIES : posts
+  INCOMES ||--|| JOURNAL_ENTRIES : posts
+  TRANSACTIONS ||--|| JOURNAL_ENTRIES : "voucher posts"
+  JOURNAL_ENTRIES |o--o| JOURNAL_ENTRIES : "reversal of"
+
+  SALES_REPRESENTATIVES ||--o{ REP_CUSTOMER_ASSIGNMENTS : covers
+  CUSTOMERS ||--o{ REP_CUSTOMER_ASSIGNMENTS : "assigned to"
+  SALES_REPRESENTATIVES ||--o{ SALES : sells
+  SALES_REPRESENTATIVES ||--o{ SALES_PAYMENTS : collects
+  SALES_REPRESENTATIVES ||--o{ SALES_TARGETS : targeted
+  SALES_REPRESENTATIVES ||--o{ COMMISSIONS : earns
+```
+
+## 3. Table inventory (mapped to the requested list)
+
+| Requested | Table(s) | Notes |
+|---|---|---|
+| users, roles, permissions | `users`, `roles`, `permissions`, `role_permissions`, `sessions`, `login_history` | one role per user (simple, auditable) |
+| products, product_categories, brands, units | same names + `customer_product_prices` | categories self-reference for sub-categories |
+| warehouses, inventory, stock_movements | same + `stock_adjustments(_items)`, `stock_counts(_items)` | `warehouse_id` on every stock row → multi-warehouse later needs no redesign |
+| suppliers, customers | same | customer `type` WHOLESALE/RETAIL/BOTH, `default_tier`, `credit_limit` |
+| purchases, purchase_items, purchase_payments, purchase_returns | same + `purchase_costs`, `purchase_payment_allocations`, `purchase_return_items` | |
+| sales, sale_items, sales_payments, sales_returns | same + `sales_orders(_items)`, `sales_payment_allocations`, `sales_return_items` | |
+| accounts, chart_of_accounts | `accounts` = money accounts (Cash/Bank/bKash/Nagad) each linked 1:1 to a COA leaf | |
+| journal_entries, journal_entry_lines | same | the single source of financial truth |
+| transactions | `transactions` = manual vouchers (Receipt/Payment/Contra/Journal) | |
+| expenses, incomes | same + `expense_categories`, `income_categories` (each → COA account), `attachments` | |
+| employees, sales_representatives, commissions | same + `rep_customer_assignments`, `sales_targets`, `commission_rules` | |
+| notifications, sms_logs | same (`sms_logs` holds SMS **and** email history, column `channel`) + `message_templates` | |
+| audit_logs, system_settings | same + `company`, `financial_years`, `document_sequences`, `idempotency_keys` | |
+
+## 4. Default Chart of Accounts (seeded; `system_key` accounts are protected)
+
+```
+1000 ASSETS
+  1100 Current Assets
+    1110 Cash in Hand                [CASH]            ← accounts: "Cash"
+    1120 Bank Accounts (group)       → 1121 <bank>…    ← accounts: one per bank a/c
+    1130 Mobile Banking (group)      → 1131 bKash, 1132 Nagad
+    1200 Accounts Receivable         [AR]              control a/c, sub-ledger by customer_id
+    1250 SR/DSR Receivable           [SR_RECEIVABLE]   cash collected but not deposited, by sales_rep_id
+    1300 Inventory                   [INVENTORY]
+    1400 VAT Input (Purchase VAT)    [VAT_INPUT]       seeded inactive (not VAT-registered)
+    1500 Advances & Prepayments
+  1600 Fixed Assets
+2000 LIABILITIES
+  2100 Accounts Payable              [AP]              control a/c, sub-ledger by supplier_id
+  2200 VAT Payable (Output)          [VAT_OUTPUT]      seeded inactive
+  2300 Commission Payable            [COMMISSION_PAYABLE]
+  2400 Salaries Payable
+  2500 Loans
+  (customer advances are NOT a separate account: an overpayment is a credit balance on AR — decision 4)
+3000 EQUITY
+  3100 Owner's Capital               [CAPITAL]
+  3200 Drawings
+  3300 Retained Earnings             [RETAINED_EARNINGS]
+  3900 Opening Balance Equity        [OPENING_EQUITY]
+4000 INCOME
+  4100 Sales – Wholesale             [SALES_WHOLESALE]
+  4200 Sales – Retail                [SALES_RETAIL]
+  4300 Sales Returns (contra)        [SALES_RETURNS]
+  4400 Sales Discount (contra)       [SALES_DISCOUNT]
+  4500 Delivery Charge Income        [DELIVERY_INCOME]
+  4900 Other Income
+5000 COST OF SALES
+  5100 Cost of Goods Sold            [COGS]
+  5200 Inventory Adjustment / Shrinkage [STOCK_LOSS]
+  5300 Damaged Stock Write-off       [STOCK_DAMAGE]
+6000 OPERATING EXPENSES
+  6100 Salaries · 6200 Rent · 6300 Electricity · 6400 Transportation · 6500 Delivery
+  6600 Maintenance · 6700 Office · 6800 Commission Expense [COMMISSION_EXPENSE] · 6900 Other
+```
+("Purchase" in the requirement list is not a P&L account under perpetual inventory — purchases go to **Inventory**; purchase reports come from `purchases`.)
+
+## 5. How financial transactions, journals, ledgers and stock relate
+
+```
+ Business document (sale, purchase, payment, expense, voucher, adjustment)
+        │ 1 : 1 (posted)                         │ 1 : N
+        ▼                                        ▼
+ journal_entries ── 1 : N ──► journal_entry_lines    stock_movements ──► inventory (qty, avgCost)
+   (Dr = Cr)                    account_id + optional         (signed qty, unit cost,
+                                customer_id / supplier_id /    total cost, journal_entry_id)
+                                sales_rep_id / employee_id
+```
+
+- **General ledger** of any account = `SUM(debit) − SUM(credit)` over `journal_entry_lines` for that `account_id` (sign flipped for credit-normal accounts).
+- **Customer ledger / due** = lines on the **AR** account where `customer_id = X`. **Supplier ledger / payable** = lines on **AP** where `supplier_id = X`. **SR/DSR balance** = lines with `sales_rep_id = X` (SR receivable, commission payable). There is no editable "balance" column anywhere.
+- **Control-account reconciliation:** `Σ customer balances = AR GL balance`, `Σ supplier balances = AP GL balance`, `Σ stock_movements.total_cost = Inventory GL balance = Σ inventory.qty × avg_cost (± rounding)`. A `verify-ledgers` script and an admin "Integrity check" screen run these.
+- **Document ↔ allocation:** payments are linked to invoices through `*_payment_allocations` (for "invoice paid / partial / due" status and ageing), but the customer's *balance* always comes from the ledger, so unallocated payments and advances are still correct.
+- **Opening balances** are posted as `OPENING_BALANCE` journal entries against *Opening Balance Equity* (and `OPENING` stock movements for opening stock); the `opening_balance` fields on parties are informational only.
+
+## 6. Database-level integrity (hand-written SQL migration)
+
+```sql
+-- one side only, non-negative
+ALTER TABLE journal_entry_lines ADD CONSTRAINT jel_one_side
+  CHECK (debit >= 0 AND credit >= 0 AND (debit = 0) <> (credit = 0));
+
+-- entry must balance (deferred so lines can be inserted one by one inside the tx)
+CREATE CONSTRAINT TRIGGER je_balanced AFTER INSERT OR UPDATE ON journal_entry_lines
+  DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION assert_journal_balanced();
+
+-- ledgers are append-only
+CREATE TRIGGER jel_immutable BEFORE UPDATE OR DELETE ON journal_entry_lines
+  FOR EACH ROW EXECUTE FUNCTION raise_immutable();
+CREATE TRIGGER sm_immutable  BEFORE UPDATE OR DELETE ON stock_movements ...;
+CREATE TRIGGER audit_immutable BEFORE UPDATE OR DELETE ON audit_logs ...;
+-- journal_entries: only status POSTED→REVERSED may change
+
+-- one live posting per source document
+CREATE UNIQUE INDEX je_one_live_posting ON journal_entries(source, source_id)
+  WHERE source_id IS NOT NULL AND reversal_of_id IS NULL AND status = 'POSTED';
+
+-- no posting into group accounts / closed financial years (trigger)
+-- inventory: qty_on_hand >= 0 unless setting allow_negative_stock (checked in engine; CHECK when policy = never)
+-- positive quantities/amounts on document lines; sale/purchase totals >= 0
+```
+
+## 7. Design issues identified and how the schema handles them
+
+| Issue | Resolution |
+|---|---|
+| Storing balances invites drift | Balances derived from journal lines; indexes `(account_id,date)`, `(customer_id,date)`, `(supplier_id,date)` keep it fast. If volume grows, add a *trigger-maintained* `account_balances` snapshot that users can't edit. |
+| WAC needs running state | `inventory` row per product/warehouse, written only by the engine, locked `FOR UPDATE`, reconciled against `stock_movements` (`qty_after`, `avg_cost_after` stored on every movement for audit). |
+| Back-dated transactions break WAC | Policy (recommended): stock documents may only be posted **on or after the latest stock movement date of that product**; back-dating needs Admin approval and triggers a cost re-computation job. Approved as decision 7. |
+| Concurrency (two cashiers sell last unit) | Row locks on inventory in a consistent order (sorted product id) to avoid deadlocks; retry on serialization failure. |
+| Duplicate payments | `Idempotency-Key` + `idempotency_keys` table; supplier-invoice-no unique per supplier; UI disables double submit. |
+| Document numbering gaps / races | `document_sequences` per doc type per FY locked `FOR UPDATE`; number assigned **at posting**, drafts use cuid. |
+| Hard deletes of history | `onDelete: Cascade` only on draft line items; FKs from ledgers are `RESTRICT`; posted documents can only be reversed. |
+| Multi-warehouse later | `warehouse_id` everywhere stock lives; `TRANSFER_IN/OUT` movement types and `WarehouseKind.VAN` reserved. |
+| Rounding | Line amounts rounded half-up to 2 dp; invoice `round_off` field; COGS per line = round(qty × unitCost, 2); any rounding residue on inventory goes to a rounding line so Dr = Cr exactly. |
+
+## 8. Changes made for the approved decisions (Phase 1)
+
+| Change | Reason |
+|---|---|
+| `PermissionAction.POST` | posting rights configurable per role, separate from `CREATE` (decision 8) |
+| `DocStatus.REVERSED`, `JournalStatus` POSTED → REVERSED only | corrections by reversal; the trigger allows no other update |
+| `sales.deliveryStatus / deliveredAt / deliveredById` | warehouse-delivery model (decision 1) |
+| `sales.paidAtSale` | cash / credit / due classification (decision 6) |
+| `commissions`: `basis`, `period`, `collectedAmount`, `returnsAmount`, `baseAmount`, `rate`, `amount`; unique `(repId, period, basis)` | net-collected-sales commission (decision 10); one accrual per rep per period |
+| `approval_requests` (`ApprovalType`, `ApprovalStatus`) | back-dated stock, credit overrides, reversals — maker ≠ checker by CHECK constraint |
+| `import_jobs` (`ImportType`, `ImportStatus`) | Excel/CSV import with preview & error report (decision 13) |
+| `rate_limits` | login rate limiting stored in PostgreSQL (works across processes, no Redis needed) |
+| `sessions.csrfToken` | double-submit CSRF token bound to the session |
+| One live posting per document | partial UNIQUE index `je_one_live_posting` on `journal_entries(source, sourceId) WHERE sourceId IS NOT NULL AND reversalOfId IS NULL AND status = 'POSTED'` (a Prisma `@@unique` cannot express it: NULLs are distinct) |
+
+### Integrity checks you can run
+`npm run db:verify` (`scripts/verify-ledgers.ts`) re-derives, in one read-only snapshot: every entry balances and matches its header;
+trial balance; no postings to group accounts; control-account lines name their party; every REVERSED entry has its reversal;
+inventory qty = Σ stock movements; Inventory GL = Σ movement value; Σ qty × avg cost within rounding. Exit code 1 on any failure.

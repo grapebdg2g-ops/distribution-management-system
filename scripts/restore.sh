@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+# Restore a backup made by scripts/backup.sh or Settings → Backup.  REPLACES ALL CURRENT DATA.
+#
+#   scripts/restore.sh backups/dms-20261215-023000.dump
+#   scripts/restore.sh backups/dms-20261215-023000.dump --yes     # no prompt (automation)
+#
+# Stop the application first. After restoring, pending migrations are applied and the ledgers verified.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+file="${1:-}"
+if [[ -z "$file" || ! -f "$file" ]]; then
+  echo "Usage: scripts/restore.sh <backup-file.dump> [--yes]" >&2
+  exit 1
+fi
+
+while IFS='=' read -r -d '' key value; do export "$key=$value"; done < <(node scripts/pg-env.mjs)
+
+pg_restore --list "$file" > /dev/null || { echo "Not a valid backup archive: $file" >&2; exit 1; }
+
+if [[ "${2:-}" != "--yes" ]]; then
+  echo "This will REPLACE ALL DATA in database '$PGDATABASE' on $PGHOST:$PGPORT with $file."
+  read -r -p "Type the database name to continue: " answer
+  [[ "$answer" == "$PGDATABASE" ]] || { echo "Cancelled."; exit 1; }
+fi
+
+# One transaction: if anything fails, the database is left exactly as it was.
+pg_restore --clean --if-exists --no-owner --single-transaction --exit-on-error --dbname "$PGDATABASE" "$file"
+echo "Restored $file into $PGDATABASE."
+
+npx prisma migrate deploy
+npx tsx scripts/verify-ledgers.ts

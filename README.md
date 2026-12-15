@@ -1,0 +1,112 @@
+# DMS — Distribution Management System
+
+Wholesale and retail distribution management for a Bangladeshi distributor. It covers products and inventory (weighted average cost), purchases, sales, customers, suppliers, double-entry accounting, SR/DSR and reports.
+Currency is BDT (৳), dates are DD-MM-YYYY, and the time zone is Asia/Dhaka.
+
+> **Status:** Phase 1 (foundation) is complete. See [DEVELOPMENT.md](DEVELOPMENT.md) for progress and [docs/](docs) for the design.
+
+## Requirements
+
+| Tool | Version |
+|---|---|
+| Node.js | 22 or newer |
+| PostgreSQL | 16 or newer (server + client tools `pg_dump` / `pg_restore` for backups) |
+| npm | comes with Node |
+
+## Local setup
+
+1. **Create the databases** (one for the app and one for automated tests; the test database is wiped by every test run):
+   ```sql
+   CREATE ROLE dms LOGIN PASSWORD 'choose-a-strong-password' CREATEDB;
+   CREATE DATABASE dms_dev  OWNER dms;
+   CREATE DATABASE dms_test OWNER dms;
+   ```
+   `CREATEDB` lets the browser tests create their own `dms_e2e` database.
+
+2. **Configure the environment:**
+   ```bash
+   cp .env.example .env
+   ```
+   Edit `.env`: set `DATABASE_URL` and `TEST_DATABASE_URL`, then choose `SEED_ADMIN_PASSWORD` (at least 10 characters), `SEED_COMPANY_NAME` and `SEED_FY_START`.
+   **Never commit `.env`.** The SMS and SMTP gateway credentials also live only in `.env`; they are used from Phase 5.
+
+3. **Install, migrate and seed:**
+   ```bash
+   npm ci
+   npx prisma migrate deploy   # creates tables, constraints and integrity triggers
+   npm run db:seed             # roles, permissions, chart of accounts, company, financial year, Super Admin
+   ```
+   The seed is idempotent: running it again changes nothing that already exists. It creates **configuration only**, never sample business data.
+
+4. **Run:**
+   ```bash
+   npm run dev                 # http://localhost:3000
+   ```
+   Sign in as `SEED_ADMIN_USERNAME` with `SEED_ADMIN_PASSWORD`. You must choose a new password on first login.
+
+   For a production-like local run, use `npm run build && npm start`.
+
+## Tests
+
+```bash
+npm run check          # typecheck + lint + unit & integration tests (uses TEST_DATABASE_URL)
+npx next build && npm run test:e2e   # browser tests (Playwright) run against the production build
+```
+The browser tests start the app on port 3100 against a fresh `dms_e2e` database.
+If Playwright cannot find its browser, install it with `npx playwright install chromium`. If a Chromium binary is already installed, point to it with `PW_CHROMIUM_PATH=/path/to/chromium`.
+
+## Backup & restore
+
+- **From the app:** Settings → Backup → *Back up now* (needs the `settings:APPROVE` permission). Files go to `BACKUP_DIR` (default `./backups`).
+- **Nightly:** schedule `scripts/backup.sh`. It keeps the newest `BACKUP_KEEP` (default 14) backups and checks that each archive is readable.
+  ```bash
+  # crontab -e   (02:30 every night)
+  30 2 * * *  cd /path/to/dms && scripts/backup.sh >> backups/backup.log 2>&1
+  ```
+  On Windows, run the same script from Git Bash or WSL with Task Scheduler.
+- **Copy backups off the machine** (external disk or cloud drive). A backup on the same disk does not protect against disk failure.
+- **Restore** replaces all data, so it is not available in the browser. Stop the app, then run:
+  ```bash
+  scripts/restore.sh backups/dms-YYYYMMDD-HHMMSS.dump
+  ```
+  The script asks you to type the database name to confirm. It restores in a single transaction (all or nothing), applies any pending migrations and runs the ledger checks.
+- Database passwords are passed to `pg_dump`/`pg_restore` through environment variables, never on the command line.
+
+## Ledger integrity check
+
+```bash
+npm run db:verify
+```
+This rebuilds every control figure from the immutable journal and stock ledgers: balanced entries, trial balance, party sub-ledgers, reversals, inventory quantity and value. It exits with code 1 if anything disagrees. Run it after a restore and periodically, for example after the nightly backup.
+
+## Useful scripts
+
+| Command | What it does |
+|---|---|
+| `npm run dev` / `build` / `start` | Development server, production build, production server |
+| `npm run typecheck` / `lint` | TypeScript and ESLint (including the rule that only the posting engine writes ledgers) |
+| `npm run test` / `test:unit` / `test:integration` / `test:e2e` | Automated tests |
+| `npm run db:migrate` | Create a new migration while developing (`prisma migrate dev`) |
+| `npm run db:seed` | Seed configuration (idempotent) |
+| `npm run db:verify` | Ledger integrity check |
+
+## Security notes for going live
+
+- Serve over **HTTPS** only, behind a reverse proxy (Nginx or Caddy). The session and CSRF cookies are marked `Secure` when `NODE_ENV=production`, so plain HTTP logins will not work.
+- Set `APP_URL` to the public URL. State-changing requests from any other origin are rejected.
+- Use a strong, unique database password and do not expose PostgreSQL to the internet.
+- Keep `.env`, `storage/` and `backups/` out of version control and readable only by the app user.
+- Posted financial records cannot be edited or deleted, even directly in SQL: database triggers refuse it. Corrections are made by reversal entries.
+
+## Project layout
+
+```
+docs/            design: architecture, database & ERD, workflows, phase plan
+prisma/          schema, migrations (incl. integrity triggers), seed
+scripts/         backup.sh, restore.sh, verify-ledgers.ts
+src/app/         pages (App Router) and REST API under /api/v1
+src/server/      server-only code: auth, http handler, posting engine, modules
+src/components/  UI components
+src/lib/         shared code: money, dates, permissions, settings registry
+tests/           unit, integration (real PostgreSQL) and e2e (Playwright)
+```

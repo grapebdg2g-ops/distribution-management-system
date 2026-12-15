@@ -1,0 +1,1474 @@
+// =============================================================================
+// Distribution Management System (DMS) — PostgreSQL schema (Prisma 7)
+// -----------------------------------------------------------------------------
+// Conventions
+//   * Money ............ Decimal(18,2)   (BDT, paisa precision)
+//   * Unit cost / rate . Decimal(18,4)   (weighted-average cost needs >2 dp)
+//   * Quantity ......... Decimal(18,3)   (supports kg/litre units)
+//   * IDs .............. cuid strings; human document numbers are separate
+//   * Table names ...... snake_case via @@map
+//   * Posted financial / stock rows are append-only. Corrections = reversals.
+//   * Balances (customer due, supplier payable, account balance) are DERIVED
+//     from journal_entry_lines. The only running state that is stored is the
+//     inventory row (qty + average cost), which is required by WAC and is
+//     written exclusively by the posting engine and reconciled against
+//     stock_movements.
+//   * Extra integrity rules (CHECK constraints, balance trigger, immutability
+//     triggers) live in a raw SQL migration — see docs/DATABASE.md §6.
+// =============================================================================
+
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// ============================== ENUMS ========================================
+
+enum UserStatus {
+  ACTIVE
+  INACTIVE
+  LOCKED
+}
+
+enum RecordStatus {
+  ACTIVE
+  INACTIVE
+}
+
+enum DocStatus {
+  DRAFT
+  POSTED
+  REVERSED // posted, then reversed by an equal & opposite entry (never deleted)
+  CANCELLED // only for documents that were never posted
+}
+
+enum AccountType {
+  ASSET
+  LIABILITY
+  EQUITY
+  INCOME
+  EXPENSE
+}
+
+enum NormalBalance {
+  DEBIT
+  CREDIT
+}
+
+enum MoneyAccountKind {
+  CASH
+  BANK
+  MOBILE_BANKING // bKash, Nagad, Rocket ...
+  OTHER
+}
+
+enum JournalSource {
+  OPENING_BALANCE
+  PURCHASE
+  PURCHASE_RETURN
+  SUPPLIER_PAYMENT
+  SALE
+  SALES_RETURN
+  CUSTOMER_COLLECTION
+  STOCK_ADJUSTMENT
+  EXPENSE
+  INCOME
+  VOUCHER
+  COMMISSION
+  SR_SETTLEMENT
+  REVERSAL
+}
+
+enum VoucherType {
+  RECEIPT // cash/bank receive
+  PAYMENT // cash/bank payment
+  CONTRA // transfer between money accounts
+  JOURNAL // free-form
+}
+
+enum JournalStatus {
+  POSTED
+  REVERSED
+}
+
+enum CustomerType {
+  WHOLESALE
+  RETAIL
+  BOTH
+}
+
+enum PriceTier {
+  WHOLESALE
+  RETAIL
+}
+
+enum SaleChannel {
+  WHOLESALE
+  RETAIL
+}
+
+enum PaymentStatus {
+  UNPAID
+  PARTIAL
+  PAID
+}
+
+enum OrderStatus {
+  DRAFT
+  CONFIRMED
+  PARTIALLY_INVOICED
+  INVOICED
+  CANCELLED
+}
+
+enum StockMovementType {
+  OPENING
+  PURCHASE
+  PURCHASE_RETURN
+  SALE
+  SALES_RETURN
+  ADJUSTMENT_IN
+  ADJUSTMENT_OUT
+  DAMAGE
+  COUNT_GAIN
+  COUNT_LOSS
+  TRANSFER_IN // reserved for multi-warehouse / DSR van stock
+  TRANSFER_OUT
+}
+
+enum AdjustmentReason {
+  DAMAGE
+  EXPIRY
+  LOSS
+  FOUND
+  CORRECTION
+  PHYSICAL_COUNT
+  OTHER
+}
+
+enum WarehouseKind {
+  WAREHOUSE
+  VAN // future: DSR vehicle stock
+}
+
+enum RepType {
+  SR
+  DSR
+}
+
+enum CommissionBasis {
+  NET_COLLECTED_SALES // default: collections allocated to the rep's invoices, net of discounts & returns
+  PERCENT_OF_SALES
+  PERCENT_OF_COLLECTION
+  FIXED_PER_INVOICE
+}
+
+enum DeliveryStatus {
+  PENDING
+  PACKED
+  DISPATCHED
+  DELIVERED
+}
+
+enum ApprovalType {
+  BACKDATED_STOCK // stock document dated before the product's latest movement
+  STOCK_ADJUSTMENT
+  CREDIT_LIMIT_OVERRIDE
+  NEGATIVE_STOCK
+  REVERSAL
+  JOURNAL_VOUCHER
+  PRICE_BELOW_COST
+}
+
+enum ApprovalStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  CANCELLED
+}
+
+enum ImportType {
+  PRODUCTS
+  PRODUCT_CATEGORIES
+  CUSTOMERS
+  SUPPLIERS
+  OPENING_STOCK
+  CUSTOMER_OPENING_BALANCES
+  SUPPLIER_OPENING_BALANCES
+}
+
+enum ImportStatus {
+  UPLOADED
+  VALIDATED
+  COMMITTED
+  FAILED
+  CANCELLED
+}
+
+enum Channel {
+  SMS
+  EMAIL
+}
+
+enum MessageStatus {
+  QUEUED
+  SENT
+  FAILED
+}
+
+enum PermissionAction {
+  VIEW
+  CREATE
+  EDIT
+  POST // post a draft document to the ledgers (configurable per role)
+  APPROVE
+  DELETE
+  EXPORT
+  PRINT
+}
+
+// ======================= COMPANY / SETTINGS ==================================
+
+model Company {
+  id        String   @id @default(cuid())
+  name      String
+  logoPath  String?
+  address   String?
+  mobile    String?
+  email     String?
+  binNo     String? // VAT BIN (Bangladesh)
+  tinNo     String?
+  currency  String   @default("BDT")
+  timezone  String   @default("Asia/Dhaka")
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@map("company")
+}
+
+/// Typed key/value store for business & system settings (VAT, stock policy …)
+model SystemSetting {
+  key         String   @id
+  value       Json
+  group       String // GENERAL | BUSINESS | SYSTEM | NOTIFICATION
+  description String?
+  updatedById String?
+  updatedBy   User?    @relation(fields: [updatedById], references: [id])
+  updatedAt   DateTime @updatedAt
+
+  @@map("system_settings")
+}
+
+model FinancialYear {
+  id        String   @id @default(cuid())
+  name      String   @unique // e.g. "FY 2026-27"
+  startDate DateTime @db.Date
+  endDate   DateTime @db.Date
+  isCurrent Boolean  @default(false)
+  isClosed  Boolean  @default(false)
+  closedAt  DateTime?
+  createdAt DateTime @default(now())
+
+  journalEntries JournalEntry[]
+  sequences      DocumentSequence[]
+
+  @@map("financial_years")
+}
+
+/// Gap-free per-FY numbering: SELECT ... FOR UPDATE inside the posting tx.
+model DocumentSequence {
+  id              String        @id @default(cuid())
+  docType         String // SALE, PURCHASE, VOUCHER_RECEIPT, ...
+  financialYearId String
+  financialYear   FinancialYear @relation(fields: [financialYearId], references: [id])
+  prefix          String // e.g. "INV-2627-"
+  nextNumber      Int           @default(1)
+  padding         Int           @default(6)
+
+  @@unique([docType, financialYearId])
+  @@map("document_sequences")
+}
+
+// ============================ AUTH / RBAC ====================================
+
+model User {
+  id                String     @id @default(cuid())
+  username          String     @unique
+  email             String?    @unique
+  fullName          String
+  mobile            String?
+  passwordHash      String // argon2id
+  status            UserStatus @default(ACTIVE)
+  roleId            String
+  role              Role       @relation(fields: [roleId], references: [id])
+  employeeId        String?    @unique
+  employee          Employee?  @relation(fields: [employeeId], references: [id])
+  failedLoginCount  Int        @default(0)
+  lockedUntil       DateTime?
+  mustChangePassword Boolean   @default(false)
+  passwordChangedAt DateTime?
+  lastLoginAt       DateTime?
+  createdAt         DateTime   @default(now())
+  updatedAt         DateTime   @updatedAt
+
+  sessions       Session[]
+  loginHistory   LoginHistory[]
+  auditLogs      AuditLog[]
+  settingsEdited SystemSetting[]
+  notifications  Notification[]
+  approvalsRequested ApprovalRequest[] @relation("ApprovalRequester")
+  approvalsDecided   ApprovalRequest[] @relation("ApprovalDecider")
+  importJobs     ImportJob[]
+
+  @@map("users")
+}
+
+model Role {
+  id          String   @id @default(cuid())
+  code        String   @unique // SUPER_ADMIN, ADMIN, ACCOUNTANT, ...
+  name        String
+  description String?
+  isSystem    Boolean  @default(false) // system roles cannot be deleted
+  createdAt   DateTime @default(now())
+
+  users       User[]
+  permissions RolePermission[]
+
+  @@map("roles")
+}
+
+/// One row per (module, action), e.g. ("sales", APPROVE)
+model Permission {
+  id     String           @id @default(cuid())
+  module String
+  action PermissionAction
+  label  String
+
+  roles RolePermission[]
+
+  @@unique([module, action])
+  @@map("permissions")
+}
+
+model RolePermission {
+  roleId       String
+  permissionId String
+  role         Role       @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  permission   Permission @relation(fields: [permissionId], references: [id], onDelete: Cascade)
+
+  @@id([roleId, permissionId])
+  @@map("role_permissions")
+}
+
+/// Server-side session; cookie holds only an opaque random token (hashed here)
+model Session {
+  id         String   @id @default(cuid())
+  tokenHash  String   @unique
+  csrfToken  String // double-submit token bound to this session
+  userId     String
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  ip         String?
+  userAgent  String?
+  createdAt  DateTime @default(now())
+  lastSeenAt DateTime @default(now())
+  expiresAt  DateTime
+  revokedAt  DateTime?
+
+  @@index([userId])
+  @@map("sessions")
+}
+
+model LoginHistory {
+  id        String   @id @default(cuid())
+  userId    String?
+  user      User?    @relation(fields: [userId], references: [id])
+  username  String
+  success   Boolean
+  reason    String?
+  ip        String?
+  userAgent String?
+  createdAt DateTime @default(now())
+
+  @@index([userId, createdAt])
+  @@map("login_history")
+}
+
+model AuditLog {
+  id         String   @id @default(cuid())
+  userId     String?
+  user       User?    @relation(fields: [userId], references: [id])
+  action     String // CREATE / UPDATE / POST / REVERSE / APPROVE / LOGIN ...
+  entity     String
+  entityId   String?
+  before     Json?
+  after      Json?
+  ip         String?
+  requestId  String?
+  createdAt  DateTime @default(now())
+
+  @@index([entity, entityId])
+  @@index([userId, createdAt])
+  @@map("audit_logs")
+}
+
+/// Prevents duplicate payments/collections from double-submits & retries
+model IdempotencyKey {
+  key        String   @id
+  userId     String
+  route      String
+  responseRef String? // id of the document created
+  createdAt  DateTime @default(now())
+
+  @@index([createdAt])
+  @@map("idempotency_keys")
+}
+
+model Attachment {
+  id          String   @id @default(cuid())
+  entity      String // EXPENSE, INCOME, PURCHASE, VOUCHER ...
+  entityId    String
+  fileName    String
+  storagePath String
+  mimeType    String
+  sizeBytes   Int
+  uploadedBy  String?
+  createdAt   DateTime @default(now())
+
+  @@index([entity, entityId])
+  @@map("attachments")
+}
+
+// ============================ STAFF / HR =====================================
+
+model Employee {
+  id          String       @id @default(cuid())
+  code        String       @unique
+  name        String
+  designation String?
+  mobile      String?
+  email       String?
+  address     String?
+  nid         String?
+  joinDate    DateTime?    @db.Date
+  salary      Decimal?     @db.Decimal(18, 2)
+  status      RecordStatus @default(ACTIVE)
+  createdAt   DateTime     @default(now())
+  updatedAt   DateTime     @updatedAt
+
+  user     User?
+  salesRep SalesRepresentative?
+  journalLines JournalLine[]
+
+  @@map("employees")
+}
+
+// ============================ PRODUCT MASTER =================================
+
+model ProductCategory {
+  id        String            @id @default(cuid())
+  name      String
+  parentId  String? // null = category, set = subcategory
+  parent    ProductCategory?  @relation("CategoryTree", fields: [parentId], references: [id])
+  children  ProductCategory[] @relation("CategoryTree")
+  status    RecordStatus      @default(ACTIVE)
+  createdAt DateTime          @default(now())
+
+  products       Product[] @relation("ProductCategory")
+  subProducts    Product[] @relation("ProductSubcategory")
+
+  @@unique([parentId, name])
+  @@map("product_categories")
+}
+
+model Brand {
+  id        String       @id @default(cuid())
+  name      String       @unique
+  status    RecordStatus @default(ACTIVE)
+  createdAt DateTime     @default(now())
+  products  Product[]
+
+  @@map("brands")
+}
+
+model Unit {
+  id          String       @id @default(cuid())
+  name        String       @unique // Piece, Box, Carton, Kg
+  shortName   String       @unique // pcs, box, ctn, kg
+  allowDecimal Boolean     @default(false)
+  status      RecordStatus @default(ACTIVE)
+  products    Product[]
+
+  @@map("units")
+}
+
+model Product {
+  id             String          @id @default(cuid())
+  code           String          @unique // internal product code
+  sku            String?         @unique
+  barcode        String?         @unique
+  name           String
+  description    String?
+  categoryId     String
+  category       ProductCategory @relation("ProductCategory", fields: [categoryId], references: [id])
+  subcategoryId  String?
+  subcategory    ProductCategory? @relation("ProductSubcategory", fields: [subcategoryId], references: [id])
+  brandId        String?
+  brand          Brand?          @relation(fields: [brandId], references: [id])
+  unitId         String
+  unit           Unit            @relation(fields: [unitId], references: [id])
+  imagePath      String?
+  // List prices (defaults on new documents; actual cost comes from inventory)
+  purchasePrice  Decimal         @db.Decimal(18, 4)
+  wholesalePrice Decimal         @db.Decimal(18, 2)
+  retailPrice    Decimal         @db.Decimal(18, 2)
+  vatRate        Decimal?        @db.Decimal(5, 2) // null = use default
+  minStock       Decimal         @default(0) @db.Decimal(18, 3)
+  status         RecordStatus    @default(ACTIVE)
+  createdAt      DateTime        @default(now())
+  updatedAt      DateTime        @updatedAt
+
+  inventory       Inventory[]
+  movements       StockMovement[]
+  purchaseItems   PurchaseItem[]
+  purchaseRetItems PurchaseReturnItem[]
+  saleItems       SaleItem[]
+  salesRetItems   SalesReturnItem[]
+  orderItems      SalesOrderItem[]
+  adjustmentItems StockAdjustmentItem[]
+  countItems      StockCountItem[]
+  customerPrices  CustomerProductPrice[]
+
+  @@index([name])
+  @@index([categoryId])
+  @@map("products")
+}
+
+// ============================ INVENTORY ======================================
+
+model Warehouse {
+  id        String        @id @default(cuid())
+  code      String        @unique
+  name      String
+  kind      WarehouseKind @default(WAREHOUSE)
+  address   String?
+  isDefault Boolean       @default(false)
+  status    RecordStatus  @default(ACTIVE)
+  createdAt DateTime      @default(now())
+
+  inventory   Inventory[]
+  movements   StockMovement[]
+  purchases   Purchase[]
+  sales       Sale[]
+  adjustments StockAdjustment[]
+  counts      StockCount[]
+  purchaseReturns PurchaseReturn[]
+  salesReturns    SalesReturn[]
+
+  @@map("warehouses")
+}
+
+/// Running stock state per product per warehouse (posting engine only).
+/// version = optimistic lock; rows are additionally locked FOR UPDATE.
+model Inventory {
+  warehouseId String
+  productId   String
+  warehouse   Warehouse @relation(fields: [warehouseId], references: [id])
+  product     Product   @relation(fields: [productId], references: [id])
+  qtyOnHand   Decimal   @default(0) @db.Decimal(18, 3)
+  avgCost     Decimal   @default(0) @db.Decimal(18, 4)
+  version     Int       @default(0)
+  updatedAt   DateTime  @updatedAt
+
+  @@id([warehouseId, productId])
+  @@map("inventory")
+}
+
+/// Immutable stock ledger. qty is signed (+ in, − out).
+model StockMovement {
+  id           String            @id @default(cuid())
+  warehouseId  String
+  warehouse    Warehouse         @relation(fields: [warehouseId], references: [id])
+  productId    String
+  product      Product           @relation(fields: [productId], references: [id])
+  movementDate DateTime          @db.Date
+  type         StockMovementType
+  qty          Decimal           @db.Decimal(18, 3)
+  unitCost     Decimal           @db.Decimal(18, 4) // cost used for valuation
+  totalCost    Decimal           @db.Decimal(18, 2) // signed
+  qtyAfter     Decimal           @db.Decimal(18, 3)
+  avgCostAfter Decimal           @db.Decimal(18, 4)
+  sourceType   String // PURCHASE, SALE, ...
+  sourceId     String
+  sourceLineId String?
+  journalEntryId String?
+  journalEntry JournalEntry?     @relation(fields: [journalEntryId], references: [id])
+  reversalOfId String?           @unique
+  reversalOf   StockMovement?    @relation("StockReversal", fields: [reversalOfId], references: [id])
+  reversedBy   StockMovement?    @relation("StockReversal")
+  createdById  String
+  createdAt    DateTime          @default(now())
+
+  @@index([productId, warehouseId, createdAt])
+  @@index([sourceType, sourceId])
+  @@index([movementDate])
+  @@map("stock_movements")
+}
+
+model StockAdjustment {
+  id           String          @id @default(cuid())
+  adjustmentNo String          @unique
+  date         DateTime        @db.Date
+  warehouseId  String
+  warehouse    Warehouse       @relation(fields: [warehouseId], references: [id])
+  reason       AdjustmentReason
+  note         String?
+  status       DocStatus       @default(DRAFT)
+  createdById  String
+  approvedById String? // maker-checker: must differ from createdBy
+  approvedAt   DateTime?
+  journalEntryId String?       @unique
+  journalEntry JournalEntry?   @relation(fields: [journalEntryId], references: [id])
+  createdAt    DateTime        @default(now())
+
+  items StockAdjustmentItem[]
+
+  @@map("stock_adjustments")
+}
+
+model StockAdjustmentItem {
+  id           String          @id @default(cuid())
+  adjustmentId String
+  adjustment   StockAdjustment @relation(fields: [adjustmentId], references: [id], onDelete: Cascade)
+  productId    String
+  product      Product         @relation(fields: [productId], references: [id])
+  qty          Decimal         @db.Decimal(18, 3) // signed
+  unitCost     Decimal?        @db.Decimal(18, 4) // required for gains; losses use avgCost
+  note         String?
+
+  @@map("stock_adjustment_items")
+}
+
+model StockCount {
+  id          String       @id @default(cuid())
+  countNo     String       @unique
+  date        DateTime     @db.Date
+  warehouseId String
+  warehouse   Warehouse    @relation(fields: [warehouseId], references: [id])
+  status      DocStatus    @default(DRAFT)
+  note        String?
+  createdById String
+  approvedById String?
+  adjustmentId String?     @unique // the adjustment generated on approval
+  createdAt   DateTime     @default(now())
+
+  items StockCountItem[]
+
+  @@map("stock_counts")
+}
+
+model StockCountItem {
+  id          String     @id @default(cuid())
+  countId     String
+  count       StockCount @relation(fields: [countId], references: [id], onDelete: Cascade)
+  productId   String
+  product     Product    @relation(fields: [productId], references: [id])
+  systemQty   Decimal    @db.Decimal(18, 3) // snapshot at count time
+  countedQty  Decimal    @db.Decimal(18, 3)
+
+  @@unique([countId, productId])
+  @@map("stock_count_items")
+}
+
+// ============================ PARTIES ========================================
+
+model Supplier {
+  id             String       @id @default(cuid())
+  code           String       @unique
+  companyName    String
+  contactPerson  String?
+  mobile         String
+  email          String?
+  address        String?
+  openingBalance Decimal      @default(0) @db.Decimal(18, 2) // informational; posted via journal
+  openingBalanceDate DateTime? @db.Date
+  status         RecordStatus @default(ACTIVE)
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+
+  purchases       Purchase[]
+  purchaseReturns PurchaseReturn[]
+  payments        PurchasePayment[]
+  journalLines    JournalLine[]
+
+  @@index([companyName])
+  @@map("suppliers")
+}
+
+model Customer {
+  id             String       @id @default(cuid())
+  code           String       @unique
+  name           String
+  businessName   String?
+  mobile         String
+  email          String?
+  address        String?
+  area           String? // route / market area
+  type           CustomerType
+  defaultTier    PriceTier
+  creditLimit    Decimal      @default(0) @db.Decimal(18, 2) // 0 = no credit
+  openingBalance Decimal      @default(0) @db.Decimal(18, 2) // informational; posted via journal
+  openingBalanceDate DateTime? @db.Date
+  isWalkIn       Boolean      @default(false) // the single "Walk-in Customer"
+  status         RecordStatus @default(ACTIVE)
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+
+  sales          Sale[]
+  orders         SalesOrder[]
+  salesReturns   SalesReturn[]
+  payments       SalesPayment[]
+  specialPrices  CustomerProductPrice[]
+  repAssignments RepCustomerAssignment[]
+  journalLines   JournalLine[]
+
+  @@index([name])
+  @@index([mobile])
+  @@map("customers")
+}
+
+/// Special dealer pricing (overrides tier price)
+model CustomerProductPrice {
+  customerId String
+  productId  String
+  customer   Customer @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  product    Product  @relation(fields: [productId], references: [id])
+  price      Decimal  @db.Decimal(18, 2)
+  validFrom  DateTime? @db.Date
+  validTo    DateTime? @db.Date
+
+  @@id([customerId, productId])
+  @@map("customer_product_prices")
+}
+
+// ============================ PURCHASE =======================================
+
+model Purchase {
+  id             String        @id @default(cuid())
+  purchaseNo     String        @unique // system number
+  supplierInvoiceNo String?
+  date           DateTime      @db.Date
+  supplierId     String
+  supplier       Supplier      @relation(fields: [supplierId], references: [id])
+  warehouseId    String
+  warehouse      Warehouse     @relation(fields: [warehouseId], references: [id])
+  subtotal       Decimal       @db.Decimal(18, 2)
+  discount       Decimal       @default(0) @db.Decimal(18, 2) // invoice-level
+  additionalCost Decimal       @default(0) @db.Decimal(18, 2) // sum of costs
+  vatAmount      Decimal       @default(0) @db.Decimal(18, 2)
+  grandTotal     Decimal       @db.Decimal(18, 2)
+  paymentStatus  PaymentStatus @default(UNPAID)
+  status         DocStatus     @default(DRAFT)
+  note           String?
+  createdById    String
+  postedById     String?
+  postedAt       DateTime?
+  journalEntryId String?       @unique
+  journalEntry   JournalEntry? @relation(fields: [journalEntryId], references: [id])
+  createdAt      DateTime      @default(now())
+  updatedAt      DateTime      @updatedAt
+
+  items       PurchaseItem[]
+  costs       PurchaseCost[]
+  returns     PurchaseReturn[]
+  allocations PurchasePaymentAllocation[]
+
+  @@unique([supplierId, supplierInvoiceNo])
+  @@index([date])
+  @@map("purchases")
+}
+
+model PurchaseItem {
+  id           String   @id @default(cuid())
+  purchaseId   String
+  purchase     Purchase @relation(fields: [purchaseId], references: [id], onDelete: Cascade)
+  productId    String
+  product      Product  @relation(fields: [productId], references: [id])
+  qty          Decimal  @db.Decimal(18, 3)
+  rate         Decimal  @db.Decimal(18, 4)
+  discount     Decimal  @default(0) @db.Decimal(18, 2)
+  lineTotal    Decimal  @db.Decimal(18, 2) // qty*rate − discount
+  landedUnitCost Decimal @db.Decimal(18, 4) // after allocating invoice discount & costs
+
+  returnItems PurchaseReturnItem[]
+
+  @@map("purchase_items")
+}
+
+model PurchaseCost {
+  id          String   @id @default(cuid())
+  purchaseId  String
+  purchase    Purchase @relation(fields: [purchaseId], references: [id], onDelete: Cascade)
+  description String // Transport, Labour, ...
+  amount      Decimal  @db.Decimal(18, 2)
+  capitalize  Boolean  @default(true) // true → into inventory cost
+
+  @@map("purchase_costs")
+}
+
+model PurchasePayment {
+  id             String        @id @default(cuid())
+  paymentNo      String        @unique
+  date           DateTime      @db.Date
+  supplierId     String
+  supplier       Supplier      @relation(fields: [supplierId], references: [id])
+  moneyAccountId String
+  moneyAccount   MoneyAccount  @relation(fields: [moneyAccountId], references: [id])
+  amount         Decimal       @db.Decimal(18, 2)
+  reference      String? // cheque / bKash trx id
+  note           String?
+  status         JournalStatus @default(POSTED)
+  journalEntryId String        @unique
+  journalEntry   JournalEntry  @relation(fields: [journalEntryId], references: [id])
+  createdById    String
+  createdAt      DateTime      @default(now())
+
+  allocations PurchasePaymentAllocation[]
+
+  @@index([supplierId, date])
+  @@map("purchase_payments")
+}
+
+model PurchasePaymentAllocation {
+  paymentId  String
+  purchaseId String
+  payment    PurchasePayment @relation(fields: [paymentId], references: [id])
+  purchase   Purchase        @relation(fields: [purchaseId], references: [id])
+  amount     Decimal         @db.Decimal(18, 2)
+
+  @@id([paymentId, purchaseId])
+  @@map("purchase_payment_allocations")
+}
+
+model PurchaseReturn {
+  id             String        @id @default(cuid())
+  returnNo       String        @unique
+  date           DateTime      @db.Date
+  purchaseId     String?
+  purchase       Purchase?     @relation(fields: [purchaseId], references: [id])
+  supplierId     String
+  supplier       Supplier      @relation(fields: [supplierId], references: [id])
+  warehouseId    String
+  warehouse      Warehouse     @relation(fields: [warehouseId], references: [id])
+  total          Decimal       @db.Decimal(18, 2)
+  refundAccountId String? // null = adjust against payable
+  reason         String?
+  status         DocStatus     @default(DRAFT)
+  journalEntryId String?       @unique
+  journalEntry   JournalEntry? @relation(fields: [journalEntryId], references: [id])
+  createdById    String
+  createdAt      DateTime      @default(now())
+
+  items PurchaseReturnItem[]
+
+  @@map("purchase_returns")
+}
+
+model PurchaseReturnItem {
+  id             String         @id @default(cuid())
+  returnId       String
+  return         PurchaseReturn @relation(fields: [returnId], references: [id], onDelete: Cascade)
+  purchaseItemId String?
+  purchaseItem   PurchaseItem?  @relation(fields: [purchaseItemId], references: [id])
+  productId      String
+  product        Product        @relation(fields: [productId], references: [id])
+  qty            Decimal        @db.Decimal(18, 3)
+  rate           Decimal        @db.Decimal(18, 4) // credit value from supplier
+  lineTotal      Decimal        @db.Decimal(18, 2)
+
+  @@map("purchase_return_items")
+}
+
+// ============================ SALES ==========================================
+
+model SalesOrder {
+  id          String      @id @default(cuid())
+  orderNo     String      @unique
+  date        DateTime    @db.Date
+  customerId  String
+  customer    Customer    @relation(fields: [customerId], references: [id])
+  channel     SaleChannel
+  salesRepId  String?
+  salesRep    SalesRepresentative? @relation(fields: [salesRepId], references: [id])
+  deliveryDate DateTime?  @db.Date
+  total       Decimal     @db.Decimal(18, 2)
+  status      OrderStatus @default(DRAFT)
+  note        String?
+  createdById String
+  createdAt   DateTime    @default(now())
+  updatedAt   DateTime    @updatedAt
+
+  items SalesOrderItem[]
+  sales Sale[]
+
+  @@index([date])
+  @@map("sales_orders")
+}
+
+model SalesOrderItem {
+  id          String     @id @default(cuid())
+  orderId     String
+  order       SalesOrder @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  productId   String
+  product     Product    @relation(fields: [productId], references: [id])
+  qty         Decimal    @db.Decimal(18, 3)
+  invoicedQty Decimal    @default(0) @db.Decimal(18, 3)
+  rate        Decimal    @db.Decimal(18, 2)
+  discount    Decimal    @default(0) @db.Decimal(18, 2)
+
+  @@map("sales_order_items")
+}
+
+model Sale {
+  id             String        @id @default(cuid())
+  invoiceNo      String        @unique
+  date           DateTime      @db.Date
+  channel        SaleChannel
+  customerId     String
+  customer       Customer      @relation(fields: [customerId], references: [id])
+  warehouseId    String
+  warehouse      Warehouse     @relation(fields: [warehouseId], references: [id])
+  orderId        String?
+  order          SalesOrder?   @relation(fields: [orderId], references: [id])
+  salesRepId     String?
+  salesRep       SalesRepresentative? @relation(fields: [salesRepId], references: [id])
+  subtotal       Decimal       @db.Decimal(18, 2) // Σ line totals (after item discount)
+  invoiceDiscount Decimal      @default(0) @db.Decimal(18, 2)
+  vatAmount      Decimal       @default(0) @db.Decimal(18, 2)
+  deliveryCharge Decimal       @default(0) @db.Decimal(18, 2)
+  roundOff       Decimal       @default(0) @db.Decimal(18, 2)
+  grandTotal     Decimal       @db.Decimal(18, 2)
+  costTotal      Decimal       @default(0) @db.Decimal(18, 2) // COGS snapshot
+  paidAtSale     Decimal       @default(0) @db.Decimal(18, 2) // paid at posting → Cash / Credit / Due classification
+  paymentStatus  PaymentStatus @default(UNPAID)
+  status         DocStatus     @default(DRAFT)
+  deliveryStatus DeliveryStatus @default(PENDING) // warehouse delivery model
+  deliveredAt    DateTime?
+  deliveredById  String?
+  creditOverride Boolean       @default(false) // credit-limit breach approved
+  creditApprovedById String?
+  note           String?
+  createdById    String
+  postedById     String?
+  postedAt       DateTime?
+  journalEntryId String?       @unique
+  journalEntry   JournalEntry? @relation(fields: [journalEntryId], references: [id])
+  createdAt      DateTime      @default(now())
+  updatedAt      DateTime      @updatedAt
+
+  items       SaleItem[]
+  returns     SalesReturn[]
+  allocations SalesPaymentAllocation[]
+  commissions Commission[]
+
+  @@index([date, channel])
+  @@index([customerId, date])
+  @@index([salesRepId, date])
+  @@map("sales")
+}
+
+model SaleItem {
+  id        String   @id @default(cuid())
+  saleId    String
+  sale      Sale     @relation(fields: [saleId], references: [id], onDelete: Cascade)
+  productId String
+  product   Product  @relation(fields: [productId], references: [id])
+  qty       Decimal  @db.Decimal(18, 3)
+  rate      Decimal  @db.Decimal(18, 2) // price actually charged
+  listRate  Decimal  @db.Decimal(18, 2) // tier/special price at time of sale
+  discount  Decimal  @default(0) @db.Decimal(18, 2)
+  vatRate   Decimal  @default(0) @db.Decimal(5, 2)
+  vatAmount Decimal  @default(0) @db.Decimal(18, 2)
+  lineTotal Decimal  @db.Decimal(18, 2)
+  unitCost  Decimal  @default(0) @db.Decimal(18, 4) // WAC at posting → COGS
+
+  returnItems SalesReturnItem[]
+
+  @@map("sale_items")
+}
+
+/// Customer collection (money in). One payment may settle many invoices.
+model SalesPayment {
+  id             String        @id @default(cuid())
+  receiptNo      String        @unique
+  date           DateTime      @db.Date
+  customerId     String
+  customer       Customer      @relation(fields: [customerId], references: [id])
+  moneyAccountId String
+  moneyAccount   MoneyAccount  @relation(fields: [moneyAccountId], references: [id])
+  amount         Decimal       @db.Decimal(18, 2)
+  collectedByRepId String?
+  collectedByRep SalesRepresentative? @relation(fields: [collectedByRepId], references: [id])
+  reference      String?
+  note           String?
+  status         JournalStatus @default(POSTED)
+  journalEntryId String        @unique
+  journalEntry   JournalEntry  @relation(fields: [journalEntryId], references: [id])
+  createdById    String
+  createdAt      DateTime      @default(now())
+
+  allocations SalesPaymentAllocation[]
+
+  @@index([customerId, date])
+  @@map("sales_payments")
+}
+
+model SalesPaymentAllocation {
+  paymentId String
+  saleId    String
+  payment   SalesPayment @relation(fields: [paymentId], references: [id])
+  sale      Sale         @relation(fields: [saleId], references: [id])
+  amount    Decimal      @db.Decimal(18, 2)
+
+  @@id([paymentId, saleId])
+  @@map("sales_payment_allocations")
+}
+
+model SalesReturn {
+  id             String        @id @default(cuid())
+  returnNo       String        @unique
+  date           DateTime      @db.Date
+  saleId         String?
+  sale           Sale?         @relation(fields: [saleId], references: [id])
+  customerId     String
+  customer       Customer      @relation(fields: [customerId], references: [id])
+  warehouseId    String
+  warehouse      Warehouse     @relation(fields: [warehouseId], references: [id])
+  total          Decimal       @db.Decimal(18, 2)
+  refundAccountId String? // null = credit customer's account
+  restock        Boolean       @default(true) // false = damaged on return
+  reason         String?
+  status         DocStatus     @default(DRAFT)
+  journalEntryId String?       @unique
+  journalEntry   JournalEntry? @relation(fields: [journalEntryId], references: [id])
+  createdById    String
+  createdAt      DateTime      @default(now())
+
+  items SalesReturnItem[]
+
+  @@map("sales_returns")
+}
+
+model SalesReturnItem {
+  id         String      @id @default(cuid())
+  returnId   String
+  return     SalesReturn @relation(fields: [returnId], references: [id], onDelete: Cascade)
+  saleItemId String?
+  saleItem   SaleItem?   @relation(fields: [saleItemId], references: [id])
+  productId  String
+  product    Product     @relation(fields: [productId], references: [id])
+  qty        Decimal     @db.Decimal(18, 3)
+  rate       Decimal     @db.Decimal(18, 2) // credited price (net of discounts)
+  unitCost   Decimal     @db.Decimal(18, 4) // original COGS cost
+  lineTotal  Decimal     @db.Decimal(18, 2)
+
+  @@map("sales_return_items")
+}
+
+// ============================ ACCOUNTING =====================================
+
+model ChartOfAccount {
+  id            String        @id @default(cuid())
+  code          String        @unique // 1000, 1110 ...
+  name          String
+  type          AccountType
+  normalBalance NormalBalance
+  parentId      String?
+  parent        ChartOfAccount?  @relation("CoaTree", fields: [parentId], references: [id])
+  children      ChartOfAccount[] @relation("CoaTree")
+  isGroup       Boolean       @default(false) // groups cannot be posted to
+  isSystem      Boolean       @default(false) // protected
+  systemKey     String?       @unique // AR, AP, INVENTORY, COGS, SALES, VAT_OUTPUT ...
+  isActive      Boolean       @default(true)
+  createdAt     DateTime      @default(now())
+
+  lines            JournalLine[]
+  moneyAccount     MoneyAccount?
+  expenseCategories ExpenseCategory[]
+  incomeCategories  IncomeCategory[]
+
+  @@map("chart_of_accounts")
+}
+
+/// Cash / Bank / bKash / Nagad wallets — each backed by exactly one COA leaf.
+model MoneyAccount {
+  id            String           @id @default(cuid())
+  name          String           @unique // "Cash in Hand", "DBBL A/C 123", "bKash 01xxx"
+  kind          MoneyAccountKind
+  coaId         String           @unique
+  coa           ChartOfAccount   @relation(fields: [coaId], references: [id])
+  accountNumber String?
+  bankName      String?
+  branch        String?
+  isActive      Boolean          @default(true)
+  createdAt     DateTime         @default(now())
+
+  purchasePayments PurchasePayment[]
+  salesPayments    SalesPayment[]
+  expenses         Expense[]
+  incomes          Income[]
+
+  @@map("accounts")
+}
+
+model JournalEntry {
+  id              String        @id @default(cuid())
+  entryNo         String        @unique // JV-2627-000123
+  date            DateTime      @db.Date
+  financialYearId String
+  financialYear   FinancialYear @relation(fields: [financialYearId], references: [id])
+  source          JournalSource
+  sourceId        String? // id of originating document
+  narration       String
+  totalDebit      Decimal       @db.Decimal(18, 2)
+  totalCredit     Decimal       @db.Decimal(18, 2)
+  status          JournalStatus @default(POSTED)
+  reversalOfId    String?       @unique
+  reversalOf      JournalEntry? @relation("JournalReversal", fields: [reversalOfId], references: [id])
+  reversedBy      JournalEntry? @relation("JournalReversal")
+  createdById     String
+  createdAt       DateTime      @default(now())
+
+  lines           JournalLine[]
+  stockMovements  StockMovement[]
+  voucher         Voucher?
+  purchase        Purchase?
+  purchaseReturn  PurchaseReturn?
+  purchasePayment PurchasePayment?
+  sale            Sale?
+  salesReturn     SalesReturn?
+  salesPayment    SalesPayment?
+  stockAdjustment StockAdjustment?
+  expense         Expense?
+  income          Income?
+  commission      Commission?
+
+  // one live posting per document: partial UNIQUE index in raw SQL (DATABASE.md §6)
+  @@index([source, sourceId])
+  @@index([date])
+  @@map("journal_entries")
+}
+
+/// Exactly one of debit/credit > 0 (CHECK). Party columns form sub-ledgers.
+model JournalLine {
+  id             String         @id @default(cuid())
+  journalEntryId String
+  journalEntry   JournalEntry   @relation(fields: [journalEntryId], references: [id])
+  lineNo         Int
+  accountId      String
+  account        ChartOfAccount @relation(fields: [accountId], references: [id])
+  debit          Decimal        @default(0) @db.Decimal(18, 2)
+  credit         Decimal        @default(0) @db.Decimal(18, 2)
+  customerId     String?
+  customer       Customer?      @relation(fields: [customerId], references: [id])
+  supplierId     String?
+  supplier       Supplier?      @relation(fields: [supplierId], references: [id])
+  salesRepId     String?
+  salesRep       SalesRepresentative? @relation(fields: [salesRepId], references: [id])
+  employeeId     String?
+  employee       Employee?      @relation(fields: [employeeId], references: [id])
+  memo           String?
+  // denormalised from header for fast ledger queries (set by engine only)
+  date           DateTime       @db.Date
+
+  @@unique([journalEntryId, lineNo])
+  @@index([accountId, date])
+  @@index([customerId, date])
+  @@index([supplierId, date])
+  @@index([salesRepId, date])
+  @@map("journal_entry_lines")
+}
+
+/// Manual vouchers (receipt/payment/contra/journal) — the "transactions" table
+model Voucher {
+  id             String       @id @default(cuid())
+  voucherNo      String       @unique
+  type           VoucherType
+  date           DateTime     @db.Date
+  narration      String
+  reference      String?
+  amount         Decimal      @db.Decimal(18, 2)
+  journalEntryId String       @unique
+  journalEntry   JournalEntry @relation(fields: [journalEntryId], references: [id])
+  createdById    String
+  approvedById   String?
+  createdAt      DateTime     @default(now())
+
+  @@index([date, type])
+  @@map("transactions")
+}
+
+model ExpenseCategory {
+  id        String         @id @default(cuid())
+  name      String         @unique // Office, Salary, Transport, Electricity, Rent ...
+  coaId     String
+  coa       ChartOfAccount @relation(fields: [coaId], references: [id])
+  isActive  Boolean        @default(true)
+  expenses  Expense[]
+
+  @@map("expense_categories")
+}
+
+model Expense {
+  id             String          @id @default(cuid())
+  expenseNo      String          @unique
+  date           DateTime        @db.Date
+  categoryId     String
+  category       ExpenseCategory @relation(fields: [categoryId], references: [id])
+  moneyAccountId String
+  moneyAccount   MoneyAccount    @relation(fields: [moneyAccountId], references: [id])
+  amount         Decimal         @db.Decimal(18, 2)
+  reference      String?
+  description    String?
+  employeeId     String? // for salary
+  status         JournalStatus   @default(POSTED)
+  journalEntryId String          @unique
+  journalEntry   JournalEntry    @relation(fields: [journalEntryId], references: [id])
+  createdById    String
+  createdAt      DateTime        @default(now())
+
+  @@index([date])
+  @@map("expenses")
+}
+
+model IncomeCategory {
+  id       String         @id @default(cuid())
+  name     String         @unique
+  coaId    String
+  coa      ChartOfAccount @relation(fields: [coaId], references: [id])
+  isActive Boolean        @default(true)
+  incomes  Income[]
+
+  @@map("income_categories")
+}
+
+model Income {
+  id             String         @id @default(cuid())
+  incomeNo       String         @unique
+  date           DateTime       @db.Date
+  categoryId     String
+  category       IncomeCategory @relation(fields: [categoryId], references: [id])
+  moneyAccountId String
+  moneyAccount   MoneyAccount   @relation(fields: [moneyAccountId], references: [id])
+  amount         Decimal        @db.Decimal(18, 2)
+  reference      String?
+  description    String?
+  status         JournalStatus  @default(POSTED)
+  journalEntryId String         @unique
+  journalEntry   JournalEntry   @relation(fields: [journalEntryId], references: [id])
+  createdById    String
+  createdAt      DateTime       @default(now())
+
+  @@index([date])
+  @@map("incomes")
+}
+
+// ============================ SR & DSR =======================================
+
+model SalesRepresentative {
+  id          String       @id @default(cuid())
+  code        String       @unique
+  type        RepType
+  employeeId  String       @unique
+  employee    Employee     @relation(fields: [employeeId], references: [id])
+  supervisorId String? // SR supervising DSRs
+  supervisor  SalesRepresentative?  @relation("RepHierarchy", fields: [supervisorId], references: [id])
+  team        SalesRepresentative[] @relation("RepHierarchy")
+  area        String?
+  status      RecordStatus @default(ACTIVE)
+  createdAt   DateTime     @default(now())
+
+  customers    RepCustomerAssignment[]
+  orders       SalesOrder[]
+  sales        Sale[]
+  collections  SalesPayment[]
+  targets      SalesTarget[]
+  commissionRules CommissionRule[]
+  commissions  Commission[]
+  journalLines JournalLine[]
+
+  @@map("sales_representatives")
+}
+
+model RepCustomerAssignment {
+  repId      String
+  customerId String
+  rep        SalesRepresentative @relation(fields: [repId], references: [id], onDelete: Cascade)
+  customer   Customer            @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  assignedAt DateTime            @default(now())
+
+  @@id([repId, customerId])
+  @@map("rep_customer_assignments")
+}
+
+model SalesTarget {
+  id           String              @id @default(cuid())
+  repId        String
+  rep          SalesRepresentative @relation(fields: [repId], references: [id])
+  periodStart  DateTime            @db.Date
+  periodEnd    DateTime            @db.Date
+  salesTarget  Decimal             @db.Decimal(18, 2)
+  collectionTarget Decimal         @default(0) @db.Decimal(18, 2)
+
+  @@unique([repId, periodStart])
+  @@map("sales_targets")
+}
+
+model CommissionRule {
+  id         String              @id @default(cuid())
+  repId      String? // null = default rule for rep type
+  rep        SalesRepresentative? @relation(fields: [repId], references: [id])
+  repType    RepType?
+  basis      CommissionBasis     @default(NET_COLLECTED_SALES)
+  rate       Decimal             @db.Decimal(18, 4) // percent, e.g. 1.5000 = 1.5 %
+  effectiveFrom DateTime         @db.Date
+  effectiveTo   DateTime?        @db.Date
+
+  @@map("commission_rules")
+}
+
+/// Period commission statement. For NET_COLLECTED_SALES:
+/// base = collections allocated to the rep's invoices in the period
+///        − refunds/credits from sales returns on those invoices (net of discounts).
+model Commission {
+  id             String              @id @default(cuid())
+  repId          String
+  rep            SalesRepresentative @relation(fields: [repId], references: [id])
+  saleId         String? // set only for per-invoice bases
+  sale           Sale?               @relation(fields: [saleId], references: [id])
+  basis          CommissionBasis     @default(NET_COLLECTED_SALES)
+  periodStart    DateTime            @db.Date
+  periodEnd      DateTime            @db.Date
+  collectedAmount Decimal            @default(0) @db.Decimal(18, 2)
+  returnsAmount  Decimal             @default(0) @db.Decimal(18, 2)
+  baseAmount     Decimal             @db.Decimal(18, 2)
+  rate           Decimal             @db.Decimal(18, 4)
+  amount         Decimal             @db.Decimal(18, 2)
+  status         DocStatus           @default(DRAFT)
+  journalEntryId String?             @unique
+  journalEntry   JournalEntry?       @relation(fields: [journalEntryId], references: [id])
+  createdAt      DateTime            @default(now())
+
+  @@unique([repId, periodStart, periodEnd, basis])
+  @@map("commissions")
+}
+
+// ============================ COMMUNICATION ==================================
+
+model MessageTemplate {
+  id        String   @id @default(cuid())
+  code      String // INVOICE_CREATED, PAYMENT_RECEIVED, DUE_REMINDER ...
+  channel   Channel
+  subject   String? // email only
+  body      String // {{customer_name}}, {{amount}} placeholders
+  isActive  Boolean  @default(true)
+  updatedAt DateTime @updatedAt
+
+  @@unique([code, channel])
+  @@map("message_templates")
+}
+
+/// sms_logs + email history in one table, split by channel
+model MessageLog {
+  id          String        @id @default(cuid())
+  channel     Channel
+  recipient   String
+  subject     String?
+  body        String
+  templateCode String?
+  entity      String?
+  entityId    String?
+  status      MessageStatus @default(QUEUED)
+  providerRef String?
+  error       String?
+  attempts    Int           @default(0)
+  createdById String?
+  createdAt   DateTime      @default(now())
+  sentAt      DateTime?
+
+  @@index([channel, createdAt])
+  @@index([status])
+  @@map("sms_logs")
+}
+
+model Notification {
+  id        String   @id @default(cuid())
+  userId    String?  // null = broadcast to permitted roles
+  user      User?    @relation(fields: [userId], references: [id])
+  type      String // LOW_STOCK, CREDIT_LIMIT, APPROVAL_PENDING ...
+  title     String
+  body      String?
+  link      String?
+  readAt    DateTime?
+  createdAt DateTime @default(now())
+
+  @@index([userId, readAt])
+  @@map("notifications")
+}
+
+// ============================ WORKFLOW / SYSTEM ==============================
+
+/// Maker-checker approvals (backdated stock, adjustments, overrides, reversals)
+model ApprovalRequest {
+  id            String         @id @default(cuid())
+  type          ApprovalType
+  entity        String // Sale, StockAdjustment, JournalEntry ...
+  entityId      String
+  reason        String
+  payload       Json? // context shown to the approver (dates, amounts, products)
+  status        ApprovalStatus @default(PENDING)
+  requestedById String
+  requestedBy   User           @relation("ApprovalRequester", fields: [requestedById], references: [id])
+  decidedById   String? // must differ from requestedById (enforced in service + CHECK)
+  decidedBy     User?          @relation("ApprovalDecider", fields: [decidedById], references: [id])
+  decisionNote  String?
+  decidedAt     DateTime?
+  createdAt     DateTime       @default(now())
+
+  @@index([status, type])
+  @@index([entity, entityId])
+  @@map("approval_requests")
+}
+
+/// Excel/CSV import: upload → validate (preview + errors) → commit
+model ImportJob {
+  id          String       @id @default(cuid())
+  type        ImportType
+  fileName    String
+  status      ImportStatus @default(UPLOADED)
+  totalRows   Int          @default(0)
+  validRows   Int          @default(0)
+  errorRows   Int          @default(0)
+  duplicateRows Int        @default(0)
+  rows        Json? // parsed + normalised rows awaiting commit
+  errors      Json? // [{ row, field, message }]
+  createdById String
+  createdBy   User         @relation(fields: [createdById], references: [id])
+  committedAt DateTime?
+  createdAt   DateTime     @default(now())
+
+  @@index([type, createdAt])
+  @@map("import_jobs")
+}
+
+/// Fixed-window rate limiting that survives restarts (login, sensitive APIs)
+model RateLimit {
+  key         String   @id // e.g. "login:ip:1.2.3.4"
+  windowStart DateTime
+  count       Int      @default(0)
+
+  @@map("rate_limits")
+}

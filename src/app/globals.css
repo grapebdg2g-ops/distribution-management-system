@@ -1,0 +1,36 @@
+@import "tailwindcss";
+
+@theme {
+  --color-brand-50: #f5f3ff;
+  --color-brand-100: #ede9fe;
+  --color-brand-200: #ddd6fe;
+  --color-brand-300: #c4b5fd;
+  --color-brand-400: #a78bfa;
+  --color-brand-500: #8b5cf6;
+  --color-brand-600: #7c3aed;
+  --color-brand-700: #6d28d9;
+  --color-brand-800: #5b21b6;
+  --color-brand-900: #4c1d95;
+  --color-brand-950: #2e1065;
+  --font-sans: "Inter", "Segoe UI", system-ui, -apple-system, Roboto, "Helvetica Neue", Arial, sans-serif;
+}
+
+:root {
+  color-scheme: light;
+  /* chart roles (validated: series-1 passes lightness/chroma/contrast on white) */
+  --surface-1: #ffffff;
+  --text-primary: #18181b;
+  --text-secondary: #71717a;
+  --grid: #e4e4e7;
+  --series-1: #6d28d9;
+}
+
+html, body { height: 100%; }
+body { @apply bg-zinc-50 text-zinc-900 antialiased; font-feature-settings: "tnum" 1; }
+
+.num { font-variant-numeric: tabular-nums; }
+
+@media print {
+  .no-print { display: none !important; }
+  body { background: white; }
+}

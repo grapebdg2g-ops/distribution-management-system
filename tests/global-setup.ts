@@ -1,0 +1,17 @@
+import { execSync } from "node:child_process";
+import { config } from "dotenv";
+import pg from "pg";
+
+/** Recreate the test database schema from migrations once per test run. */
+export default async function setup() {
+  config({ quiet: true });
+  const url = process.env.TEST_DATABASE_URL;
+  if (!url) throw new Error("TEST_DATABASE_URL must be set");
+  if (url === process.env.DATABASE_URL) throw new Error("TEST_DATABASE_URL must differ from DATABASE_URL");
+  if (!/test/i.test(new URL(url).pathname)) throw new Error("Refusing to wipe a database whose name does not contain 'test'");
+  const client = new pg.Client({ connectionString: url });
+  await client.connect();
+  await client.query("DROP SCHEMA IF EXISTS public CASCADE; CREATE SCHEMA public;");
+  await client.end();
+  execSync("npx prisma migrate deploy", { env: { ...process.env, DATABASE_URL: url }, stdio: "pipe" });
+}
