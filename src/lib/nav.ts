@@ -1,7 +1,7 @@
 import type { Module } from "./permissions";
 
 /** Phase currently delivered. Sidebar shows only modules whose phase <= this (no dead links). */
-export const DELIVERED_PHASE = 2;
+export const DELIVERED_PHASE = 3;
 
 export interface NavItem {
   label: string;

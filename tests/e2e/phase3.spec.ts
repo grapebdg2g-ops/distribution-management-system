@@ -41,6 +41,13 @@ async function addProduct(page: Page, search: string, name: string) {
 }
 
 test.describe.serial("Phase 3 sales", () => {
+  test("sidebar shows the Phase 3 modules", async ({ page }) => {
+    await signIn(page, ADMIN);
+    const nav = page.getByRole("navigation", { name: "Main navigation" });
+    for (const name of ["Order Management", "Sales", "SR & DSR", "Retailer"]) await expect(nav.getByRole("link", { name, exact: true })).toBeVisible();
+    await expect(page.getByText("Phase 3 · modules appear as they are delivered")).toBeVisible();
+  });
+
   test("customer is created with a credit limit", async ({ page }) => {
     await signIn(page, ADMIN);
     await page.goto("/customers");
@@ -281,9 +288,10 @@ test.describe.serial("Phase 3 sales", () => {
     await page.goto("/sales/registers?from=2026-01-01");
     await expect(page.getByRole("heading", { name: "Sales registers" })).toBeVisible();
     await expect(page.getByRole("row", { name: /INV-\d{4}-000001/ })).toBeVisible();
+    const tabs = page.getByRole("navigation", { name: "Registers" });
     for (const tab of ["Collections", "Sales returns", "Gross profit"]) {
-      await page.getByRole("link", { name: tab, exact: true }).click();
-      await expect(page.getByRole("link", { name: tab, exact: true })).toHaveAttribute("aria-current", "page");
+      await tabs.getByRole("link", { name: tab, exact: true }).click();
+      await expect(tabs.getByRole("link", { name: tab, exact: true })).toHaveAttribute("aria-current", "page");
       await expect(page.getByText(/^Total \(/)).toBeVisible();
     }
     const [download] = await Promise.all([page.waitForEvent("download"), page.getByRole("link", { name: "Export CSV" }).click()]);

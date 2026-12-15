@@ -82,6 +82,91 @@ export const CHECKS: Check[] = [
           WHERE ABS(v - sm) > GREATEST(0.01 * n, 0.01)`,
     describe: (r) => `Σ qty × avg cost ${r.v} vs Σ movement value ${r.sm}`,
   },
+  // ───────── Phase 3: sales, collections, returns, orders, counts ─────────
+  {
+    name: "Every posted invoice debits its customer's AR with the grand total, less any payment at sale",
+    sql: `SELECT s."invoiceNo", s."grandTotal"::text gt, s."paidAtSale"::text paid, COALESCE(x.ar, 0)::text ar
+          FROM "sales" s
+          LEFT JOIN (SELECT l."journalEntryId", l."customerId", SUM(l."debit") - SUM(l."credit") ar FROM "journal_entry_lines" l
+                     JOIN "chart_of_accounts" c ON c."id" = l."accountId" WHERE c."systemKey" = 'AR' GROUP BY 1, 2) x
+            ON x."journalEntryId" = s."journalEntryId" AND x."customerId" = s."customerId"
+          WHERE s."status" IN ('POSTED','REVERSED') AND COALESCE(x.ar, 0) <> s."grandTotal"
+            - COALESCE((SELECT p."amount" FROM "sales_payments" p WHERE p."atSaleId" = s."id" AND p."journalEntryId" = s."journalEntryId"), 0)`,
+    describe: (r) => `${r.invoiceNo}: AR ${r.ar} ≠ total ${r.gt} − paid at sale (${r.paid})`,
+  },
+  {
+    name: "Allocations never exceed the receipt, nor the invoice (with credited returns)",
+    sql: `SELECT 'receipt ' || p."receiptNo" doc, p."amount"::text lim, SUM(a."amount")::text used
+          FROM "sales_payments" p JOIN "sales_payment_allocations" a ON a."paymentId" = p."id"
+          WHERE p."status" = 'POSTED' GROUP BY p."id" HAVING SUM(a."amount") > p."amount"
+          UNION ALL
+          SELECT 'invoice ' || s."invoiceNo", s."grandTotal"::text,
+            (COALESCE((SELECT SUM(a."amount") FROM "sales_payment_allocations" a JOIN "sales_payments" p ON p."id" = a."paymentId"
+                       WHERE a."saleId" = s."id" AND p."status" = 'POSTED'), 0)
+             + COALESCE((SELECT SUM(r."total") FROM "sales_returns" r WHERE r."saleId" = s."id" AND r."status" = 'POSTED' AND r."refundAccountId" IS NULL), 0))::text
+          FROM "sales" s WHERE s."status" = 'POSTED'
+            AND COALESCE((SELECT SUM(a."amount") FROM "sales_payment_allocations" a JOIN "sales_payments" p ON p."id" = a."paymentId"
+                          WHERE a."saleId" = s."id" AND p."status" = 'POSTED'), 0)
+              + COALESCE((SELECT SUM(r."total") FROM "sales_returns" r WHERE r."saleId" = s."id" AND r."status" = 'POSTED' AND r."refundAccountId" IS NULL), 0)
+              > s."grandTotal"`,
+    describe: (r) => `${r.doc}: ${r.used} applied, more than ${r.lim}`,
+  },
+  {
+    name: "Cost of sales equals the stock ledger (sales, reversals, returns; damaged returns written off)",
+    sql: `SELECT cogs::text, mv::text, dmg::text FROM (
+            SELECT (SELECT COALESCE(SUM(l."debit" - l."credit"), 0) FROM "journal_entry_lines" l
+                      JOIN "chart_of_accounts" c ON c."id" = l."accountId" WHERE c."systemKey" = 'COGS') cogs,
+                   (SELECT COALESCE(-SUM("totalCost"), 0) FROM "stock_movements" WHERE "sourceType" IN ('SALE','SALE_REVERSAL','SALES_RETURN')) mv,
+                   (SELECT COALESCE(SUM(l."debit"), 0) FROM "journal_entry_lines" l JOIN "journal_entries" e ON e."id" = l."journalEntryId"
+                      JOIN "chart_of_accounts" c ON c."id" = l."accountId" WHERE c."systemKey" = 'STOCK_DAMAGE' AND e."source" = 'SALES_RETURN') dmg) x
+          WHERE cogs <> mv - dmg`,
+    describe: (r) => `COGS account ${r.cogs} ≠ stock-ledger cost of sales ${r.mv} − damaged returns ${r.dmg}`,
+  },
+  {
+    name: "The Walk-in Customer never carries a balance (decisions Q6, Q9)",
+    sql: `SELECT cu."name", SUM(l."debit" - l."credit")::text bal FROM "journal_entry_lines" l
+          JOIN "chart_of_accounts" c ON c."id" = l."accountId" JOIN "customers" cu ON cu."id" = l."customerId"
+          WHERE c."systemKey" = 'AR' AND cu."isWalkIn" GROUP BY cu."id" HAVING SUM(l."debit" - l."credit") <> 0`,
+    describe: (r) => `${r.name}: AR balance ${r.bal}`,
+  },
+  {
+    name: "Every line posted below cost has an independent below-cost approval (decision Q1)",
+    sql: `SELECT s."invoiceNo", p."name", (si."lineTotal" - si."invoiceDiscountShare")::text net, (si."qty" * m."unitCost")::text cost
+          FROM "sale_items" si JOIN "sales" s ON s."id" = si."saleId" JOIN "products" p ON p."id" = si."productId"
+          JOIN "stock_movements" m ON m."sourceType" = 'SALE' AND m."sourceId" = s."id" AND m."sourceLineId" = si."id"
+          LEFT JOIN "approval_requests" a ON a."id" = s."belowCostApprovalId"
+          WHERE s."status" IN ('POSTED','REVERSED') AND si."lineTotal" - si."invoiceDiscountShare" < si."qty" * m."unitCost"
+            AND (a."id" IS NULL OR a."status" <> 'APPROVED' OR a."decidedById" IS NULL OR a."decidedById" = a."requestedById"
+                 OR a."decidedById" = s."createdById" OR a."decidedById" = s."postedById")`,
+    describe: (r) => `${r.invoiceNo} ${r.name}: net ${r.net} < cost ${r.cost} without an independent approval`,
+  },
+  {
+    name: "Order invoiced quantities equal the posted invoices made from them",
+    sql: `WITH o AS (SELECT "orderId", "productId", SUM("invoicedQty") q FROM "sales_order_items" GROUP BY 1, 2),
+          s AS (SELECT sa."orderId", si."productId", SUM(si."qty") q FROM "sale_items" si JOIN "sales" sa ON sa."id" = si."saleId"
+                WHERE sa."orderId" IS NOT NULL AND sa."status" = 'POSTED' GROUP BY 1, 2)
+          SELECT so."orderNo", p."name", COALESCE(o.q, 0)::text ord, COALESCE(s.q, 0)::text inv
+          FROM o FULL JOIN s ON s."orderId" = o."orderId" AND s."productId" = o."productId"
+          JOIN "sales_orders" so ON so."id" = COALESCE(o."orderId", s."orderId") JOIN "products" p ON p."id" = COALESCE(o."productId", s."productId")
+          WHERE COALESCE(o.q, 0) <> COALESCE(s.q, 0)`,
+    describe: (r) => `${r.orderNo} ${r.name}: order shows ${r.ord} invoiced, posted invoices ${r.inv}`,
+  },
+  {
+    name: "Returns never exceed the quantity sold on the invoice line",
+    sql: `SELECT s."invoiceNo", p."name", si."qty"::text sold, SUM(ri."qty")::text ret
+          FROM "sales_return_items" ri JOIN "sales_returns" r ON r."id" = ri."returnId" AND r."status" = 'POSTED'
+          JOIN "sale_items" si ON si."id" = ri."saleItemId" JOIN "sales" s ON s."id" = si."saleId" JOIN "products" p ON p."id" = si."productId"
+          GROUP BY s."invoiceNo", p."name", si."id" HAVING SUM(ri."qty") > si."qty"`,
+    describe: (r) => `${r.invoiceNo} ${r.name}: ${r.ret} returned of ${r.sold} sold`,
+  },
+  {
+    name: "Posted stock counts match their posted physical-count adjustment",
+    sql: `SELECT c."countNo", c."status"::text cs, a."status"::text ast FROM "stock_counts" c LEFT JOIN "stock_adjustments" a ON a."id" = c."adjustmentId"
+          WHERE (c."status" = 'POSTED' AND c."adjustmentId" IS NOT NULL AND a."status" <> 'POSTED')
+             OR (a."status" = 'POSTED' AND c."status" <> 'POSTED')
+             OR (a."id" IS NOT NULL AND a."reason" <> 'PHYSICAL_COUNT')`,
+    describe: (r) => `${r.countNo}: count ${r.cs}, adjustment ${r.ast ?? "none"}`,
+  },
 ];
 
 export type CheckResult = { name: string; ok: boolean; problems: string[] };
