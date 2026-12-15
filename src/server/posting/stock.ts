@@ -18,7 +18,8 @@ import { assertNotBackdated } from "./backdating";
  *    empties the stock takes the whole remaining value, so no rounding residue is left behind.
  *  - no movement is dated before a later movement of the same product (back-dating rule, see
  *    ./backdating.ts), so the quantity checked here is also the quantity on every later date.
- *  - quantity can only go below zero when the caller passes `allowNegative` (an approved exception).
+ *  - quantity can never go below zero: there is no override for any user or document (owner's decision
+ *    of 15-12-2026), and PostgreSQL CHECK constraints refuse it even for direct SQL.
  *
  * Usage (inside one transaction, together with the document and its journal):
  *   const plan = await planStock(tx, input);       // locks rows, validates, computes values
@@ -45,7 +46,6 @@ export interface StockInput {
   sourceId: string;
   userId: string;
   lines: StockLineInput[];
-  allowNegative?: boolean;
   /** How the document is named in a back-dating refusal, e.g. "Purchase PUR-0001". */
   label?: string;
 }
@@ -132,7 +132,7 @@ export async function planStock(tx: Tx, input: StockInput): Promise<StockPlan> {
     } else {
       const out = q.abs();
       const newQty = s.qty.minus(out);
-      if (newQty.lt(0) && !input.allowNegative) {
+      if (newQty.lt(0)) {
         throw rule(`Not enough stock for ${p.name}: available ${s.qty.toFixed(3).replace(/\.?0+$/, "")}, required ${out.toFixed(3).replace(/\.?0+$/, "")}`, {
           code: "INSUFFICIENT_STOCK", productId: p.id, available: qtyStr(s.qty), required: qtyStr(out),
         });
@@ -199,14 +199,13 @@ export async function isLatestForProducts(db: Db, sourceType: string, sourceId: 
 }
 
 /** Plan the exact reversal of a document's movements (same quantities and values, opposite sign). */
-export async function planStockReversal(tx: Tx, args: { sourceType: string; sourceId: string; date: string; userId: string; sourceTypeOfReversal: string; type?: StockMovementType; allowNegative?: boolean }) {
+export async function planStockReversal(tx: Tx, args: { sourceType: string; sourceId: string; date: string; userId: string; sourceTypeOfReversal: string; type?: StockMovementType }) {
   const orig = await tx.stockMovement.findMany({ where: { sourceType: args.sourceType, sourceId: args.sourceId, reversalOfId: null }, orderBy: { createdAt: "asc" } });
   if (!orig.length) throw rule("This document has no stock movements to reverse");
   const warehouseId = orig[0].warehouseId;
   const type = args.type ?? ((orig[0].qty.gt(0) ? "ADJUSTMENT_OUT" : "ADJUSTMENT_IN") as StockMovementType);
   return planStock(tx, {
     warehouseId, date: args.date, type, sourceType: args.sourceTypeOfReversal, sourceId: args.sourceId, userId: args.userId,
-    allowNegative: args.allowNegative,
     lines: orig.map((m) => ({
       productId: m.productId, qty: dec(m.qty.toString()).negated(),
       value: dec(m.totalCost.toString()).abs(), sourceLineId: m.sourceLineId, reversalOfId: m.id,

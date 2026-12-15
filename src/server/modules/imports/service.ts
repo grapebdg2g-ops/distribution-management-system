@@ -9,7 +9,7 @@ import { postJournal, type JournalLineInput } from "../../posting/journal";
 import { applyStock, planStock } from "../../posting/stock";
 import { withBackdatingAudit } from "../../posting/backdating";
 import { nextCode } from "../catalog/service";
-import { APPROVAL_LABELS, canDecide, requestApproval } from "../approvals/service";
+import { canDecide, requestApproval } from "../approvals/service";
 import { defaultWarehouse } from "../warehouse/service";
 import { productSchema } from "@/lib/validation/catalog";
 import { supplierSchema } from "@/lib/validation/suppliers";
@@ -459,23 +459,34 @@ async function commitLocked(tx: Tx, actor: AuthContext, job: Awaited<ReturnType<
 
 // ───────────────────────────── Approval (maker-checker) ─────────────────────────────
 
-/** Sum of the valid rows' amounts, for the approval request (the approver sees what will post). */
-function validTotal(stored: Stored) {
-  return stored.rows.filter((r) => r.status === "VALID").reduce((s, r) => s.plus(dec((r.raw.amount ?? "0").replace(/,/g, "") || "0")), new D(0));
+/** What the approver is asked to post: rows and their total value (stock value, or net balance). */
+function postingTotal(values: Values[]) {
+  return values.reduce((s, v) => s.plus(dec(((v.value ?? v.amount ?? "0") as string))), new D(0));
 }
 
-/** The uploader (or another importer) asks for approval of a checked file. Nothing posts yet. */
+/**
+ * The uploader (or another importer) asks for approval of a checked opening import. The file is
+ * validated again first, so the request describes exactly what would post now. Nothing posts yet.
+ */
 export async function submitImport(actor: AuthContext, id: string, meta: Meta) {
   const job = await prisma.importJob.findUnique({ where: { id } });
   if (!job) throw notFound("Import");
-  const spec = IMPORT_SPECS[job.type as ImportTypeKey];
+  const type = job.type as ImportTypeKey;
+  const spec = IMPORT_SPECS[type];
   if (!spec.requiresApproval) throw rule("This import does not need approval; import it directly");
   if (job.status !== "VALIDATED") throw rule(`This import is ${job.status.toLowerCase()}`);
   const stored = job.rows as unknown as Stored;
+  const again = await VALIDATORS[type](prisma, stored.rows.map((r) => ({ row: r.row, raw: r.raw })), stored.date);
+  if (again.rows.some((r, i) => (r.status === "VALID") !== (stored.rows[i].status === "VALID"))) {
+    throw rule("The data changed since this file was checked (another user may have added the same records). Upload the file again to re-check it.");
+  }
+  const values = again.values.filter((v): v is Values => v !== null);
+  const total = moneyStr(postingTotal(values));
+  const what = type === "OPENING_STOCK" ? `${values.length} product(s), value ৳ ${total}` : `${values.length} row(s), net ৳ ${total}`;
   const req = await requestApproval(actor, {
     type: "OPENING_BALANCE_IMPORT", entity: "ImportJob", entityId: id,
-    reason: `${spec.label} as of ${isoToDMY(stored.date!)}: ${job.validRows} account(s), total ৳ ${moneyStr(validTotal(stored))} (file ${job.fileName})`,
-    payload: { date: stored.date, validRows: job.validRows, total: moneyStr(validTotal(stored)) },
+    reason: `${spec.label} as of ${isoToDMY(stored.date!)}: ${what} (file ${job.fileName})`,
+    payload: { importType: type, date: stored.date, validRows: values.length, total },
   }, meta);
   return { id, status: "PENDING_APPROVAL" as const, approvalId: req.id };
 }
@@ -504,7 +515,7 @@ export async function decideImport(actor: AuthContext, id: string, decision: "AP
     await tx.notification.create({
       data: {
         userId: req.requestedById, type: "APPROVAL_DECIDED",
-        title: `${APPROVAL_LABELS.OPENING_BALANCE_IMPORT} ${decision === "APPROVED" ? "approved and posted" : "rejected"}`,
+        title: `${IMPORT_SPECS[job.type as ImportTypeKey].label} ${decision === "APPROVED" ? "approved and posted" : "rejected"}`,
         body: note?.trim() || req.reason, link: `/products/import/${id}`,
       },
     });

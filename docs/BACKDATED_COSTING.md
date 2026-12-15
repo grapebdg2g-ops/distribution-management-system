@@ -106,7 +106,7 @@ The owner approved Option A in a stricter form: refuse a back-dated document if 
    - Every stock document is covered: purchases, purchase returns, stock adjustments, opening stock and purchase reversals.
    - The submit step of an adjustment checks it too, so a back-dated adjustment never reaches a checker.
 2. **Never negative on any date:** no movement can be dated before a later one, so the quantity after posting is also the quantity on every later date, and the existing stock check covers all dates.
-   - The only exception is the Admin-only setting *Allow negative stock (with approval)* for adjustments (off by default; see *Decisions*).
+   - There is no exception: the setting *Allow negative stock* was removed on 15-12-2026, and database constraints refuse negative quantities.
 3. **Today's date instead:** the refusal names the products and their last movement dates.
    - Purchases and purchase returns accept `useTodayDate`; adjustments accept it on submit. The document is re-dated to today and posted (or submitted).
    - The screens show a button "Change the date to DD-MM-YYYY and post".

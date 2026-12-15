@@ -3,7 +3,7 @@
 Project: Distribution Management System (wholesale + retail, Bangladesh, BDT)
 
 ## Current status
-**Stage:** Phase 2 (Products, Inventory & Purchasing) — ✅ complete; review rounds 1–3 done, the owner's decisions of 15-12-2026 implemented. Pull request open as a **draft**, not merged. **Waiting for the owner's final approval before merging or starting Phase 3.**
+**Stage:** Phase 2 (Products, Inventory & Purchasing) — ✅ complete; review rounds 1–4 done, all of the owner's decisions of 15-12-2026 implemented. Pull request open as a **draft**, not merged. **Waiting for the owner's final approval before merging or starting Phase 3.**
 
 ## Phases
 | Phase | Scope | Status |
@@ -81,7 +81,7 @@ Project: Distribution Management System (wholesale + retail, Bangladesh, BDT)
 ### Stock engine (`src/server/posting/stock.ts`)
 - Perpetual **weighted average cost**. `planStock` locks the inventory rows (`FOR UPDATE`, product-id order), validates and values every line; `applyStock` writes the movements and the running state. Callers post the journal from the plan's exact amounts, so stock value and the Inventory account always move together, in one transaction.
 - Book value = Σ `stock_movements.totalCost`. When stock reaches zero the issue takes the whole remaining value, so no rounding residue is left behind.
-- **Negative stock is refused** (`INSUFFICIENT_STOCK`, with available and required quantities). The engine has an `allowNegative` flag for the Phase 3 approval flow; in Phase 2 it is only on when an Admin enables `stock.allowNegative`.
+- **Negative stock is impossible** (`INSUFFICIENT_STOCK`, with available and required quantities). There is no flag, setting or permission that allows it (the `allowNegative` flag and the `stock.allowNegative` setting were removed on 15-12-2026), and database CHECK constraints refuse it.
 - Whole-number units reject fractional quantities everywhere.
 - Back-dating: since 15-12-2026 a stock document dated before a later movement of one of its products is refused (Option A, `posting/backdating.ts`). Originally it needed an Admin's approval (decision 7).
 
@@ -306,6 +306,40 @@ Tests: 188 / 188 (35 unit + 153 integration, `npm run check`), 21 / 21 e2e.
 - **New e2e tests:** the cash opening balance approved by an Accountant; a back-dated purchase refused and posted with today's date.
 - **Migration `20261217000200`:** verified on an empty database (no drift) and applied to the dev database.
 
+## Owner's final decisions before merge (15-12-2026, fourth round): implemented
+| # | Decision | Done |
+|---|---|---|
+| 1 | **Negative stock impossible everywhere**, adjustments included; the setting removed; no one may bypass it | Yes |
+| 2 | **Commit author:** the GitHub username instead of the business name, still with the private no-reply e-mail; history unchanged | Yes. Author `grapebdg2g-ops <287661699+grapebdg2g-ops@users.noreply.github.com>` from this round's commit |
+| 3 | **Independent approval for every opening import** (opening stock, customer and supplier balances, as already for cash & bank) | Yes |
+| 4–7 | Repository stays public; all test suites and both CI jobs pass; docs updated; no merge, no Phase 3 | Yes |
+
+### 1. Negative stock
+- **Removed:** the setting *Allow negative stock (with approval)* (`stock.allowNegative`; a stored value is ignored and cannot be saved again) and the engine's `allowNegative` flag. The stock engine has no override for any user, role or document type.
+- **Database:** CHECK constraints `inventory.qtyOnHand ≥ 0` and `stock_movements.qtyAfter ≥ 0` (migration `20261217000300_no_negative_stock`) refuse it even for direct SQL.
+- **Unused:** the approval type `NEGATIVE_STOCK` stays in the enum but is never created and is hidden from the Approvals filter.
+- **Tests:** `tests/integration/negative-stock.test.ts` (14). Plus the engine test with direct SQL and the existing purchase, return and reversal tests.
+  - every adjustment reason, approved by a Super Admin;
+  - down to exactly zero, then 0.001 kg more;
+  - stock that never existed;
+  - a second adjustment crossing zero;
+  - a multi-product adjustment;
+  - concurrent approvals;
+  - purchase returns and reversals of stock that has left;
+  - negative quantities refused in purchases and opening stock;
+  - a legacy stored setting value has no effect.
+
+### 3. Opening imports need independent approval
+- **Coverage:** `requiresApproval` on OPENING_STOCK, CUSTOMER_OPENING_BALANCES, SUPPLIER_OPENING_BALANCES and MONEY_ACCOUNT_OPENING_BALANCES. Direct import is refused.
+- **Approval:** the approver needs `approvals:APPROVE` + `accounting:APPROVE` and is neither the uploader nor the submitter.
+- **Re-validated:** at submission (the request states rows and total) and again inside the approving transaction.
+- **Audited:** IMPORT_UPLOAD → REQUEST_APPROVAL (submission) → APPROVE + IMPORT_COMMIT (posting), or REJECT with the reason. The requester is notified.
+- **Accounting:** one OPENING_BALANCE journal entry per import against Opening Balance Equity. Opening stock writes matching OPENING stock movements.
+- **Frozen once posted:** journal and stock records are immutable. New triggers (migration `20261217000400_opening_import_controls`) also freeze a committed import and a party's posted opening balance.
+- **Tests:** `tests/integration/opening-import-approval.test.ts` (11): approval and rejection per type, independence of uploader and submitter, re-validation at submission and approval, double entry, frozen records. The existing import tests now post through approval.
+
+Tests: 213 / 213 (35 unit + 178 integration, `npm run check`), 21 / 21 e2e. Migrations `20261217000300` and `20261217000400` verified on an empty database (no drift) and applied to the dev database.
+
 ## Fixes found during Phase 1 verification
 - Backup list crashed once a backup existed (Node 22 `fs.Stats` dates are getters and are lost when spread). Fixed; covered by `tests/integration/backup.test.ts` and the E2E backup test.
 - Dialogs had no accessible name, and the navigation landmark label sat on the wrong element. Both fixed.
@@ -314,7 +348,7 @@ Tests: 188 / 188 (35 unit + 153 integration, `npm run check`), 21 / 21 e2e.
 ## Carried over to later phases
 - More cash accounts (petty cash etc.), editing money-account details and transfers between accounts: Phase 4 (account management and contra vouchers). Opening balances of cash, bank and mobile-banking accounts can already be imported.
 - Correcting a posted opening balance (by reversal): Phase 4, with journal vouchers. Until then the approval step is the safeguard.
-- Negative-stock override with approval (the engine flag exists): Phase 3, with sales.
+- Sales (Phase 3) must also refuse to sell more than is in stock: the engine and the database already refuse negative stock.
 - Physical stock count sheets (count → variance → adjustment): Phase 3, when stock moves daily through sales. Count differences can already be posted as "Physical count" adjustments.
 - Low-stock notifications: Phase 3, with sales. Low stock is already shown on the Products and Stock screens.
 - Customer screens: Phase 3. Customers and their opening balances can already be imported and are stored.
@@ -353,6 +387,8 @@ Tests: 188 / 188 (35 unit + 153 integration, `npm run check`), 21 / 21 e2e.
 | 15-12-2026 | Third round (owner): back-dated stock documents refused outright (Option A, strict form) instead of Admin approval; checked in the stock engine so no caller can bypass it |
 | 15-12-2026 | Third round (owner): cash & bank opening balances imported with maker-checker approval; approval posts in the same transaction, as with stock adjustments |
 | 15-12-2026 | Third round (owner): repository stays public; future commits use the GitHub no-reply e-mail address; history is not rewritten |
+| 15-12-2026 | Fourth round (owner): negative stock impossible everywhere (no setting, no override, DB constraints); commit author is the GitHub username |
+| 15-12-2026 | Fourth round (owner): every opening import needs independent approval; committed imports and posted party opening balances are frozen by triggers |
 | 15-12-2026 | Second review: Inventory protected in two layers (engine allowlist + commit-time DB rule), not only detected by db:verify |
 | 15-12-2026 | Second review: purchases.costAllocation not back-filled for older purchases; recording a guessed basis would falsify the audit trail |
 | 15-12-2026 | Phase 2: spreadsheet libraries `read-excel-file` (read .xlsx) and `papaparse` (CSV) chosen; `exceljs` and `write-excel-file` rejected because of audit advisories. Templates and reports are CSV, which Excel opens directly |

@@ -1,12 +1,13 @@
 import { readFileSync } from "node:fs";
 import { beforeEach, describe, expect, it } from "vitest";
 import { prisma } from "@/server/db";
-import { cancelImport, commitImport, errorReport, getImport, templateCsv, uploadImport } from "@/server/modules/imports/service";
+import { cancelImport, commitImport, errorReport, getImport, submitImport, templateCsv, uploadImport } from "@/server/modules/imports/service";
+import { decide } from "@/server/modules/approvals/decide";
 import { supplierBalances } from "@/server/modules/suppliers/service";
 import { systemAccount } from "@/server/posting/accounts";
 import { accountBalance } from "@/server/posting/ledger";
 import { runChecks } from "../../scripts/verify-ledgers";
-import { freshDb, makeProduct, meta, superAdmin } from "../helpers";
+import { freshDb, makeProduct, meta, superAdmin, userWithRole } from "../helpers";
 import type { AuthContext } from "@/server/auth/session";
 
 let auth: AuthContext;
@@ -18,6 +19,13 @@ beforeEach(async () => {
 const csv = (...lines: string[]) => Buffer.from(lines.join("\n"), "utf8");
 const up = (type: string, buf: Buffer, fileName = "data.csv", date?: string) => uploadImport(auth, { type, fileName, buf, date }, meta);
 const bal = async (key: string) => (await accountBalance(prisma, (await systemAccount(prisma, key as never)).id)).toFixed(2);
+/** Opening imports post only when a second person approves them (owner's decision, 15-12-2026). */
+const approveImport = async (jobId: string) => {
+  await submitImport(auth, jobId, meta);
+  const req = await prisma.approvalRequest.findFirstOrThrow({ where: { entity: "ImportJob", entityId: jobId, status: "PENDING" } });
+  const accountant = (await userWithRole("ACCOUNTANT")).auth;
+  return decide(accountant, req.id, "APPROVED", null, meta) as Promise<Record<string, unknown>>;
+};
 const ledgersOk = async () => expect((await runChecks(process.env.DATABASE_URL!)).filter((r) => !r.ok)).toEqual([]);
 
 describe("file handling", () => {
@@ -96,8 +104,8 @@ describe("opening balances", () => {
     const [ca, cb] = await Promise.all([a, b].map((p) => prisma.product.findUniqueOrThrow({ where: { id: p.id } })));
     const job = await up("OPENING_STOCK", csv("Product Code,Quantity,Unit Cost", `${ca.code},10,50`, `${cb.code},25.5,80`, `${ca.code},1,1`, "NOPE,1,1"), "o.csv", "2026-07-01");
     expect(job).toMatchObject({ validRows: 2, duplicateRows: 1, errorRows: 1 });
-    const res = await commitImport(auth, job.id, meta);
-    expect(res).toMatchObject({ value: "2540.00" });
+    const res = await approveImport(job.id);
+    expect(res).toMatchObject({ status: "COMMITTED", value: "2540.00" });
     expect(await bal("INVENTORY")).toBe("2540.00");
     expect(await bal("OPENING_EQUITY")).toBe("2540.00");
     expect((await prisma.inventory.findFirstOrThrow({ where: { productId: b.id } })).avgCost.toFixed(4)).toBe("80.0000");
@@ -111,7 +119,7 @@ describe("opening balances", () => {
     await prisma.supplier.create({ data: { code: "S2", companyName: "Advance Co", mobile: "01711111112" } });
     const job = await up("SUPPLIER_OPENING_BALANCES", csv("Supplier Code,Amount", "s1,\"12,000.00\"", "S2,-500", "S3,10", "S1,1"), "s.csv", "2026-07-01");
     expect(job).toMatchObject({ validRows: 2, errorRows: 1, duplicateRows: 1 });
-    await commitImport(auth, job.id, meta);
+    await approveImport(job.id);
     expect((await supplierBalances(prisma, [s1.id])).get(s1.id)).toBe("12000.00");
     expect(await bal("AP")).toBe("11500.00");
     expect(await bal("OPENING_EQUITY")).toBe("-11500.00");
@@ -119,7 +127,7 @@ describe("opening balances", () => {
 
     await prisma.customer.create({ data: { code: "C1", name: "Rahim", mobile: "01811111111", type: "RETAIL", defaultTier: "RETAIL" } });
     const cj = await up("CUSTOMER_OPENING_BALANCES", csv("Customer Code,Amount", "C1,5250.50"), "c.csv", "2026-07-01");
-    await commitImport(auth, cj.id, meta);
+    await approveImport(cj.id);
     expect(await bal("AR")).toBe("5250.50");
     await ledgersOk();
   });

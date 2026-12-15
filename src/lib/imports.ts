@@ -86,8 +86,8 @@ export const IMPORT_SPECS: Record<ImportTypeKey, ImportSpec> = {
   },
   OPENING_STOCK: {
     label: "Opening stock",
-    description: "Quantity and unit cost on hand at go-live. Only for products with no stock history. Posts Dr Inventory / Cr Opening Balance Equity.",
-    needsDate: true, financial: true,
+    description: "Quantity and unit cost on hand at go-live. Only for products with no stock history. Posts Dr Inventory / Cr Opening Balance Equity after a second person approves it.",
+    needsDate: true, financial: true, requiresApproval: true,
     columns: [
       { key: "productCode", header: "Product Code", required: true, hint: "Existing product code", example: "P00001" },
       { key: "qty", header: "Quantity", required: true, hint: "Up to 3 decimals for decimal units", example: "120" },
@@ -96,8 +96,8 @@ export const IMPORT_SPECS: Record<ImportTypeKey, ImportSpec> = {
   },
   CUSTOMER_OPENING_BALANCES: {
     label: "Customer opening balances",
-    description: "Dues at go-live. Positive = customer owes you; negative = advance held for the customer. Once per customer.",
-    needsDate: true, financial: true,
+    description: "Dues at go-live. Positive = customer owes you; negative = advance held for the customer. Once per customer. Posted after a second person approves it.",
+    needsDate: true, financial: true, requiresApproval: true,
     columns: [
       { key: "code", header: "Customer Code", required: true, hint: "Existing customer code", example: "C00001" },
       { key: "amount", header: "Amount", required: true, hint: "Positive = receivable, negative = advance", example: "5250.00" },
@@ -105,8 +105,8 @@ export const IMPORT_SPECS: Record<ImportTypeKey, ImportSpec> = {
   },
   SUPPLIER_OPENING_BALANCES: {
     label: "Supplier opening balances",
-    description: "Amounts at go-live. Positive = you owe the supplier; negative = advance paid to the supplier. Once per supplier.",
-    needsDate: true, financial: true,
+    description: "Amounts at go-live. Positive = you owe the supplier; negative = advance paid to the supplier. Once per supplier. Posted after a second person approves it.",
+    needsDate: true, financial: true, requiresApproval: true,
     columns: [
       { key: "code", header: "Supplier Code", required: true, hint: "Existing supplier code", example: "S00001" },
       { key: "amount", header: "Amount", required: true, hint: "Positive = payable, negative = advance", example: "12000.00" },

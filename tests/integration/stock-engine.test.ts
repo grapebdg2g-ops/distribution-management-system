@@ -67,11 +67,17 @@ describe("stock engine — weighted average cost", () => {
     expect(await prisma.stockMovement.count({ where: { productId: p.id } })).toBe(1);
   });
 
-  it("allows negative stock only when explicitly authorised", async () => {
+  it("has no way to allow negative stock, and the database refuses it even for direct SQL", async () => {
     const p = await makeProduct();
     await post({ date: "2026-12-01", type: "PURCHASE", lines: [{ productId: p.id, qty: "1", value: "10" }] });
-    await post({ date: "2026-12-02", type: "ADJUSTMENT_OUT", allowNegative: true, lines: [{ productId: p.id, qty: "-3" }] });
-    expect((await inv(p.id)).qtyOnHand.toString()).toBe("-2");
+    // An unknown flag is ignored: the engine has no override
+    await expect(post({ date: "2026-12-02", type: "ADJUSTMENT_OUT", ...({ allowNegative: true } as object), lines: [{ productId: p.id, qty: "-3" }] }))
+      .rejects.toMatchObject({ details: { code: "INSUFFICIENT_STOCK", available: "1.000", required: "3.000" } });
+    await expect(prisma.$executeRaw`UPDATE "inventory" SET "qtyOnHand" = -1 WHERE "productId" = ${p.id}`).rejects.toThrow(/inventory_qty_not_negative/);
+    const m = await prisma.stockMovement.findFirstOrThrow({ where: { productId: p.id } });
+    await expect(prisma.$executeRaw`INSERT INTO "stock_movements" ("id", "warehouseId", "productId", "movementDate", "type", "qty", "unitCost", "totalCost", "qtyAfter", "avgCostAfter", "sourceType", "sourceId", "createdById")
+      VALUES ('neg-test', ${m.warehouseId}, ${p.id}, '2026-12-03', 'ADJUSTMENT_OUT', -2, 10, -20, -1, 10, 'TEST', 'neg', ${userId})`).rejects.toThrow(/stock_movements_qty_after_not_negative|DMS_/);
+    expect((await inv(p.id)).qtyOnHand.toString()).toBe("1");
   });
 
   it("counts several lines of the same product in one document cumulatively", async () => {

@@ -12,7 +12,6 @@ import { accountBalance } from "../../posting/ledger";
 import { applyStock, planStock, type StockLineInput, type StockPlan } from "../../posting/stock";
 import { assertNotBackdated, withBackdatingAudit } from "../../posting/backdating";
 import { requestApproval, APPROVAL_LABELS } from "../approvals/service";
-import { getSettings } from "../settings/service";
 import { defaultWarehouse } from "../warehouse/service";
 import { assertNotFuture, draftNo, isDraftNo } from "../purchases/service";
 import { D, dec, moneyStr, qtyStr, costStr } from "@/lib/money";
@@ -309,7 +308,6 @@ export async function decideAdjustment(actor: AuthContext, id: string, decision:
 async function postAdjustment(tx: Tx, actor: AuthContext, a: Awaited<ReturnType<typeof lockAdjustment>>) {
   const dateISO = dbDateToISO(a.date);
   assertNotFuture(dateISO);
-  const settings = await getSettings(tx);
   await assertNotBackdated(tx, { warehouseId: a.warehouseId, productIds: a.items.map((i) => i.productId), date: dateISO, label: "This stock adjustment" });
   const adjustmentNo = await nextDocNumber(tx, "STOCK_ADJUSTMENT", dateISO);
   const reason = a.reason as AdjustmentInput["reason"];
@@ -328,7 +326,7 @@ async function postAdjustment(tx: Tx, actor: AuthContext, a: Awaited<ReturnType<
   for (const [type, g] of groups) {
     const plan = await planStock(tx, {
       warehouseId: a.warehouseId, date: dateISO, type, sourceType: "STOCK_ADJUSTMENT", sourceId: a.id, userId: actor.user.id,
-      lines: g.lines, allowNegative: settings["stock.allowNegative"], label: "This stock adjustment",
+      lines: g.lines, label: "This stock adjustment",
     });
     plans.push(plan);
     const amt = plan.totalValue;

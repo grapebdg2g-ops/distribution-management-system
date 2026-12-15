@@ -78,7 +78,7 @@ describe("cash & bank opening balance import", () => {
     const sub = await submitImport(uploader, job.id, meta);
     expect(sub.status).toBe("PENDING_APPROVAL");
     const req = await requestOf(job.id);
-    expect(req).toMatchObject({ type: "OPENING_BALANCE_IMPORT", status: "PENDING", reason: expect.stringContaining("3 account(s), total ৳ 180000.50") });
+    expect(req).toMatchObject({ type: "OPENING_BALANCE_IMPORT", status: "PENDING", reason: expect.stringContaining("3 row(s), net ৳ 180000.50") });
     // Asking twice does not create a second request
     await submitImport(uploader, job.id, meta);
     expect(await prisma.approvalRequest.count({ where: { entityId: job.id } })).toBe(1);

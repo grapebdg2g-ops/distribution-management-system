@@ -246,5 +246,12 @@ inventory qty = Σ stock movements; Inventory GL = Σ movement value; Σ qty × 
 
 No new tables or columns. New money accounts created by the import get a `chart_of_accounts` leaf under 1120 / 1130. Their balance is never stored.
 
+### Final decisions before merge (migrations `20261217000300_no_negative_stock`, `20261217000400_opening_import_controls`)
+| Change | Why |
+|---|---|
+| CHECK `inventory_qty_not_negative` (`qtyOnHand ≥ 0`), CHECK `stock_movements_qty_after_not_negative` (`qtyAfter ≥ 0`) | Negative stock is impossible for every user and document, even through direct SQL. Added NOT VALID then validated; an older database with negative rows keeps them, with a notice, while new rows are always checked |
+| Triggers `customers_opening_balance_guard`, `suppliers_opening_balance_guard` (`dms_guard_party_opening_balance`) | A posted opening balance copy on a party cannot be changed |
+| Trigger `import_jobs_committed_guard` (`dms_guard_committed_import`) | A committed import (the record of what was posted) can be neither changed nor deleted |
+
 Stored running state is still only `inventory` (qty + average cost). Supplier balances, dues, payment status inputs and stock value are always computed from journal lines and stock movements.
 

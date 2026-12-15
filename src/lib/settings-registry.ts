@@ -108,10 +108,8 @@ export const SETTINGS = {
   }),
 
   // ---------------- Stock ----------------
-  "stock.allowNegative": def({
-    group: "BUSINESS", section: "Stock", label: "Allow negative stock (with approval)", input: "boolean",
-    schema: z.boolean(), default: false, sensitive: true,
-  }),
+  // "stock.allowNegative" was removed on 15-12-2026: negative stock is impossible for every user and
+  // document (owner's decision). A stored value is ignored.
   // "stock.backdatedRequiresApproval" was removed on 15-12-2026: back-dated stock entries are now always
   // refused (Option A, posting/backdating.ts), so an approval could never let one post. A stored value is ignored.
   "stock.lowStockAlerts": def({

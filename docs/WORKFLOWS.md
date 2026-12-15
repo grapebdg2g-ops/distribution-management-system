@@ -124,7 +124,7 @@ On every stock **out**: issued at current `avgCost`; average unchanged. If `oldQ
 
 ### 3.2 `applyMovements(tx, …)` steps
 1. Sort lines by product id; `SELECT … FROM inventory WHERE (warehouse,product) IN … FOR UPDATE` (creates zero rows if missing).
-2. For each out-line: if `qtyOnHand − qty < 0` and negative stock is not allowed (or the user lacks the override permission) → throw `INSUFFICIENT_STOCK` with product + available qty.
+2. For each out-line: if `qtyOnHand − qty < 0` → throw `INSUFFICIENT_STOCK` with product + available qty. **There is no override** for any user, role or document (owner's decision 15-12-2026: the setting *Allow negative stock* was removed). PostgreSQL CHECK constraints (`inventory.qtyOnHand ≥ 0`, `stock_movements.qtyAfter ≥ 0`) refuse it even for direct SQL.
 3. Compute cost, insert `stock_movements` (with `qty_after`, `avg_cost_after`), update `inventory` (`version + 1`).
 4. Return costed lines → used by the caller to build the COGS / Inventory journal lines, so stock value and GL always move in the same transaction.
 
@@ -233,7 +233,7 @@ Later: Customer Collection (allocate FIFO or chosen invoices) · Sales Return (�
 - **Commission (net collected sales):** for each rep and month, `base = Σ collections allocated to the rep's invoices − Σ sales returns of those invoices` (discounts are already excluded from invoice value); `amount = base × rate`. Accrual: Dr Commission Expense / Cr Commission Payable *(rep)*. One accrual per rep, period and basis.
 - **Back-dated stock documents (Option A, 15-12-2026; replaces Admin approval):** a stock document (purchase, purchase return, adjustment, opening stock, reversal) is **refused** when any of its products has a movement dated **after** the document's date. The rule is checked by the stock engine under the inventory row locks, so no caller can bypass it.
   - Same-day and later dates are allowed, and so are other products. A past date after every movement needs no approval.
-  - **Never negative on any date:** since no movement can be inserted before a later one, the quantity after posting is also the quantity on every later date. The normal "not enough stock" check therefore covers every date. The one exception is the Admin-only setting *Allow negative stock (with approval)* for stock adjustments (off by default).
+  - **Never negative on any date:** since no movement can be inserted before a later one, the quantity after posting is also the quantity on every later date. The normal "not enough stock" check therefore covers every date, and it has no exception (see §3.2).
   - **Refusal:** the user sees which products moved later and on what date, and gets a button to change the document's date to today and post (adjustments: submit). The refusal and its reason are written to the audit log (`REJECT_BACKDATED`), outside the rolled-back posting. A re-dated document records `dateChangedFrom` in its POST audit entry.
   - **Waiting adjustments:** an adjustment that waited for approval while stock moved after its date is refused on approval; the checker rejects it and the maker re-enters it.
   - Details and the measured risk: docs/BACKDATED_COSTING.md.
@@ -246,15 +246,26 @@ Choose type (+ opening date for opening stock / balances) ──► upload .xlsx
   ──► every row validated with the same rules as the forms; duplicates detected in-file and against the DB
   ──► preview: valid / duplicate / error per row, notes (e.g. "new brand will be created"), CSV error report
   ──► Import (imports:POST): re-validated inside one transaction; if anything changed → nothing saved
-      (cash & bank balances: Submit for approval (imports:POST) → a second person with approvals:APPROVE and
-       accounting:APPROVE, not the uploader or submitter, approves → re-validated and posted in the same
-       transaction; reject (reason required) → import cancelled, nothing posted)
+      (all opening imports — stock, customer, supplier, cash & bank balances: Submit for approval
+       (imports:POST; re-validated, audited REQUEST_APPROVAL) → a second person with approvals:APPROVE and
+       accounting:APPROVE, neither the uploader nor the submitter, approves (audited APPROVE) → re-validated
+       and posted in the same transaction (audited IMPORT_COMMIT); reject (reason required, audited REJECT)
+       → import cancelled, nothing posted. Master-data imports are imported directly.)
         products / categories / suppliers / customers   → master records (codes generated when blank)
         opening stock         → OPENING movements, Dr Inventory / Cr Opening Balance Equity (products with no history)
         customer balances     → Dr AR (receivable) or Cr AR (advance) / Opening Balance Equity, once per customer
         supplier balances     → Cr AP (payable) or Dr AP (advance) / Opening Balance Equity, once per supplier
         cash & bank balances  → Dr each money account / Cr Opening Balance Equity, one entry, once per account
 ```
+
+**Opening imports need independent approval** (owner's decisions 15-12-2026): opening stock, customer and supplier opening balances and cash & bank opening balances can never be committed directly.
+- **Re-validated twice:** the file is checked again when submitted and again inside the approving transaction. If the books changed meanwhile (a product got stock history, a party or account got an opening balance), nothing posts and the file is uploaded again.
+- **Double entry:** every opening import is one journal entry, source OPENING_BALANCE, against Opening Balance Equity. Opening stock also writes OPENING stock movements equal to the Inventory debit (enforced by the Inventory control rule, §2.6).
+- **Posted records are frozen.**
+  - Journal lines and stock movements are immutable, as before.
+  - A committed import job can be neither changed nor deleted (trigger `import_jobs_committed_guard`).
+  - A customer's or supplier's posted opening balance cannot change (triggers `customers_` / `suppliers_opening_balance_guard`). Their other details stay editable.
+  - Corrections are reversals (Phase 4).
 
 **Cash & bank opening balances** (approved 15-12-2026):
 - **Rows:** one row per account, matched by name to an existing account (e.g. *Cash in Hand*), or a new bank / mobile-banking account. A new account needs its type, bank or provider, and account number. It is created on approval with its own ledger account under 1120 *Bank Accounts* or 1130 *Mobile Banking* (codes 112001, 113001, …). New cash accounts wait for account management (Phase 4).

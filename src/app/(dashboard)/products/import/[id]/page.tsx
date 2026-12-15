@@ -47,8 +47,8 @@ export default async function ImportPreviewPage({ params, searchParams }: { para
             <ConfirmAction
               variant="primary" label="Submit for approval" title="Submit for approval?" path={`/api/v1/imports/${id}/submit`}
               message={<>
-                <p>{job.validRows} account(s) will be sent to an approver with accounting approval rights. Nothing posts until they approve.</p>
-                <p className="mt-2 font-medium text-zinc-800">On approval the file is checked again and posted as one journal entry dated {formatDate(job.date)} (Dr each account / Cr Opening Balance Equity). Posted entries are corrected only by reversal.</p>
+                <p>{job.validRows} row(s) will be sent to an approver with accounting approval rights (not you). Nothing posts until they approve.</p>
+                <p className="mt-2 font-medium text-zinc-800">On approval the file is checked again and posted as one journal entry{job.type === "OPENING_STOCK" ? " with stock movements" : ""} dated {formatDate(job.date)}, against Opening Balance Equity. Posted entries are corrected only by reversal.</p>
               </>}
             />
           )}

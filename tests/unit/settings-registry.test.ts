@@ -6,7 +6,7 @@ describe("settings registry", () => {
     const d = settingDefaults();
     expect(d["vat.enabled"]).toBe(false); // VAT off by default
     expect(d["vat.defaultRate"]).toBe("0"); // no hardcoded rate
-    expect(d["stock.allowNegative"]).toBe(false);
+    expect("stock.allowNegative" in d).toBe(false); // negative stock is impossible, not a setting
     expect("stock.backdatedRequiresApproval" in d).toBe(false); // replaced by the strict back-dating rule
     expect(d["purchase.landedCostAllocation"]).toBe("BY_VALUE");
     expect(d["general.currency"]).toBe("BDT");
@@ -18,7 +18,7 @@ describe("settings registry", () => {
   });
 
   it("VAT and stock policy settings are sensitive", () => {
-    for (const k of ["vat.enabled", "vat.defaultRate", "stock.allowNegative", "payments.overdrawPolicy"] as const) {
+    for (const k of ["vat.enabled", "vat.defaultRate", "purchase.landedCostAllocation", "payments.overdrawPolicy"] as const) {
       expect((SETTINGS[k] as { sensitive?: boolean }).sensitive).toBe(true);
     }
   });

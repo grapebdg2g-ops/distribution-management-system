@@ -22,11 +22,11 @@ export default async function ApprovalsPage({ searchParams }: { searchParams: Pr
   const { rows, total } = await listApprovals({ ...q, status: status === "ALL" ? undefined : status, type: params.type });
   return (
     <>
-      <PageHeader title="Approvals" description="Requests that need a second person. You cannot decide your own requests; cash & bank opening balances need accounting approval rights." />
+      <PageHeader title="Approvals" description="Requests that need a second person. You cannot decide your own requests; opening imports need accounting approval rights." />
       <Card>
         <div className="flex flex-wrap items-center gap-2 border-b border-zinc-100 p-3">
           <FilterSelect name="status" label="Status" options={[{ value: "PENDING", label: "Pending (default)" }, { value: "APPROVED", label: "Approved" }, { value: "REJECTED", label: "Rejected" }, { value: "CANCELLED", label: "Cancelled" }, { value: "ALL", label: "Everything" }]} />
-          <FilterSelect name="type" label="Type" options={Object.entries(APPROVAL_LABELS).map(([value, label]) => ({ value, label }))} />
+          <FilterSelect name="type" label="Type" options={Object.entries(APPROVAL_LABELS).filter(([value]) => value !== "NEGATIVE_STOCK").map(([value, label]) => ({ value, label }))} />
         </div>
         <Table>
           <THead><tr><Th>Requested</Th><Th>Type</Th><Th>Details</Th><Th>Status</Th><Th align="right">Decision</Th></tr></THead>

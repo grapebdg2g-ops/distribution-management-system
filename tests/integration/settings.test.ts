@@ -38,7 +38,7 @@ describe("settings", () => {
     const { validateSession } = await import("@/server/auth/session");
     const ctx = (await validateSession(prisma, manager.token))!;
     await expect(updateSettings(ctx, { "vat.enabled": true }, meta)).rejects.toMatchObject({ code: "FORBIDDEN" });
-    await expect(updateSettings(ctx, { "stock.allowNegative": true }, meta)).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(updateSettings(ctx, { "payments.overdrawPolicy": "ALLOW" }, meta)).rejects.toMatchObject({ code: "FORBIDDEN" });
     await expect(updateSettings(ctx, { "discount.maxInvoiceDiscountPercent": "10" }, meta)).resolves.toBeTruthy();
   });
 
