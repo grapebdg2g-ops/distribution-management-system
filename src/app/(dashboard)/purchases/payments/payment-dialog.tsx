@@ -8,6 +8,7 @@ import { Dialog } from "@/components/ui/dialog";
 import { Checkbox, Field, Input, Select } from "@/components/ui/form";
 import { Alert } from "@/components/ui/alert";
 import { useSubmit } from "@/components/forms/use-submit";
+import { OverdrawReason } from "@/components/forms/overdraw-reason";
 import { todayISO } from "@/lib/dates";
 
 type Opt = { id: string; name: string };
@@ -19,7 +20,7 @@ type Opt = { id: string; name: string };
 export function SupplierPaymentDialog({ suppliers, accounts, supplierId, purchaseId, due, label = "Pay supplier", variant = "primary" }: {
   suppliers: Opt[]; accounts: Opt[]; supplierId?: string; purchaseId?: string; due?: string; label?: string; variant?: "primary" | "outline";
 }) {
-  const initial = { supplierId: supplierId ?? "", date: todayISO(), moneyAccountId: accounts[0]?.id ?? "", amount: due ?? "", reference: "", note: "", confirmDuplicate: false };
+  const initial = { supplierId: supplierId ?? "", date: todayISO(), moneyAccountId: accounts[0]?.id ?? "", amount: due ?? "", reference: "", note: "", confirmDuplicate: false, overdrawReason: "" };
   const [open, setOpen] = useState(false);
   const [v, setV] = useState(initial);
   const s = useSubmit();
@@ -35,6 +36,7 @@ export function SupplierPaymentDialog({ suppliers, accounts, supplierId, purchas
           void s.run(() => api("/api/v1/supplier-payments", { body: { ...v, purchaseId: purchaseId ?? null }, idempotent: true }), close);
         }}>
           {s.error && <Alert tone={dupWarning ? "warning" : "error"} className="sm:col-span-2">{s.error}</Alert>}
+          <OverdrawReason id="sp-over" className="sm:col-span-2" details={s.details} value={v.overdrawReason} onChange={(r) => setV({ ...v, overdrawReason: r })} error={s.fieldErrors.overdrawReason} />
           {dupWarning && <Checkbox className="sm:col-span-2" label="This is a separate payment: record it anyway" checked={v.confirmDuplicate} onChange={(e) => setV({ ...v, confirmDuplicate: e.target.checked })} />}
           <Field label="Supplier" htmlFor="sp-sup" error={s.fieldErrors.supplierId} required className="sm:col-span-2">
             <Select id="sp-sup" value={v.supplierId} onChange={set("supplierId")} disabled={!!supplierId}>

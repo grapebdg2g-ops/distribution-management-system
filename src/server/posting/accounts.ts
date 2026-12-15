@@ -1,6 +1,7 @@
 import "server-only";
 import type { Db } from "../db";
 import { AppError } from "../errors";
+import type { JournalSource } from "@/generated/prisma/enums";
 
 /** System account keys seeded in the Chart of Accounts (see docs/DATABASE.md §4). */
 export const SYSTEM_ACCOUNTS = [
@@ -18,6 +19,15 @@ export const PARTY_REQUIRED: Partial<Record<SystemAccountKey, "customerId" | "su
   SR_RECEIVABLE: "salesRepId",
   COMMISSION_PAYABLE: "salesRepId",
 };
+
+/**
+ * Inventory is a control account: only documents that move stock may post to it, and the database
+ * refuses any entry whose Inventory lines differ from its linked stock movements (migration
+ * 20261217000100). Manual journals, vouchers, expenses and payments can never touch it.
+ */
+export const INVENTORY_POSTING_SOURCES: readonly JournalSource[] = [
+  "PURCHASE", "PURCHASE_RETURN", "STOCK_ADJUSTMENT", "OPENING_BALANCE", "SALE", "SALES_RETURN", "REVERSAL",
+];
 
 export async function systemAccount(db: Db, key: SystemAccountKey) {
   const acc = await db.chartOfAccount.findUnique({ where: { systemKey: key } });

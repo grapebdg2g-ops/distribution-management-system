@@ -4,7 +4,7 @@ import { Pencil, PackageMinus } from "lucide-react";
 import { pageAccess } from "@/server/auth/current";
 import { can } from "@/server/auth/session";
 import { getPurchase, isDraftNo, moneyAccountOptions } from "@/server/modules/purchases/service";
-import { getCompany } from "@/server/modules/settings/service";
+import { getCompany, getSettings } from "@/server/modules/settings/service";
 import { AppError } from "@/server/errors";
 import { AccessDenied, PageHeader } from "@/components/ui/page";
 import { Card, CardBody, CardHeader } from "@/components/ui/card";
@@ -25,7 +25,7 @@ export default async function PurchasePage({ params }: { params: Promise<{ id: s
   if (!allowed) return <AccessDenied />;
   const { id } = await params;
   const p = await getPurchase(id).catch((e) => { if (e instanceof AppError && e.code === "NOT_FOUND") notFound(); throw e; });
-  const [accounts, company] = await Promise.all([moneyAccountOptions(), getCompany()]);
+  const [accounts, company, settings] = await Promise.all([moneyAccountOptions(), getCompany(), getSettings()]);
   const draft = p.status === "DRAFT";
   const posted = p.status === "POSTED";
   const title = draft ? "Draft purchase" : `Purchase ${p.purchaseNo}`;
@@ -75,7 +75,7 @@ export default async function PurchasePage({ params }: { params: Promise<{ id: s
         <div className="space-y-4 lg:col-span-2">
           {p.costs.length > 0 && (
             <Card>
-              <CardHeader title="Extra costs" />
+              <CardHeader title="Extra costs" action={<span className="text-xs text-zinc-500" data-testid="cost-allocation">{allocationNote(p.status, p.costAllocation, settings["purchase.landedCostAllocation"])}</span>} />
               <Table>
                 <THead><tr><Th>Description</Th><Th>Paid by</Th><Th align="right">Amount</Th></tr></THead>
                 <TBody>{p.costs.map((c) => <tr key={c.id}><Td>{c.description}</Td><Td className="text-xs">{c.paidFromAccount ? `Paid from ${c.paidFromAccount.name}` : "Billed by supplier"}</Td><Td align="right">{formatBDT(c.amount.toString(), { symbol: false })}</Td></tr>)}</TBody>
@@ -141,4 +141,12 @@ export default async function PurchasePage({ params }: { params: Promise<{ id: s
 
 function Line({ label, v, strong }: { label: string; v: string; strong?: boolean }) {
   return <div className={`flex justify-between ${strong ? "font-semibold text-zinc-900" : "text-zinc-600"}`}><span>{label}</span><span>{formatBDT(v)}</span></div>;
+}
+
+const BASIS = { BY_VALUE: "by line value", BY_QUANTITY: "by quantity" } as const;
+
+/** How the extra costs were (or will be) shared over the lines. Posted purchases show the basis frozen at posting. */
+function allocationNote(status: string, stored: keyof typeof BASIS | null, current: keyof typeof BASIS) {
+  if (status === "DRAFT") return `Shared ${BASIS[current]} (current setting, applied when posted)`;
+  return stored ? `Shared ${BASIS[stored]} (recorded at posting)` : "Sharing basis not recorded (posted before it was stored)";
 }

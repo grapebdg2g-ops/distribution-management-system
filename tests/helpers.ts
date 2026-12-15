@@ -67,3 +67,18 @@ export async function makeProduct(opts: { name?: string; kg?: boolean; minStock?
 export async function mainWarehouse() {
   return prisma.warehouse.findFirstOrThrow({ where: { isDefault: true } });
 }
+
+/**
+ * Give a money account an opening balance (Dr money account / Cr Opening Equity), as a business
+ * does before its first payment. Tests use it so payments pass the overdraw control.
+ */
+export async function fundAccount(moneyAccountId: string, amount: string, date = "2026-07-01") {
+  const { withTx } = await import("@/server/db");
+  const { postJournal } = await import("@/server/posting/journal");
+  const acc = await prisma.moneyAccount.findUniqueOrThrow({ where: { id: moneyAccountId } });
+  const admin = await prisma.user.findFirstOrThrow({ where: { username: "superadmin" } });
+  await withTx((tx) => postJournal(tx, {
+    date, source: "OPENING_BALANCE", sourceId: `test-fund-${moneyAccountId}-${Date.now()}`, narration: `Opening balance ${acc.name}`, userId: admin.id,
+    lines: [{ account: { id: acc.coaId }, debit: amount }, { account: { key: "OPENING_EQUITY" }, credit: amount }],
+  }));
+}

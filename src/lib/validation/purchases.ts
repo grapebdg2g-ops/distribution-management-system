@@ -30,6 +30,8 @@ export const postPurchaseSchema = z.object({
   paidAmount: moneyInput("Paid amount").default("0"),
   moneyAccountId: optionalId,
   reference: optionalText(100),
+  /** Allow a money account to go below zero (only with the override permission and policy). */
+  overdrawReason: optionalText(300),
 }).refine((v) => Number(v.paidAmount) === 0 || !!v.moneyAccountId, { message: "Select the account the payment comes from", path: ["moneyAccountId"] });
 
 export const reverseSchema = z.object({
@@ -48,6 +50,8 @@ export const supplierPaymentSchema = z.object({
   purchaseId: optionalId,
   /** The user confirmed that a similar recent payment is not a duplicate. */
   confirmDuplicate: z.boolean().default(false),
+  /** Allow the money account to go below zero (only with the override permission and policy). */
+  overdrawReason: optionalText(300),
 });
 
 export const purchaseReturnSchema = z.object({

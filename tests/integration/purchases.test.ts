@@ -8,8 +8,9 @@ import { decideApproval } from "@/server/modules/approvals/service";
 import { supplierBalances } from "@/server/modules/suppliers/service";
 import { accountBalance } from "@/server/posting/ledger";
 import { systemAccount } from "@/server/posting/accounts";
+import { updateSettings } from "@/server/modules/settings/service";
 import { runChecks } from "../../scripts/verify-ledgers";
-import { freshDb, makeProduct, meta, superAdmin, userWithRole } from "../helpers";
+import { freshDb, fundAccount, makeProduct, meta, superAdmin, userWithRole } from "../helpers";
 import type { AuthContext } from "@/server/auth/session";
 
 let auth: AuthContext;
@@ -23,6 +24,7 @@ beforeEach(async () => {
   auth = (await superAdmin()).auth;
   supplierId = (await prisma.supplier.create({ data: { code: "S1", companyName: "Karim Traders", mobile: "01711111111" } })).id;
   cashId = (await prisma.moneyAccount.findFirstOrThrow({ where: { kind: "CASH" } })).id;
+  await fundAccount(cashId, "100000"); // opening cash, so payments pass the overdraw control
   a = await makeProduct({ name: "Soap" });
   b = await makeProduct({ name: "Rice" });
 });
@@ -55,7 +57,7 @@ describe("purchase posting with landed cost", () => {
     const invAcc = await systemAccount(prisma, "INVENTORY");
     const cash = await prisma.moneyAccount.findUniqueOrThrow({ where: { id: cashId } });
     expect((await accountBalance(prisma, invAcc.id)).toFixed(2)).toBe("2300.00");
-    expect((await accountBalance(prisma, cash.coaId)).toFixed(2)).toBe("-100.00"); // labour paid in cash
+    expect((await accountBalance(prisma, cash.coaId)).toFixed(2)).toBe("99900.00"); // 100,000 opening − labour paid in cash
     await ledgersOk();
   });
 
@@ -89,6 +91,29 @@ describe("purchase posting with landed cost", () => {
     expect(await getPurchase(p.id)).toMatchObject({ paymentStatus: "PARTIAL", due: "1200.00" });
     expect(await ap()).toBe("1200.00");
     await ledgersOk();
+  });
+});
+
+describe("landed-cost allocation basis is recorded on each purchase", () => {
+  it("freezes the basis at posting; changing the setting later changes neither old purchases nor their values", async () => {
+    await updateSettings(auth, { "purchase.landedCostAllocation": "BY_QUANTITY" }, meta);
+    // 10 soap at 100 and 30 rice at 10: by quantity the 400 transport splits 100 / 300; by value (1,000 : 300) it splits 307.69 / 92.31
+    const body = { date: "2026-12-01", supplierId, items: [{ productId: a.id, qty: "10", rate: "100" }, { productId: b.id, qty: "30", rate: "10" }], costs: [{ description: "Transport", amount: "400" }] };
+    const p1 = await createPurchase(auth, body, meta);
+    expect((await prisma.purchase.findUniqueOrThrow({ where: { id: p1.id } })).costAllocation).toBeNull(); // drafts carry none
+    await postPurchase(auth, p1.id, {}, meta);
+
+    await updateSettings(auth, { "purchase.landedCostAllocation": "BY_VALUE" }, meta);
+    const p2 = await createPurchase(auth, { ...body, supplierInvoiceNo: "KT-2" }, meta);
+    await postPurchase(auth, p2.id, {}, meta);
+
+    const [one, two] = await Promise.all([getPurchase(p1.id), getPurchase(p2.id)]);
+    expect(one.costAllocation).toBe("BY_QUANTITY");
+    expect(one.items.map((i) => i.landedValue.toFixed(2))).toEqual(["1100.00", "600.00"]);
+    expect(two.costAllocation).toBe("BY_VALUE");
+    expect(two.items.map((i) => i.landedValue.toFixed(2))).toEqual(["1307.69", "392.31"]);
+    const log = await prisma.auditLog.findFirstOrThrow({ where: { action: "POST", entity: "Purchase", entityId: p1.id } });
+    expect(JSON.stringify(log.after)).toContain("BY_QUANTITY");
   });
 });
 

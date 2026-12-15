@@ -3,7 +3,7 @@
 Project: Distribution Management System (wholesale + retail, Bangladesh, BDT)
 
 ## Current status
-**Stage:** Phase 2 (Products, Inventory & Purchasing) — ✅ complete, final-review items done (15-12-2026). Pull request open as a **draft**, not merged. **Waiting for the owner's final review and approval. Phase 3 not started.**
+**Stage:** Phase 2 (Products, Inventory & Purchasing) — ✅ complete; first and second final-review items done (15-12-2026). Pull request open as a **draft**, not merged. **Waiting for the owner's decisions (see *Decisions requiring approval*) and final approval. Phase 3 not started.**
 
 ## Phases
 | Phase | Scope | Status |
@@ -211,13 +211,58 @@ Requested by the owner before merging. Everything below is on branch `phase-2`.
 | Phase 1 → Phase 2 upgrade + `db:verify` | ✅ |
 | `next build` | ✅ no warnings |
 
+## Phase 2 second review (15-12-2026)
+Requested by the owner before approval.
+
+1. **Back-dated inventory costing: analysis only, not implemented.** See [docs/BACKDATED_COSTING.md](docs/BACKDATED_COSTING.md).
+   - **Risks confirmed by a probe test:**
+     - issues dated after an approved back-dated document keep a wrong cost (Stock Loss now, COGS from Phase 3);
+     - a back-dated stock-out is checked against today's quantity, so stock can be negative on past dates (measured: −3 units on 30-11).
+   - **Recommendation:** Option A, a strict posting rule (no outbound movement after the date; never negative on any date). The full re-costing engine (Option B) waits until it is really needed. **Owner's decision needed.**
+2. **Cash / bank overdraw control** (setting `payments.overdrawPolicy`, default **BLOCK**; see WORKFLOWS §2.5).
+   - **Covers:** supplier payments, amounts paid at posting, and purchase costs paid directly.
+   - **Checks:** the lowest balance from the payment date onward, with account rows locked.
+   - **Override:** only `accounting:APPROVE` with a reason, audited.
+   - **UI:** the payment and post-purchase dialogs show the refusal and, where allowed, a reason field.
+   - **Tests:** `tests/integration/overdraw.test.ts` (7) and the e2e purchase test (block, then override).
+3. **Landed-cost basis recorded per purchase.**
+   - **Storage:** `purchases.costAllocation` is set at posting and in the POST audit entry.
+   - **Display:** the purchase page shows "Shared by … (recorded at posting)", the current setting for drafts, or "not recorded" for older purchases.
+   - **Related fix:** posting read the lines in an unspecified database order, and the paisa allocation depends on line order. Lines are now always read in id (entry) order.
+   - **Tests:**
+     - a purchases test changes the setting between two purchases;
+     - the randomised reconciliation test recomputes every posted purchase's cost shares from its stored basis;
+     - an e2e check.
+4. **Inventory control account.**
+   - **Confirmed for Phase 4:** manual journals must never post to Inventory.
+   - **Enforced now, two layers:**
+     - an engine allowlist of stock-moving sources;
+     - a commit-time database rule that an entry's Inventory lines equal its stock movements.
+   - **Docs:** the full set of required controls is in WORKFLOWS §2.6.
+   - **Tests:** `tests/integration/inventory-control.test.ts` (5).
+5. **Repository security review.** Report given to the owner; visibility not changed.
+   - **No secrets** and no real business data (customers, suppliers, prices). Phone numbers and names are test placeholders.
+   - **Commit author:** every commit records the owner's personal e-mail address and the business name "QatarLight DMS".
+   - **Design documents** describe internal controls and policies.
+   - **Recommendation:** make the repository private.
+
+Tests: 174 / 174 (35 unit + 139 integration, `npm run check`), 19 / 19 e2e. Migrations verified on an empty database (no drift) and applied to the dev database.
+
+## Decisions requiring approval
+| # | Decision | Recommendation |
+|---|---|---|
+| 1 | Back-dated stock documents: Option A (strict rule), B (re-costing engine) or C (no back-dating) | A now; B only later if needed |
+| 2 | Default overdraw policy. With **BLOCK**, no payment is possible until a money account has a balance, and money-account opening balances only arrive in Phase 4. Only purchase-return refunds bring money in before that | Keep BLOCK as the default and add **cash / bank opening balances to the Excel/CSV import** now (small). Or use "approver may override" until Phase 4 |
+| 3 | Repository visibility | Make it private (consequences in the report) |
+| 4 | Future commits: use GitHub's private no-reply e-mail address instead of the personal address | Yes. Rewriting past commits to remove it is possible but needs a force-push; not recommended |
+
 ## Fixes found during Phase 1 verification
 - Backup list crashed once a backup existed (Node 22 `fs.Stats` dates are getters and are lost when spread). Fixed; covered by `tests/integration/backup.test.ts` and the E2E backup test.
 - Dialogs had no accessible name, and the navigation landmark label sat on the wrong element. Both fixed.
 - Build-tracing warnings for runtime-configured upload and backup folders. Fixed.
 
 ## Carried over to later phases
-- Cash / bank overdraw guard on payments: Phase 4, when money-account opening balances and vouchers exist. Until then a supplier payment can take a cash account below zero.
+- Money-account opening balances: Phase 4 (or the import, if decision 2 is approved). Until then the default overdraw policy blocks payments from an empty account.
 - Negative-stock override with approval (the engine flag exists): Phase 3, with sales.
 - Physical stock count sheets (count → variance → adjustment): Phase 3, when stock moves daily through sales. Count differences can already be posted as "Physical count" adjustments.
 - Low-stock notifications: Phase 3, with sales. Low stock is already shown on the Products and Stock screens.
@@ -226,9 +271,9 @@ Requested by the owner before merging. Everything below is on branch `phase-2`.
 - A Sales Representative's dashboard limited to their own customers: Phase 5, when SR/DSR records exist.
 - Content-Security-Policy with nonces and HSTS: Phase 6 (HSTS belongs on the HTTPS reverse proxy).
 - Dark mode: not planned unless requested.
-- Weighted average cost is calculated in posting order. An Admin-approved back-dated document does not re-cost issues that were already posted after its date (standard perpetual WAC; the approval exists for this reason).
-- The landed-cost basis (by value / by quantity) is read from the setting at posting time and not stored on each purchase; the resulting line values are stored.
-- Phase 4 manual journals must refuse the Inventory account (and other control accounts), so the Inventory GL keeps equalling the stock ledger.
+- Weighted average cost is calculated in posting order. An Admin-approved back-dated document does not re-cost issues already posted after its date, and a back-dated stock-out is checked against today's quantity. See docs/BACKDATED_COSTING.md; decision pending.
+- Purchases posted before 15-12-2026 (second review) have no recorded landed-cost basis; they show "not recorded".
+- Phase 4: the voucher screens must not offer the Inventory account (already refused by the engine and the database), plus the other controls in WORKFLOWS §2.6.
 - The E2E suite must run as a whole (Phase 2 tests use users and passwords created by Phase 1 tests).
 
 ## Decisions log
@@ -252,6 +297,9 @@ Requested by the owner before merging. Everything below is on branch `phase-2`.
 | 15-12-2026 | Final review: own DD-MM-YYYY date field instead of the native date input or a date-picker library (no new dependency; the wire format stays YYYY-MM-DD) |
 | 15-12-2026 | Final review: paisa allocation by largest remainder; partial returns rounded on the running total |
 | 15-12-2026 | Final review: CI on GitHub Actions without any repository secrets |
+| 15-12-2026 | Second review: overdraw control on the lowest future balance (not just today's), with row locks; default BLOCK |
+| 15-12-2026 | Second review: Inventory protected in two layers (engine allowlist + commit-time DB rule), not only detected by db:verify |
+| 15-12-2026 | Second review: purchases.costAllocation not back-filled for older purchases; recording a guessed basis would falsify the audit trail |
 | 15-12-2026 | Phase 2: spreadsheet libraries `read-excel-file` (read .xlsx) and `papaparse` (CSV) chosen; `exceljs` and `write-excel-file` rejected because of audit advisories. Templates and reports are CSV, which Excel opens directly |
 
 ## Known environment notes

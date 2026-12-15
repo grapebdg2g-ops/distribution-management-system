@@ -69,6 +69,39 @@ inserts header + lines; the deferred DB trigger re-checks balance at commit.
 2. A collection larger than the outstanding due is allowed (decision 4): the excess stays as a credit balance on the customer's AR sub-ledger and is adjusted against later invoices. The UI shows the resulting advance before posting.
 3. Same customer + same amount + same reference within N minutes → warning requiring confirmation.
 
+### 2.5 Cash / bank overdraw control (Phase 2 final review)
+Setting `payments.overdrawPolicy` (Settings → Business → Cash & Bank; changing it needs `settings:APPROVE`).
+
+| Policy | Effect |
+|---|---|
+| `BLOCK` (default) | A payment that would take a money account below zero is refused (`INSUFFICIENT_FUNDS`). |
+| `APPROVER_OVERRIDE` | Refused, unless the user has `accounting:APPROVE` and gives a reason; the override is audited as `OVERDRAW_OVERRIDE`. |
+| `ALLOW` | No check. |
+
+- **Balance tested:** the lowest end-of-day balance from the payment date onward. A back-dated payment cannot push an earlier day negative, and money that arrives later does not cover an earlier payment.
+- **What counts as an outflow:**
+  - supplier payments;
+  - the amount paid when a purchase is posted;
+  - purchase costs paid directly from an account.
+
+  The outflows of one document are added up per account.
+- **Concurrency:** the money-account rows are locked during the check, so two payments cannot both spend the same money.
+- **Who may change it:** only `settings:APPROVE`.
+
+### 2.6 Control accounts: Inventory (Phase 2 final review; required for Phase 4)
+Inventory must always equal the stock ledger, so it is posted only by documents that move stock.
+
+1. **Engine allowlist** (`INVENTORY_POSTING_SOURCES`): PURCHASE, PURCHASE_RETURN, STOCK_ADJUSTMENT, OPENING_BALANCE (opening-stock import), SALE, SALES_RETURN and REVERSAL (a reversal mirrors an allowed entry). Any other source is refused, including the Phase 4 journal, receipt, payment and contra vouchers, expenses, incomes, collections, commission and SR settlements.
+2. **Database rule at commit** (migration `20261217000100_inventory_control_account`): for every journal entry with Inventory lines or linked stock movements, Σ(Dr − Cr) on Inventory must equal Σ `stock_movements.totalCost` linked to that entry. Otherwise the transaction is rolled back (`DMS_INVENTORY_WITHOUT_STOCK`). This holds even for direct SQL.
+3. **Detective check:** `npm run db:verify` still compares the Inventory GL with the stock ledger.
+
+**Required in Phase 4:**
+- Account pickers for manual vouchers must not offer Inventory. The engine refuses it anyway.
+- A stock write-up or write-down is always a **stock adjustment**, never a journal.
+- Inventory opening balances come only from the opening-stock import.
+- AR, AP, SR receivable and commission payable already require their party on every line. Phase 4 vouchers must use the same rule, and the AR / AP balances must reconcile with the customer and supplier ledgers.
+- Period locking: no posting into a closed month.
+
 ## 3. Inventory workflow (Deliverable 6)
 
 ### 3.1 Weighted Average Cost (perpetual)

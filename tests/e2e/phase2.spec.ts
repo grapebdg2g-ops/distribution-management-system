@@ -70,13 +70,32 @@ test.describe.serial("Phase 2 inventory & purchasing", () => {
     await page.getByRole("button", { name: "Save as draft" }).click();
     await expect(page.getByRole("heading", { name: "Draft purchase" })).toBeVisible();
 
+    // The cash account is empty (no opening balance yet): the default policy blocks the payment.
+    const draftUrl = page.url();
     await page.getByRole("button", { name: "Post purchase" }).click();
-    const dlg = page.getByRole("dialog", { name: "Post purchase" });
+    let dlg = page.getByRole("dialog", { name: "Post purchase" });
     await dlg.getByLabel("Paid now (৳)").fill("500");
+    await dlg.getByRole("button", { name: "Post" }).click();
+    await expect(dlg.getByRole("alert").first()).toContainText(/Not enough money in .*500\.00 needed, 0\.00 available/);
+    await expect(dlg.getByLabel(/Reason for letting the account go below zero/)).toHaveCount(0);
+    await dlg.getByRole("button", { name: "Cancel" }).click();
+
+    // An Admin switches to "approver may override"; the approver then posts with a reason.
+    await page.goto("/settings/business");
+    await page.getByLabel("Payments that would take a cash or bank account below zero").selectOption("APPROVER_OVERRIDE");
+    await page.getByRole("button", { name: /^Save/ }).click();
+    await expect(page.getByText("Settings saved.")).toBeVisible();
+    await page.goto(draftUrl);
+    await page.getByRole("button", { name: "Post purchase" }).click();
+    dlg = page.getByRole("dialog", { name: "Post purchase" });
+    await dlg.getByLabel("Paid now (৳)").fill("500");
+    await dlg.getByRole("button", { name: "Post" }).click();
+    await dlg.getByLabel(/Reason for letting the account go below zero/).fill("Opening cash not entered yet; owner paid from hand");
     await dlg.getByRole("button", { name: "Post" }).click();
     await expect(page.getByRole("heading", { name: /Purchase PUR-\d{4}-000001/ })).toBeVisible();
     await expect(page.getByText("partly paid")).toBeVisible();
     await expect(page.getByText("20.0000")).toBeVisible(); // landed unit cost (18 + 2 transport)
+    await expect(page.getByTestId("cost-allocation")).toHaveText("Shared by line value (recorded at posting)");
     await page.screenshot({ path: "test-results/purchase.png", fullPage: true });
 
     await page.goto("/stock");

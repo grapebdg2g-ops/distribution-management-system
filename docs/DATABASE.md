@@ -231,5 +231,11 @@ inventory qty = Σ stock movements; Inventory GL = Σ movement value; Σ qty × 
 | `sai_qty_nonzero`, `sai_cost_nonneg`, `pr_total_nonneg` CHECKs | No zero-quantity adjustment lines, negative costs or negative return totals |
 | Sequences `product_code_seq`, `supplier_code_seq`, `customer_code_seq` | Concurrency-safe automatic codes (P00001, S00001, C00001) |
 
+### Phase 2 final review (migrations `20261217000000_purchase_cost_allocation_basis`, `20261217000100_inventory_control_account`)
+| Change | Why |
+|---|---|
+| Enum `CostAllocationBasis` (BY_VALUE, BY_QUANTITY); column `purchases.costAllocation` | Set when a purchase is posted, so its landed values stay explainable after the setting changes. NULL on drafts and on purchases posted before the column existed (not back-filled: the basis would be a guess) |
+| Constraint triggers `jel_inventory_matches_stock` (journal lines) and `sm_inventory_matches_gl` (stock movements), function `dms_assert_inventory_matches_stock()` | At commit, an entry's Inventory lines must equal its linked stock movements. A journal can never move Inventory without stock, or the reverse |
+
 Stored running state is still only `inventory` (qty + average cost). Supplier balances, dues, payment status inputs and stock value are always computed from journal lines and stock movements.
 

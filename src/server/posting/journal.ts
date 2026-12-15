@@ -5,7 +5,7 @@ import { audit } from "../audit";
 import { dec, money, moneyStr, D, type DecimalInput } from "@/lib/money";
 import { isValidISODate, isoToDbDate, dbDateToISO } from "@/lib/dates";
 import type { JournalSource } from "@/generated/prisma/enums";
-import { PARTY_REQUIRED, type SystemAccountKey } from "./accounts";
+import { INVENTORY_POSTING_SOURCES, PARTY_REQUIRED, type SystemAccountKey } from "./accounts";
 import { openFinancialYearFor } from "./period";
 import { nextDocNumber } from "./numbering";
 
@@ -60,6 +60,9 @@ export async function postJournal(tx: Tx, input: JournalInput) {
     const cr = money(dec(l.credit ?? 0));
     if (dr.lt(0) || cr.lt(0)) throw new AppError("VALIDATION_ERROR", `Line ${i + 1}: amounts cannot be negative`);
     if (dr.isZero() === cr.isZero()) throw new AppError("VALIDATION_ERROR", `Line ${i + 1}: enter either a debit or a credit`);
+    if (acc.systemKey === "INVENTORY" && !INVENTORY_POSTING_SOURCES.includes(input.source)) {
+      throw new AppError("VALIDATION_ERROR", `Line ${i + 1}: "${acc.name}" is a control account. Stock value changes only through purchases, returns, stock adjustments, opening stock and sales.`);
+    }
     const party = acc.systemKey ? PARTY_REQUIRED[acc.systemKey as SystemAccountKey] : undefined;
     if (party && !l[party]) throw new AppError("VALIDATION_ERROR", `Line ${i + 1}: "${acc.name}" requires a ${party.replace("Id", "")}`);
     totalDr = totalDr.plus(dr);

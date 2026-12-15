@@ -17,8 +17,9 @@ import { supplierBalances } from "@/server/modules/suppliers/service";
 import { systemAccount } from "@/server/posting/accounts";
 import { accountBalance } from "@/server/posting/ledger";
 import { D, cost, dec, money } from "@/lib/money";
+import { allocate } from "@/lib/purchase-calc";
 import { runChecks } from "../../scripts/verify-ledgers";
-import { freshDb, makeProduct, meta, superAdmin, userWithRole } from "../helpers";
+import { freshDb, fundAccount, makeProduct, meta, superAdmin, userWithRole } from "../helpers";
 import type { AuthContext } from "@/server/auth/session";
 
 type Dec = InstanceType<typeof D>;
@@ -52,6 +53,7 @@ beforeAll(async () => {
   maker = (await userWithRole("DATA_ENTRY_OPERATOR")).auth;
   checker = (await userWithRole("ADMIN")).auth;
   cashId = (await prisma.moneyAccount.findFirstOrThrow({ where: { kind: "CASH" } })).id;
+  await fundAccount(cashId, "10000000");
   for (let i = 1; i <= 2; i++) suppliers.push((await prisma.supplier.create({ data: { code: `S${i}`, companyName: `Supplier ${i}`, mobile: `0171111111${i}` } })).id);
   for (let i = 0; i < 4; i++) products.push({ id: (await makeProduct({ name: `Item ${i}`, kg: i === 3 })).id, kg: i === 3 });
 
@@ -157,7 +159,15 @@ describe("costing reconciliation over a random sequence of documents", () => {
       for (const i of p.items) expect(dec(i.landedValue.toString()).gte(dec(i.netValue.toString()))).toBe(true);
       const moved = await prisma.stockMovement.aggregate({ where: { sourceType: "PURCHASE", sourceId: p.id }, _sum: { totalCost: true } });
       expect(dec((moved._sum.totalCost ?? 0).toString()).toFixed(2)).toBe(landed.toFixed(2));
+      // The basis stored on the purchase reproduces its cost shares exactly (the setting changed during the run).
+      expect(p.costAllocation).not.toBeNull();
+      const items = [...p.items].sort((x, y) => (x.id < y.id ? -1 : 1)); // the order posting uses
+      const weights = items.map((i) => dec((p.costAllocation === "BY_QUANTITY" ? i.qty : i.lineTotal).toString()));
+      const shares = allocate(dec(p.additionalCost.toString()), weights);
+      expect(items.map((i) => dec(i.landedValue.toString()).minus(dec(i.netValue.toString())).toFixed(2))).toEqual(shares.map((x) => x.toFixed(2)));
     }
+    const bases = new Set(posted.map((p) => p.costAllocation));
+    expect(bases.size).toBe(2); // both bases were exercised
   });
 
   it("returns never exceed a purchase line and a fully returned line is cleared exactly", async () => {

@@ -126,6 +126,18 @@ export const SETTINGS = {
     options: [{ value: "BY_VALUE", label: "By line value (recommended)" }, { value: "BY_QUANTITY", label: "By quantity" }],
   }),
 
+  // ---------------- Cash & bank ----------------
+  "payments.overdrawPolicy": def({
+    group: "BUSINESS", section: "Cash & Bank", label: "Payments that would take a cash or bank account below zero", input: "select",
+    help: "Checked on the payment date and every later date. An override needs the Accounting approve permission and a reason, and is audited.",
+    schema: z.enum(["BLOCK", "APPROVER_OVERRIDE", "ALLOW"]), default: "BLOCK", sensitive: true,
+    options: [
+      { value: "BLOCK", label: "Block (recommended)" },
+      { value: "APPROVER_OVERRIDE", label: "Block, but an accounting approver may allow it with a reason" },
+      { value: "ALLOW", label: "Allow (no check)" },
+    ],
+  }),
+
   // ---------------- Posting ----------------
   "posting.journalApprovalThreshold": def({
     group: "BUSINESS", section: "Posting & Approvals", label: "Journal vouchers above this amount need approval (৳)", input: "number",

@@ -10,12 +10,13 @@ import { Dialog } from "@/components/ui/dialog";
 import { Field, Input, Select, Textarea } from "@/components/ui/form";
 import { Alert } from "@/components/ui/alert";
 import { useSubmit } from "@/components/forms/use-submit";
+import { OverdrawReason } from "@/components/forms/overdraw-reason";
 
 type Opt = { id: string; name: string };
 
 /** Post a draft purchase, optionally recording a payment made at the same time. */
 export function PostPurchaseDialog({ id, grandTotal, accounts }: { id: string; grandTotal: string; accounts: Opt[] }) {
-  const initial = { paidAmount: "0", moneyAccountId: accounts[0]?.id ?? "", reference: "" };
+  const initial = { paidAmount: "0", moneyAccountId: accounts[0]?.id ?? "", reference: "", overdrawReason: "" };
   const [open, setOpen] = useState(false);
   const [v, setV] = useState(initial);
   const [info, setInfo] = useState<string | null>(null);
@@ -41,6 +42,7 @@ export function PostPurchaseDialog({ id, grandTotal, accounts }: { id: string; g
               {accounts.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
             </Select>
           </Field>
+          <OverdrawReason id={`pp-over-${id}`} className="sm:col-span-2" details={s.details} value={v.overdrawReason} onChange={(r) => setV({ ...v, overdrawReason: r })} error={s.fieldErrors.overdrawReason} />
           <Field label="Payment reference" htmlFor={`pp-ref-${id}`} error={s.fieldErrors.reference} className="sm:col-span-2"><Input id={`pp-ref-${id}`} value={v.reference} onChange={(e) => setV({ ...v, reference: e.target.value })} /></Field>
         </form>
       </Dialog>

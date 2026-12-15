@@ -8,6 +8,7 @@ import type { AuthContext } from "../../auth/session";
 import type { ListQuery } from "../../http/handler";
 import { postJournal, reverseJournal, type JournalLineInput } from "../../posting/journal";
 import { nextDocNumber } from "../../posting/numbering";
+import { assertFundsAvailable } from "../../posting/funds";
 import { applyStock, backdatedProducts, isLatestForProducts, planStock, planStockReversal } from "../../posting/stock";
 import { getSettings } from "../settings/service";
 import { approvedRequest, requestApproval } from "../approvals/service";
@@ -141,6 +142,7 @@ async function itemRows(db: Db, v: PurchaseInput) {
   if (calc.errors.length) throw new AppError("VALIDATION_ERROR", calc.errors[0], { errors: calc.errors });
   return {
     calc,
+    basis,
     items: v.items.map((it, i) => ({
       productId: it.productId, qty: it.qty, rate: it.rate, discount: it.discount,
       lineTotal: moneyStr(calc.lines[i].lineTotal), netValue: moneyStr(calc.lines[i].netValue),
@@ -181,7 +183,8 @@ export async function createPurchase(actor: AuthContext, raw: unknown, meta: Met
 async function lockDraft(tx: Tx, id: string) {
   const rows = await tx.$queryRaw<{ id: string }[]>`SELECT "id" FROM "purchases" WHERE "id" = ${id} FOR UPDATE`;
   if (!rows.length) throw notFound("Purchase");
-  const p = await tx.purchase.findUniqueOrThrow({ where: { id }, include: { items: true, costs: true } });
+  // Fixed line order: the paisa allocation of discounts and costs depends on it.
+  const p = await tx.purchase.findUniqueOrThrow({ where: { id }, include: { items: { orderBy: { id: "asc" } }, costs: true } });
   return p;
 }
 
@@ -282,7 +285,14 @@ export async function postPurchase(actor: AuthContext, id: string, raw: unknown,
       costs: p.costs.map((c) => ({ description: c.description, amount: c.amount.toString(), paidFromAccountId: c.paidFromAccountId })),
     };
     await validateRefs(tx, v);
-    const { calc, header } = await itemRows(tx, v);
+    const { calc, header, basis } = await itemRows(tx, v);
+    await assertFundsAvailable(tx, actor, {
+      date: dateISO, document: `Purchase ${p.purchaseNo}`, entity: "Purchase", entityId: id, override: { reason: pay.overdrawReason }, meta,
+      outflows: [
+        ...p.costs.filter((c) => c.paidFromAccountId).map((c) => ({ moneyAccountId: c.paidFromAccountId!, amount: dec(c.amount.toString()) })),
+        ...(pay.moneyAccountId ? [{ moneyAccountId: pay.moneyAccountId, amount: money(dec(pay.paidAmount)) }] : []),
+      ],
+    });
     for (const [i, it] of p.items.entries()) {
       const l = calc.lines[i];
       await tx.purchaseItem.update({ where: { id: it.id }, data: { lineTotal: moneyStr(l.lineTotal), netValue: moneyStr(l.netValue), landedValue: moneyStr(l.landedValue), landedUnitCost: costStr(l.landedUnitCost) } });
@@ -312,7 +322,8 @@ export async function postPurchase(actor: AuthContext, id: string, raw: unknown,
 
     await tx.purchase.update({
       where: { id },
-      data: { ...header, purchaseNo, status: "POSTED", postedById: actor.user.id, postedAt: new Date(), journalEntryId: je?.id ?? null, paymentStatus: calc.grandTotal.gt(0) ? "UNPAID" : "PAID" },
+      // costAllocation freezes the basis used for these landed values; the setting may change later.
+      data: { ...header, costAllocation: basis, purchaseNo, status: "POSTED", postedById: actor.user.id, postedAt: new Date(), journalEntryId: je?.id ?? null, paymentStatus: calc.grandTotal.gt(0) ? "UNPAID" : "PAID" },
     });
 
     // List purchase price follows the latest purchase rate (informational; stock cost is the WAC).
@@ -329,7 +340,7 @@ export async function postPurchase(actor: AuthContext, id: string, raw: unknown,
         reference: pay.reference ?? null, note: `Paid with purchase ${purchaseNo}`, purchaseId: id,
       }, meta);
     }
-    await audit(tx, { userId: actor.user.id, action: "POST", entity: "Purchase", entityId: id, after: { purchaseNo, grandTotal: header.grandTotal, inventoryValue: moneyStr(calc.inventoryValue), paid: moneyStr(paid) }, ...meta });
+    await audit(tx, { userId: actor.user.id, action: "POST", entity: "Purchase", entityId: id, after: { purchaseNo, costAllocation: basis, grandTotal: header.grandTotal, inventoryValue: moneyStr(calc.inventoryValue), paid: moneyStr(paid) }, ...meta });
     return { id, status: "POSTED" as const, purchaseNo };
   });
 }
@@ -419,7 +430,13 @@ export async function recordSupplierPayment(actor: AuthContext, raw: unknown, me
     });
     if (recent) throw rule(`A payment of the same amount to this supplier was recorded a few minutes ago (${recent.paymentNo}). Confirm to record it again.`, { code: "POSSIBLE_DUPLICATE", paymentNo: recent.paymentNo });
   }
-  return withTx((tx) => createSupplierPayment(tx, actor, v, meta));
+  return withTx(async (tx) => {
+    await assertFundsAvailable(tx, actor, {
+      date: v.date, outflows: [{ moneyAccountId: v.moneyAccountId, amount: money(dec(v.amount)) }],
+      document: "Supplier payment", entity: "Supplier", entityId: v.supplierId, override: { reason: v.overdrawReason }, meta,
+    });
+    return createSupplierPayment(tx, actor, v, meta);
+  });
 }
 
 export async function listSupplierPayments(q: ListQuery & { supplierId?: string; from?: string; to?: string }) {

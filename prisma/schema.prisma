@@ -83,6 +83,12 @@ enum JournalSource {
   REVERSAL
 }
 
+/// Landed-cost allocation basis (setting purchase.landedCostAllocation), stored on each posted purchase.
+enum CostAllocationBasis {
+  BY_VALUE
+  BY_QUANTITY
+}
+
 enum VoucherType {
   RECEIPT // cash/bank receive
   PAYMENT // cash/bank payment
@@ -264,14 +270,14 @@ model SystemSetting {
 }
 
 model FinancialYear {
-  id        String   @id @default(cuid())
-  name      String   @unique // e.g. "FY 2026-27"
-  startDate DateTime @db.Date
-  endDate   DateTime @db.Date
-  isCurrent Boolean  @default(false)
-  isClosed  Boolean  @default(false)
+  id        String    @id @default(cuid())
+  name      String    @unique // e.g. "FY 2026-27"
+  startDate DateTime  @db.Date
+  endDate   DateTime  @db.Date
+  isCurrent Boolean   @default(false)
+  isClosed  Boolean   @default(false)
   closedAt  DateTime?
-  createdAt DateTime @default(now())
+  createdAt DateTime  @default(now())
 
   journalEntries JournalEntry[]
   sequences      DocumentSequence[]
@@ -296,33 +302,33 @@ model DocumentSequence {
 // ============================ AUTH / RBAC ====================================
 
 model User {
-  id                String     @id @default(cuid())
-  username          String     @unique
-  email             String?    @unique
-  fullName          String
-  mobile            String?
-  passwordHash      String // argon2id
-  status            UserStatus @default(ACTIVE)
-  roleId            String
-  role              Role       @relation(fields: [roleId], references: [id])
-  employeeId        String?    @unique
-  employee          Employee?  @relation(fields: [employeeId], references: [id])
-  failedLoginCount  Int        @default(0)
-  lockedUntil       DateTime?
-  mustChangePassword Boolean   @default(false)
-  passwordChangedAt DateTime?
-  lastLoginAt       DateTime?
-  createdAt         DateTime   @default(now())
-  updatedAt         DateTime   @updatedAt
+  id                 String     @id @default(cuid())
+  username           String     @unique
+  email              String?    @unique
+  fullName           String
+  mobile             String?
+  passwordHash       String // argon2id
+  status             UserStatus @default(ACTIVE)
+  roleId             String
+  role               Role       @relation(fields: [roleId], references: [id])
+  employeeId         String?    @unique
+  employee           Employee?  @relation(fields: [employeeId], references: [id])
+  failedLoginCount   Int        @default(0)
+  lockedUntil        DateTime?
+  mustChangePassword Boolean    @default(false)
+  passwordChangedAt  DateTime?
+  lastLoginAt        DateTime?
+  createdAt          DateTime   @default(now())
+  updatedAt          DateTime   @updatedAt
 
-  sessions       Session[]
-  loginHistory   LoginHistory[]
-  auditLogs      AuditLog[]
-  settingsEdited SystemSetting[]
-  notifications  Notification[]
+  sessions           Session[]
+  loginHistory       LoginHistory[]
+  auditLogs          AuditLog[]
+  settingsEdited     SystemSetting[]
+  notifications      Notification[]
   approvalsRequested ApprovalRequest[] @relation("ApprovalRequester")
   approvalsDecided   ApprovalRequest[] @relation("ApprovalDecider")
-  importJobs     ImportJob[]
+  importJobs         ImportJob[]
 
   @@map("users")
 }
@@ -366,15 +372,15 @@ model RolePermission {
 
 /// Server-side session; cookie holds only an opaque random token (hashed here)
 model Session {
-  id         String   @id @default(cuid())
-  tokenHash  String   @unique
+  id         String    @id @default(cuid())
+  tokenHash  String    @unique
   csrfToken  String // double-submit token bound to this session
   userId     String
-  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user       User      @relation(fields: [userId], references: [id], onDelete: Cascade)
   ip         String?
   userAgent  String?
-  createdAt  DateTime @default(now())
-  lastSeenAt DateTime @default(now())
+  createdAt  DateTime  @default(now())
+  lastSeenAt DateTime  @default(now())
   expiresAt  DateTime
   revokedAt  DateTime?
 
@@ -398,17 +404,17 @@ model LoginHistory {
 }
 
 model AuditLog {
-  id         String   @id @default(cuid())
-  userId     String?
-  user       User?    @relation(fields: [userId], references: [id])
-  action     String // CREATE / UPDATE / POST / REVERSE / APPROVE / LOGIN ...
-  entity     String
-  entityId   String?
-  before     Json?
-  after      Json?
-  ip         String?
-  requestId  String?
-  createdAt  DateTime @default(now())
+  id        String   @id @default(cuid())
+  userId    String?
+  user      User?    @relation(fields: [userId], references: [id])
+  action    String // CREATE / UPDATE / POST / REVERSE / APPROVE / LOGIN ...
+  entity    String
+  entityId  String?
+  before    Json?
+  after     Json?
+  ip        String?
+  requestId String?
+  createdAt DateTime @default(now())
 
   @@index([entity, entityId])
   @@index([userId, createdAt])
@@ -417,11 +423,11 @@ model AuditLog {
 
 /// Prevents duplicate payments/collections from double-submits & retries
 model IdempotencyKey {
-  key        String   @id
-  userId     String
-  route      String
+  key         String   @id
+  userId      String
+  route       String
   responseRef String? // id of the document created
-  createdAt  DateTime @default(now())
+  createdAt   DateTime @default(now())
 
   @@index([createdAt])
   @@map("idempotency_keys")
@@ -459,8 +465,8 @@ model Employee {
   createdAt   DateTime     @default(now())
   updatedAt   DateTime     @updatedAt
 
-  user     User?
-  salesRep SalesRepresentative?
+  user         User?
+  salesRep     SalesRepresentative?
   journalLines JournalLine[]
 
   @@map("employees")
@@ -477,8 +483,8 @@ model ProductCategory {
   status    RecordStatus      @default(ACTIVE)
   createdAt DateTime          @default(now())
 
-  products       Product[] @relation("ProductCategory")
-  subProducts    Product[] @relation("ProductSubcategory")
+  products    Product[] @relation("ProductCategory")
+  subProducts Product[] @relation("ProductSubcategory")
 
   @@unique([parentId, name])
   @@map("product_categories")
@@ -495,52 +501,52 @@ model Brand {
 }
 
 model Unit {
-  id          String       @id @default(cuid())
-  name        String       @unique // Piece, Box, Carton, Kg
-  shortName   String       @unique // pcs, box, ctn, kg
-  allowDecimal Boolean     @default(false)
-  status      RecordStatus @default(ACTIVE)
-  products    Product[]
+  id           String       @id @default(cuid())
+  name         String       @unique // Piece, Box, Carton, Kg
+  shortName    String       @unique // pcs, box, ctn, kg
+  allowDecimal Boolean      @default(false)
+  status       RecordStatus @default(ACTIVE)
+  products     Product[]
 
   @@map("units")
 }
 
 model Product {
-  id             String          @id @default(cuid())
-  code           String          @unique // internal product code
-  sku            String?         @unique
-  barcode        String?         @unique
+  id             String           @id @default(cuid())
+  code           String           @unique // internal product code
+  sku            String?          @unique
+  barcode        String?          @unique
   name           String
   description    String?
   categoryId     String
-  category       ProductCategory @relation("ProductCategory", fields: [categoryId], references: [id])
+  category       ProductCategory  @relation("ProductCategory", fields: [categoryId], references: [id])
   subcategoryId  String?
   subcategory    ProductCategory? @relation("ProductSubcategory", fields: [subcategoryId], references: [id])
   brandId        String?
-  brand          Brand?          @relation(fields: [brandId], references: [id])
+  brand          Brand?           @relation(fields: [brandId], references: [id])
   unitId         String
-  unit           Unit            @relation(fields: [unitId], references: [id])
+  unit           Unit             @relation(fields: [unitId], references: [id])
   imagePath      String?
   // List prices (defaults on new documents; actual cost comes from inventory)
-  purchasePrice  Decimal         @db.Decimal(18, 4)
-  wholesalePrice Decimal         @db.Decimal(18, 2)
-  retailPrice    Decimal         @db.Decimal(18, 2)
-  vatRate        Decimal?        @db.Decimal(5, 2) // null = use default
-  minStock       Decimal         @default(0) @db.Decimal(18, 3)
-  status         RecordStatus    @default(ACTIVE)
-  createdAt      DateTime        @default(now())
-  updatedAt      DateTime        @updatedAt
+  purchasePrice  Decimal          @db.Decimal(18, 4)
+  wholesalePrice Decimal          @db.Decimal(18, 2)
+  retailPrice    Decimal          @db.Decimal(18, 2)
+  vatRate        Decimal?         @db.Decimal(5, 2) // null = use default
+  minStock       Decimal          @default(0) @db.Decimal(18, 3)
+  status         RecordStatus     @default(ACTIVE)
+  createdAt      DateTime         @default(now())
+  updatedAt      DateTime         @updatedAt
 
-  inventory       Inventory[]
-  movements       StockMovement[]
-  purchaseItems   PurchaseItem[]
+  inventory        Inventory[]
+  movements        StockMovement[]
+  purchaseItems    PurchaseItem[]
   purchaseRetItems PurchaseReturnItem[]
-  saleItems       SaleItem[]
-  salesRetItems   SalesReturnItem[]
-  orderItems      SalesOrderItem[]
-  adjustmentItems StockAdjustmentItem[]
-  countItems      StockCountItem[]
-  customerPrices  CustomerProductPrice[]
+  saleItems        SaleItem[]
+  salesRetItems    SalesReturnItem[]
+  orderItems       SalesOrderItem[]
+  adjustmentItems  StockAdjustmentItem[]
+  countItems       StockCountItem[]
+  customerPrices   CustomerProductPrice[]
 
   @@index([name])
   @@index([categoryId])
@@ -559,12 +565,12 @@ model Warehouse {
   status    RecordStatus  @default(ACTIVE)
   createdAt DateTime      @default(now())
 
-  inventory   Inventory[]
-  movements   StockMovement[]
-  purchases   Purchase[]
-  sales       Sale[]
-  adjustments StockAdjustment[]
-  counts      StockCount[]
+  inventory       Inventory[]
+  movements       StockMovement[]
+  purchases       Purchase[]
+  sales           Sale[]
+  adjustments     StockAdjustment[]
+  counts          StockCount[]
   purchaseReturns PurchaseReturn[]
   salesReturns    SalesReturn[]
 
@@ -589,28 +595,28 @@ model Inventory {
 
 /// Immutable stock ledger. qty is signed (+ in, − out).
 model StockMovement {
-  id           String            @id @default(cuid())
-  warehouseId  String
-  warehouse    Warehouse         @relation(fields: [warehouseId], references: [id])
-  productId    String
-  product      Product           @relation(fields: [productId], references: [id])
-  movementDate DateTime          @db.Date
-  type         StockMovementType
-  qty          Decimal           @db.Decimal(18, 3)
-  unitCost     Decimal           @db.Decimal(18, 4) // cost used for valuation
-  totalCost    Decimal           @db.Decimal(18, 2) // signed
-  qtyAfter     Decimal           @db.Decimal(18, 3)
-  avgCostAfter Decimal           @db.Decimal(18, 4)
-  sourceType   String // PURCHASE, SALE, ...
-  sourceId     String
-  sourceLineId String?
+  id             String            @id @default(cuid())
+  warehouseId    String
+  warehouse      Warehouse         @relation(fields: [warehouseId], references: [id])
+  productId      String
+  product        Product           @relation(fields: [productId], references: [id])
+  movementDate   DateTime          @db.Date
+  type           StockMovementType
+  qty            Decimal           @db.Decimal(18, 3)
+  unitCost       Decimal           @db.Decimal(18, 4) // cost used for valuation
+  totalCost      Decimal           @db.Decimal(18, 2) // signed
+  qtyAfter       Decimal           @db.Decimal(18, 3)
+  avgCostAfter   Decimal           @db.Decimal(18, 4)
+  sourceType     String // PURCHASE, SALE, ...
+  sourceId       String
+  sourceLineId   String?
   journalEntryId String?
-  journalEntry JournalEntry?     @relation(fields: [journalEntryId], references: [id])
-  reversalOfId String?           @unique
-  reversalOf   StockMovement?    @relation("StockReversal", fields: [reversalOfId], references: [id])
-  reversedBy   StockMovement?    @relation("StockReversal")
-  createdById  String
-  createdAt    DateTime          @default(now())
+  journalEntry   JournalEntry?     @relation(fields: [journalEntryId], references: [id])
+  reversalOfId   String?           @unique
+  reversalOf     StockMovement?    @relation("StockReversal", fields: [reversalOfId], references: [id])
+  reversedBy     StockMovement?    @relation("StockReversal")
+  createdById    String
+  createdAt      DateTime          @default(now())
 
   @@index([productId, warehouseId, createdAt])
   @@index([sourceType, sourceId])
@@ -619,20 +625,20 @@ model StockMovement {
 }
 
 model StockAdjustment {
-  id           String          @id @default(cuid())
-  adjustmentNo String          @unique
-  date         DateTime        @db.Date
-  warehouseId  String
-  warehouse    Warehouse       @relation(fields: [warehouseId], references: [id])
-  reason       AdjustmentReason
-  note         String?
-  status       DocStatus       @default(DRAFT)
-  createdById  String
-  approvedById String? // maker-checker: must differ from createdBy
-  approvedAt   DateTime?
-  journalEntryId String?       @unique
-  journalEntry JournalEntry?   @relation(fields: [journalEntryId], references: [id])
-  createdAt    DateTime        @default(now())
+  id             String           @id @default(cuid())
+  adjustmentNo   String           @unique
+  date           DateTime         @db.Date
+  warehouseId    String
+  warehouse      Warehouse        @relation(fields: [warehouseId], references: [id])
+  reason         AdjustmentReason
+  note           String?
+  status         DocStatus        @default(DRAFT)
+  createdById    String
+  approvedById   String? // maker-checker: must differ from createdBy
+  approvedAt     DateTime?
+  journalEntryId String?          @unique
+  journalEntry   JournalEntry?    @relation(fields: [journalEntryId], references: [id])
+  createdAt      DateTime         @default(now())
 
   items StockAdjustmentItem[]
 
@@ -653,17 +659,17 @@ model StockAdjustmentItem {
 }
 
 model StockCount {
-  id          String       @id @default(cuid())
-  countNo     String       @unique
-  date        DateTime     @db.Date
-  warehouseId String
-  warehouse   Warehouse    @relation(fields: [warehouseId], references: [id])
-  status      DocStatus    @default(DRAFT)
-  note        String?
-  createdById String
+  id           String    @id @default(cuid())
+  countNo      String    @unique
+  date         DateTime  @db.Date
+  warehouseId  String
+  warehouse    Warehouse @relation(fields: [warehouseId], references: [id])
+  status       DocStatus @default(DRAFT)
+  note         String?
+  createdById  String
   approvedById String?
-  adjustmentId String?     @unique // the adjustment generated on approval
-  createdAt   DateTime     @default(now())
+  adjustmentId String?   @unique // the adjustment generated on approval
+  createdAt    DateTime  @default(now())
 
   items StockCountItem[]
 
@@ -671,13 +677,13 @@ model StockCount {
 }
 
 model StockCountItem {
-  id          String     @id @default(cuid())
-  countId     String
-  count       StockCount @relation(fields: [countId], references: [id], onDelete: Cascade)
-  productId   String
-  product     Product    @relation(fields: [productId], references: [id])
-  systemQty   Decimal    @db.Decimal(18, 3) // snapshot at count time
-  countedQty  Decimal    @db.Decimal(18, 3)
+  id         String     @id @default(cuid())
+  countId    String
+  count      StockCount @relation(fields: [countId], references: [id], onDelete: Cascade)
+  productId  String
+  product    Product    @relation(fields: [productId], references: [id])
+  systemQty  Decimal    @db.Decimal(18, 3) // snapshot at count time
+  countedQty Decimal    @db.Decimal(18, 3)
 
   @@unique([countId, productId])
   @@map("stock_count_items")
@@ -686,18 +692,18 @@ model StockCountItem {
 // ============================ PARTIES ========================================
 
 model Supplier {
-  id             String       @id @default(cuid())
-  code           String       @unique
-  companyName    String
-  contactPerson  String?
-  mobile         String
-  email          String?
-  address        String?
-  openingBalance Decimal      @default(0) @db.Decimal(18, 2) // informational; posted via journal
-  openingBalanceDate DateTime? @db.Date
-  status         RecordStatus @default(ACTIVE)
-  createdAt      DateTime     @default(now())
-  updatedAt      DateTime     @updatedAt
+  id                 String       @id @default(cuid())
+  code               String       @unique
+  companyName        String
+  contactPerson      String?
+  mobile             String
+  email              String?
+  address            String?
+  openingBalance     Decimal      @default(0) @db.Decimal(18, 2) // informational; posted via journal
+  openingBalanceDate DateTime?    @db.Date
+  status             RecordStatus @default(ACTIVE)
+  createdAt          DateTime     @default(now())
+  updatedAt          DateTime     @updatedAt
 
   purchases       Purchase[]
   purchaseReturns PurchaseReturn[]
@@ -709,23 +715,23 @@ model Supplier {
 }
 
 model Customer {
-  id             String       @id @default(cuid())
-  code           String       @unique
-  name           String
-  businessName   String?
-  mobile         String
-  email          String?
-  address        String?
-  area           String? // route / market area
-  type           CustomerType
-  defaultTier    PriceTier
-  creditLimit    Decimal      @default(0) @db.Decimal(18, 2) // 0 = no credit
-  openingBalance Decimal      @default(0) @db.Decimal(18, 2) // informational; posted via journal
-  openingBalanceDate DateTime? @db.Date
-  isWalkIn       Boolean      @default(false) // the single "Walk-in Customer"
-  status         RecordStatus @default(ACTIVE)
-  createdAt      DateTime     @default(now())
-  updatedAt      DateTime     @updatedAt
+  id                 String       @id @default(cuid())
+  code               String       @unique
+  name               String
+  businessName       String?
+  mobile             String
+  email              String?
+  address            String?
+  area               String? // route / market area
+  type               CustomerType
+  defaultTier        PriceTier
+  creditLimit        Decimal      @default(0) @db.Decimal(18, 2) // 0 = no credit
+  openingBalance     Decimal      @default(0) @db.Decimal(18, 2) // informational; posted via journal
+  openingBalanceDate DateTime?    @db.Date
+  isWalkIn           Boolean      @default(false) // the single "Walk-in Customer"
+  status             RecordStatus @default(ACTIVE)
+  createdAt          DateTime     @default(now())
+  updatedAt          DateTime     @updatedAt
 
   sales          Sale[]
   orders         SalesOrder[]
@@ -744,9 +750,9 @@ model Customer {
 model CustomerProductPrice {
   customerId String
   productId  String
-  customer   Customer @relation(fields: [customerId], references: [id], onDelete: Cascade)
-  product    Product  @relation(fields: [productId], references: [id])
-  price      Decimal  @db.Decimal(18, 2)
+  customer   Customer  @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  product    Product   @relation(fields: [productId], references: [id])
+  price      Decimal   @db.Decimal(18, 2)
   validFrom  DateTime? @db.Date
   validTo    DateTime? @db.Date
 
@@ -757,29 +763,32 @@ model CustomerProductPrice {
 // ============================ PURCHASE =======================================
 
 model Purchase {
-  id             String        @id @default(cuid())
-  purchaseNo     String        @unique // system number
+  id                String               @id @default(cuid())
+  purchaseNo        String               @unique // system number
   supplierInvoiceNo String?
-  date           DateTime      @db.Date
-  supplierId     String
-  supplier       Supplier      @relation(fields: [supplierId], references: [id])
-  warehouseId    String
-  warehouse      Warehouse     @relation(fields: [warehouseId], references: [id])
-  subtotal       Decimal       @db.Decimal(18, 2)
-  discount       Decimal       @default(0) @db.Decimal(18, 2) // invoice-level
-  additionalCost Decimal       @default(0) @db.Decimal(18, 2) // sum of costs
-  vatAmount      Decimal       @default(0) @db.Decimal(18, 2)
-  grandTotal     Decimal       @db.Decimal(18, 2)
-  paymentStatus  PaymentStatus @default(UNPAID)
-  status         DocStatus     @default(DRAFT)
-  note           String?
-  createdById    String
-  postedById     String?
-  postedAt       DateTime?
-  journalEntryId String?       @unique
-  journalEntry   JournalEntry? @relation(fields: [journalEntryId], references: [id])
-  createdAt      DateTime      @default(now())
-  updatedAt      DateTime      @updatedAt
+  date              DateTime             @db.Date
+  supplierId        String
+  supplier          Supplier             @relation(fields: [supplierId], references: [id])
+  warehouseId       String
+  warehouse         Warehouse            @relation(fields: [warehouseId], references: [id])
+  subtotal          Decimal              @db.Decimal(18, 2)
+  discount          Decimal              @default(0) @db.Decimal(18, 2) // invoice-level
+  additionalCost    Decimal              @default(0) @db.Decimal(18, 2) // sum of costs
+  /// How the extra costs were shared over the lines, frozen at posting (the setting may change later).
+  /// NULL on drafts and on purchases posted before this was recorded.
+  costAllocation    CostAllocationBasis?
+  vatAmount         Decimal              @default(0) @db.Decimal(18, 2)
+  grandTotal        Decimal              @db.Decimal(18, 2)
+  paymentStatus     PaymentStatus        @default(UNPAID)
+  status            DocStatus            @default(DRAFT)
+  note              String?
+  createdById       String
+  postedById        String?
+  postedAt          DateTime?
+  journalEntryId    String?              @unique
+  journalEntry      JournalEntry?        @relation(fields: [journalEntryId], references: [id])
+  createdAt         DateTime             @default(now())
+  updatedAt         DateTime             @updatedAt
 
   items       PurchaseItem[]
   costs       PurchaseCost[]
@@ -794,18 +803,18 @@ model Purchase {
 }
 
 model PurchaseItem {
-  id           String   @id @default(cuid())
-  purchaseId   String
-  purchase     Purchase @relation(fields: [purchaseId], references: [id], onDelete: Cascade)
-  productId    String
-  product      Product  @relation(fields: [productId], references: [id])
-  qty          Decimal  @db.Decimal(18, 3)
-  rate         Decimal  @db.Decimal(18, 4)
-  discount     Decimal  @default(0) @db.Decimal(18, 2)
-  lineTotal    Decimal  @db.Decimal(18, 2) // qty*rate − discount
-  netValue     Decimal  @default(0) @db.Decimal(18, 2) // lineTotal − share of invoice discount = what the supplier charged
-  landedValue  Decimal  @default(0) @db.Decimal(18, 2) // netValue + share of capitalised costs = inventory value received
-  landedUnitCost Decimal @db.Decimal(18, 4) // landedValue / qty
+  id             String   @id @default(cuid())
+  purchaseId     String
+  purchase       Purchase @relation(fields: [purchaseId], references: [id], onDelete: Cascade)
+  productId      String
+  product        Product  @relation(fields: [productId], references: [id])
+  qty            Decimal  @db.Decimal(18, 3)
+  rate           Decimal  @db.Decimal(18, 4)
+  discount       Decimal  @default(0) @db.Decimal(18, 2)
+  lineTotal      Decimal  @db.Decimal(18, 2) // qty*rate − discount
+  netValue       Decimal  @default(0) @db.Decimal(18, 2) // lineTotal − share of invoice discount = what the supplier charged
+  landedValue    Decimal  @default(0) @db.Decimal(18, 2) // netValue + share of capitalised costs = inventory value received
+  landedUnitCost Decimal  @db.Decimal(18, 4) // landedValue / qty
 
   returnItems PurchaseReturnItem[]
 
@@ -813,12 +822,12 @@ model PurchaseItem {
 }
 
 model PurchaseCost {
-  id          String   @id @default(cuid())
-  purchaseId  String
-  purchase    Purchase @relation(fields: [purchaseId], references: [id], onDelete: Cascade)
-  description String // Transport, Labour, ...
-  amount      Decimal  @db.Decimal(18, 2)
-  capitalize  Boolean  @default(true) // true → into inventory cost
+  id                String        @id @default(cuid())
+  purchaseId        String
+  purchase          Purchase      @relation(fields: [purchaseId], references: [id], onDelete: Cascade)
+  description       String // Transport, Labour, ...
+  amount            Decimal       @db.Decimal(18, 2)
+  capitalize        Boolean       @default(true) // true → into inventory cost
   // null = billed by the supplier (added to the payable); set = paid directly from this money account
   paidFromAccountId String?
   paidFromAccount   MoneyAccount? @relation(fields: [paidFromAccountId], references: [id], onDelete: Restrict)
@@ -861,23 +870,23 @@ model PurchasePaymentAllocation {
 }
 
 model PurchaseReturn {
-  id             String        @id @default(cuid())
-  returnNo       String        @unique
-  date           DateTime      @db.Date
-  purchaseId     String?
-  purchase       Purchase?     @relation(fields: [purchaseId], references: [id])
-  supplierId     String
-  supplier       Supplier      @relation(fields: [supplierId], references: [id])
-  warehouseId    String
-  warehouse      Warehouse     @relation(fields: [warehouseId], references: [id])
-  total          Decimal       @db.Decimal(18, 2)
+  id              String        @id @default(cuid())
+  returnNo        String        @unique
+  date            DateTime      @db.Date
+  purchaseId      String?
+  purchase        Purchase?     @relation(fields: [purchaseId], references: [id])
+  supplierId      String
+  supplier        Supplier      @relation(fields: [supplierId], references: [id])
+  warehouseId     String
+  warehouse       Warehouse     @relation(fields: [warehouseId], references: [id])
+  total           Decimal       @db.Decimal(18, 2)
   refundAccountId String? // null = adjust against payable
-  reason         String?
-  status         DocStatus     @default(DRAFT)
-  journalEntryId String?       @unique
-  journalEntry   JournalEntry? @relation(fields: [journalEntryId], references: [id])
-  createdById    String
-  createdAt      DateTime      @default(now())
+  reason          String?
+  status          DocStatus     @default(DRAFT)
+  journalEntryId  String?       @unique
+  journalEntry    JournalEntry? @relation(fields: [journalEntryId], references: [id])
+  createdById     String
+  createdAt       DateTime      @default(now())
 
   items PurchaseReturnItem[]
 
@@ -902,21 +911,21 @@ model PurchaseReturnItem {
 // ============================ SALES ==========================================
 
 model SalesOrder {
-  id          String      @id @default(cuid())
-  orderNo     String      @unique
-  date        DateTime    @db.Date
-  customerId  String
-  customer    Customer    @relation(fields: [customerId], references: [id])
-  channel     SaleChannel
-  salesRepId  String?
-  salesRep    SalesRepresentative? @relation(fields: [salesRepId], references: [id])
-  deliveryDate DateTime?  @db.Date
-  total       Decimal     @db.Decimal(18, 2)
-  status      OrderStatus @default(DRAFT)
-  note        String?
-  createdById String
-  createdAt   DateTime    @default(now())
-  updatedAt   DateTime    @updatedAt
+  id           String               @id @default(cuid())
+  orderNo      String               @unique
+  date         DateTime             @db.Date
+  customerId   String
+  customer     Customer             @relation(fields: [customerId], references: [id])
+  channel      SaleChannel
+  salesRepId   String?
+  salesRep     SalesRepresentative? @relation(fields: [salesRepId], references: [id])
+  deliveryDate DateTime?            @db.Date
+  total        Decimal              @db.Decimal(18, 2)
+  status       OrderStatus          @default(DRAFT)
+  note         String?
+  createdById  String
+  createdAt    DateTime             @default(now())
+  updatedAt    DateTime             @updatedAt
 
   items SalesOrderItem[]
   sales Sale[]
@@ -940,41 +949,41 @@ model SalesOrderItem {
 }
 
 model Sale {
-  id             String        @id @default(cuid())
-  invoiceNo      String        @unique
-  date           DateTime      @db.Date
-  channel        SaleChannel
-  customerId     String
-  customer       Customer      @relation(fields: [customerId], references: [id])
-  warehouseId    String
-  warehouse      Warehouse     @relation(fields: [warehouseId], references: [id])
-  orderId        String?
-  order          SalesOrder?   @relation(fields: [orderId], references: [id])
-  salesRepId     String?
-  salesRep       SalesRepresentative? @relation(fields: [salesRepId], references: [id])
-  subtotal       Decimal       @db.Decimal(18, 2) // Σ line totals (after item discount)
-  invoiceDiscount Decimal      @default(0) @db.Decimal(18, 2)
-  vatAmount      Decimal       @default(0) @db.Decimal(18, 2)
-  deliveryCharge Decimal       @default(0) @db.Decimal(18, 2)
-  roundOff       Decimal       @default(0) @db.Decimal(18, 2)
-  grandTotal     Decimal       @db.Decimal(18, 2)
-  costTotal      Decimal       @default(0) @db.Decimal(18, 2) // COGS snapshot
-  paidAtSale     Decimal       @default(0) @db.Decimal(18, 2) // paid at posting → Cash / Credit / Due classification
-  paymentStatus  PaymentStatus @default(UNPAID)
-  status         DocStatus     @default(DRAFT)
-  deliveryStatus DeliveryStatus @default(PENDING) // warehouse delivery model
-  deliveredAt    DateTime?
-  deliveredById  String?
-  creditOverride Boolean       @default(false) // credit-limit breach approved
+  id                 String               @id @default(cuid())
+  invoiceNo          String               @unique
+  date               DateTime             @db.Date
+  channel            SaleChannel
+  customerId         String
+  customer           Customer             @relation(fields: [customerId], references: [id])
+  warehouseId        String
+  warehouse          Warehouse            @relation(fields: [warehouseId], references: [id])
+  orderId            String?
+  order              SalesOrder?          @relation(fields: [orderId], references: [id])
+  salesRepId         String?
+  salesRep           SalesRepresentative? @relation(fields: [salesRepId], references: [id])
+  subtotal           Decimal              @db.Decimal(18, 2) // Σ line totals (after item discount)
+  invoiceDiscount    Decimal              @default(0) @db.Decimal(18, 2)
+  vatAmount          Decimal              @default(0) @db.Decimal(18, 2)
+  deliveryCharge     Decimal              @default(0) @db.Decimal(18, 2)
+  roundOff           Decimal              @default(0) @db.Decimal(18, 2)
+  grandTotal         Decimal              @db.Decimal(18, 2)
+  costTotal          Decimal              @default(0) @db.Decimal(18, 2) // COGS snapshot
+  paidAtSale         Decimal              @default(0) @db.Decimal(18, 2) // paid at posting → Cash / Credit / Due classification
+  paymentStatus      PaymentStatus        @default(UNPAID)
+  status             DocStatus            @default(DRAFT)
+  deliveryStatus     DeliveryStatus       @default(PENDING) // warehouse delivery model
+  deliveredAt        DateTime?
+  deliveredById      String?
+  creditOverride     Boolean              @default(false) // credit-limit breach approved
   creditApprovedById String?
-  note           String?
-  createdById    String
-  postedById     String?
-  postedAt       DateTime?
-  journalEntryId String?       @unique
-  journalEntry   JournalEntry? @relation(fields: [journalEntryId], references: [id])
-  createdAt      DateTime      @default(now())
-  updatedAt      DateTime      @updatedAt
+  note               String?
+  createdById        String
+  postedById         String?
+  postedAt           DateTime?
+  journalEntryId     String?              @unique
+  journalEntry       JournalEntry?        @relation(fields: [journalEntryId], references: [id])
+  createdAt          DateTime             @default(now())
+  updatedAt          DateTime             @updatedAt
 
   items       SaleItem[]
   returns     SalesReturn[]
@@ -988,19 +997,19 @@ model Sale {
 }
 
 model SaleItem {
-  id        String   @id @default(cuid())
+  id        String  @id @default(cuid())
   saleId    String
-  sale      Sale     @relation(fields: [saleId], references: [id], onDelete: Cascade)
+  sale      Sale    @relation(fields: [saleId], references: [id], onDelete: Cascade)
   productId String
-  product   Product  @relation(fields: [productId], references: [id])
-  qty       Decimal  @db.Decimal(18, 3)
-  rate      Decimal  @db.Decimal(18, 2) // price actually charged
-  listRate  Decimal  @db.Decimal(18, 2) // tier/special price at time of sale
-  discount  Decimal  @default(0) @db.Decimal(18, 2)
-  vatRate   Decimal  @default(0) @db.Decimal(5, 2)
-  vatAmount Decimal  @default(0) @db.Decimal(18, 2)
-  lineTotal Decimal  @db.Decimal(18, 2)
-  unitCost  Decimal  @default(0) @db.Decimal(18, 4) // WAC at posting → COGS
+  product   Product @relation(fields: [productId], references: [id])
+  qty       Decimal @db.Decimal(18, 3)
+  rate      Decimal @db.Decimal(18, 2) // price actually charged
+  listRate  Decimal @db.Decimal(18, 2) // tier/special price at time of sale
+  discount  Decimal @default(0) @db.Decimal(18, 2)
+  vatRate   Decimal @default(0) @db.Decimal(5, 2)
+  vatAmount Decimal @default(0) @db.Decimal(18, 2)
+  lineTotal Decimal @db.Decimal(18, 2)
+  unitCost  Decimal @default(0) @db.Decimal(18, 4) // WAC at posting → COGS
 
   returnItems SalesReturnItem[]
 
@@ -1009,23 +1018,23 @@ model SaleItem {
 
 /// Customer collection (money in). One payment may settle many invoices.
 model SalesPayment {
-  id             String        @id @default(cuid())
-  receiptNo      String        @unique
-  date           DateTime      @db.Date
-  customerId     String
-  customer       Customer      @relation(fields: [customerId], references: [id])
-  moneyAccountId String
-  moneyAccount   MoneyAccount  @relation(fields: [moneyAccountId], references: [id])
-  amount         Decimal       @db.Decimal(18, 2)
+  id               String               @id @default(cuid())
+  receiptNo        String               @unique
+  date             DateTime             @db.Date
+  customerId       String
+  customer         Customer             @relation(fields: [customerId], references: [id])
+  moneyAccountId   String
+  moneyAccount     MoneyAccount         @relation(fields: [moneyAccountId], references: [id])
+  amount           Decimal              @db.Decimal(18, 2)
   collectedByRepId String?
-  collectedByRep SalesRepresentative? @relation(fields: [collectedByRepId], references: [id])
-  reference      String?
-  note           String?
-  status         JournalStatus @default(POSTED)
-  journalEntryId String        @unique
-  journalEntry   JournalEntry  @relation(fields: [journalEntryId], references: [id])
-  createdById    String
-  createdAt      DateTime      @default(now())
+  collectedByRep   SalesRepresentative? @relation(fields: [collectedByRepId], references: [id])
+  reference        String?
+  note             String?
+  status           JournalStatus        @default(POSTED)
+  journalEntryId   String               @unique
+  journalEntry     JournalEntry         @relation(fields: [journalEntryId], references: [id])
+  createdById      String
+  createdAt        DateTime             @default(now())
 
   allocations SalesPaymentAllocation[]
 
@@ -1045,24 +1054,24 @@ model SalesPaymentAllocation {
 }
 
 model SalesReturn {
-  id             String        @id @default(cuid())
-  returnNo       String        @unique
-  date           DateTime      @db.Date
-  saleId         String?
-  sale           Sale?         @relation(fields: [saleId], references: [id])
-  customerId     String
-  customer       Customer      @relation(fields: [customerId], references: [id])
-  warehouseId    String
-  warehouse      Warehouse     @relation(fields: [warehouseId], references: [id])
-  total          Decimal       @db.Decimal(18, 2)
+  id              String        @id @default(cuid())
+  returnNo        String        @unique
+  date            DateTime      @db.Date
+  saleId          String?
+  sale            Sale?         @relation(fields: [saleId], references: [id])
+  customerId      String
+  customer        Customer      @relation(fields: [customerId], references: [id])
+  warehouseId     String
+  warehouse       Warehouse     @relation(fields: [warehouseId], references: [id])
+  total           Decimal       @db.Decimal(18, 2)
   refundAccountId String? // null = credit customer's account
-  restock        Boolean       @default(true) // false = damaged on return
-  reason         String?
-  status         DocStatus     @default(DRAFT)
-  journalEntryId String?       @unique
-  journalEntry   JournalEntry? @relation(fields: [journalEntryId], references: [id])
-  createdById    String
-  createdAt      DateTime      @default(now())
+  restock         Boolean       @default(true) // false = damaged on return
+  reason          String?
+  status          DocStatus     @default(DRAFT)
+  journalEntryId  String?       @unique
+  journalEntry    JournalEntry? @relation(fields: [journalEntryId], references: [id])
+  createdById     String
+  createdAt       DateTime      @default(now())
 
   items SalesReturnItem[]
 
@@ -1088,22 +1097,22 @@ model SalesReturnItem {
 // ============================ ACCOUNTING =====================================
 
 model ChartOfAccount {
-  id            String        @id @default(cuid())
-  code          String        @unique // 1000, 1110 ...
+  id            String           @id @default(cuid())
+  code          String           @unique // 1000, 1110 ...
   name          String
   type          AccountType
   normalBalance NormalBalance
   parentId      String?
   parent        ChartOfAccount?  @relation("CoaTree", fields: [parentId], references: [id])
   children      ChartOfAccount[] @relation("CoaTree")
-  isGroup       Boolean       @default(false) // groups cannot be posted to
-  isSystem      Boolean       @default(false) // protected
-  systemKey     String?       @unique // AR, AP, INVENTORY, COGS, SALES, VAT_OUTPUT ...
-  isActive      Boolean       @default(true)
-  createdAt     DateTime      @default(now())
+  isGroup       Boolean          @default(false) // groups cannot be posted to
+  isSystem      Boolean          @default(false) // protected
+  systemKey     String?          @unique // AR, AP, INVENTORY, COGS, SALES, VAT_OUTPUT ...
+  isActive      Boolean          @default(true)
+  createdAt     DateTime         @default(now())
 
-  lines            JournalLine[]
-  moneyAccount     MoneyAccount?
+  lines             JournalLine[]
+  moneyAccount      MoneyAccount?
   expenseCategories ExpenseCategory[]
   incomeCategories  IncomeCategory[]
 
@@ -1172,25 +1181,25 @@ model JournalEntry {
 
 /// Exactly one of debit/credit > 0 (CHECK). Party columns form sub-ledgers.
 model JournalLine {
-  id             String         @id @default(cuid())
+  id             String               @id @default(cuid())
   journalEntryId String
-  journalEntry   JournalEntry   @relation(fields: [journalEntryId], references: [id])
+  journalEntry   JournalEntry         @relation(fields: [journalEntryId], references: [id])
   lineNo         Int
   accountId      String
-  account        ChartOfAccount @relation(fields: [accountId], references: [id])
-  debit          Decimal        @default(0) @db.Decimal(18, 2)
-  credit         Decimal        @default(0) @db.Decimal(18, 2)
+  account        ChartOfAccount       @relation(fields: [accountId], references: [id])
+  debit          Decimal              @default(0) @db.Decimal(18, 2)
+  credit         Decimal              @default(0) @db.Decimal(18, 2)
   customerId     String?
-  customer       Customer?      @relation(fields: [customerId], references: [id])
+  customer       Customer?            @relation(fields: [customerId], references: [id])
   supplierId     String?
-  supplier       Supplier?      @relation(fields: [supplierId], references: [id])
+  supplier       Supplier?            @relation(fields: [supplierId], references: [id])
   salesRepId     String?
   salesRep       SalesRepresentative? @relation(fields: [salesRepId], references: [id])
   employeeId     String?
-  employee       Employee?      @relation(fields: [employeeId], references: [id])
+  employee       Employee?            @relation(fields: [employeeId], references: [id])
   memo           String?
   // denormalised from header for fast ledger queries (set by engine only)
-  date           DateTime       @db.Date
+  date           DateTime             @db.Date
 
   @@unique([journalEntryId, lineNo])
   @@index([accountId, date])
@@ -1220,12 +1229,12 @@ model Voucher {
 }
 
 model ExpenseCategory {
-  id        String         @id @default(cuid())
-  name      String         @unique // Office, Salary, Transport, Electricity, Rent ...
-  coaId     String
-  coa       ChartOfAccount @relation(fields: [coaId], references: [id])
-  isActive  Boolean        @default(true)
-  expenses  Expense[]
+  id       String         @id @default(cuid())
+  name     String         @unique // Office, Salary, Transport, Electricity, Rent ...
+  coaId    String
+  coa      ChartOfAccount @relation(fields: [coaId], references: [id])
+  isActive Boolean        @default(true)
+  expenses Expense[]
 
   @@map("expense_categories")
 }
@@ -1287,26 +1296,26 @@ model Income {
 // ============================ SR & DSR =======================================
 
 model SalesRepresentative {
-  id          String       @id @default(cuid())
-  code        String       @unique
-  type        RepType
-  employeeId  String       @unique
-  employee    Employee     @relation(fields: [employeeId], references: [id])
+  id           String                @id @default(cuid())
+  code         String                @unique
+  type         RepType
+  employeeId   String                @unique
+  employee     Employee              @relation(fields: [employeeId], references: [id])
   supervisorId String? // SR supervising DSRs
-  supervisor  SalesRepresentative?  @relation("RepHierarchy", fields: [supervisorId], references: [id])
-  team        SalesRepresentative[] @relation("RepHierarchy")
-  area        String?
-  status      RecordStatus @default(ACTIVE)
-  createdAt   DateTime     @default(now())
+  supervisor   SalesRepresentative?  @relation("RepHierarchy", fields: [supervisorId], references: [id])
+  team         SalesRepresentative[] @relation("RepHierarchy")
+  area         String?
+  status       RecordStatus          @default(ACTIVE)
+  createdAt    DateTime              @default(now())
 
-  customers    RepCustomerAssignment[]
-  orders       SalesOrder[]
-  sales        Sale[]
-  collections  SalesPayment[]
-  targets      SalesTarget[]
+  customers       RepCustomerAssignment[]
+  orders          SalesOrder[]
+  sales           Sale[]
+  collections     SalesPayment[]
+  targets         SalesTarget[]
   commissionRules CommissionRule[]
-  commissions  Commission[]
-  journalLines JournalLine[]
+  commissions     Commission[]
+  journalLines    JournalLine[]
 
   @@map("sales_representatives")
 }
@@ -1323,27 +1332,27 @@ model RepCustomerAssignment {
 }
 
 model SalesTarget {
-  id           String              @id @default(cuid())
-  repId        String
-  rep          SalesRepresentative @relation(fields: [repId], references: [id])
-  periodStart  DateTime            @db.Date
-  periodEnd    DateTime            @db.Date
-  salesTarget  Decimal             @db.Decimal(18, 2)
-  collectionTarget Decimal         @default(0) @db.Decimal(18, 2)
+  id               String              @id @default(cuid())
+  repId            String
+  rep              SalesRepresentative @relation(fields: [repId], references: [id])
+  periodStart      DateTime            @db.Date
+  periodEnd        DateTime            @db.Date
+  salesTarget      Decimal             @db.Decimal(18, 2)
+  collectionTarget Decimal             @default(0) @db.Decimal(18, 2)
 
   @@unique([repId, periodStart])
   @@map("sales_targets")
 }
 
 model CommissionRule {
-  id         String              @id @default(cuid())
-  repId      String? // null = default rule for rep type
-  rep        SalesRepresentative? @relation(fields: [repId], references: [id])
-  repType    RepType?
-  basis      CommissionBasis     @default(NET_COLLECTED_SALES)
-  rate       Decimal             @db.Decimal(18, 4) // percent, e.g. 1.5000 = 1.5 %
-  effectiveFrom DateTime         @db.Date
-  effectiveTo   DateTime?        @db.Date
+  id            String               @id @default(cuid())
+  repId         String? // null = default rule for rep type
+  rep           SalesRepresentative? @relation(fields: [repId], references: [id])
+  repType       RepType?
+  basis         CommissionBasis      @default(NET_COLLECTED_SALES)
+  rate          Decimal              @db.Decimal(18, 4) // percent, e.g. 1.5000 = 1.5 %
+  effectiveFrom DateTime             @db.Date
+  effectiveTo   DateTime?            @db.Date
 
   @@map("commission_rules")
 }
@@ -1352,23 +1361,23 @@ model CommissionRule {
 /// base = collections allocated to the rep's invoices in the period
 ///        − refunds/credits from sales returns on those invoices (net of discounts).
 model Commission {
-  id             String              @id @default(cuid())
-  repId          String
-  rep            SalesRepresentative @relation(fields: [repId], references: [id])
-  saleId         String? // set only for per-invoice bases
-  sale           Sale?               @relation(fields: [saleId], references: [id])
-  basis          CommissionBasis     @default(NET_COLLECTED_SALES)
-  periodStart    DateTime            @db.Date
-  periodEnd      DateTime            @db.Date
-  collectedAmount Decimal            @default(0) @db.Decimal(18, 2)
-  returnsAmount  Decimal             @default(0) @db.Decimal(18, 2)
-  baseAmount     Decimal             @db.Decimal(18, 2)
-  rate           Decimal             @db.Decimal(18, 4)
-  amount         Decimal             @db.Decimal(18, 2)
-  status         DocStatus           @default(DRAFT)
-  journalEntryId String?             @unique
-  journalEntry   JournalEntry?       @relation(fields: [journalEntryId], references: [id])
-  createdAt      DateTime            @default(now())
+  id              String              @id @default(cuid())
+  repId           String
+  rep             SalesRepresentative @relation(fields: [repId], references: [id])
+  saleId          String? // set only for per-invoice bases
+  sale            Sale?               @relation(fields: [saleId], references: [id])
+  basis           CommissionBasis     @default(NET_COLLECTED_SALES)
+  periodStart     DateTime            @db.Date
+  periodEnd       DateTime            @db.Date
+  collectedAmount Decimal             @default(0) @db.Decimal(18, 2)
+  returnsAmount   Decimal             @default(0) @db.Decimal(18, 2)
+  baseAmount      Decimal             @db.Decimal(18, 2)
+  rate            Decimal             @db.Decimal(18, 4)
+  amount          Decimal             @db.Decimal(18, 2)
+  status          DocStatus           @default(DRAFT)
+  journalEntryId  String?             @unique
+  journalEntry    JournalEntry?       @relation(fields: [journalEntryId], references: [id])
+  createdAt       DateTime            @default(now())
 
   @@unique([repId, periodStart, periodEnd, basis])
   @@map("commissions")
@@ -1391,21 +1400,21 @@ model MessageTemplate {
 
 /// sms_logs + email history in one table, split by channel
 model MessageLog {
-  id          String        @id @default(cuid())
-  channel     Channel
-  recipient   String
-  subject     String?
-  body        String
+  id           String        @id @default(cuid())
+  channel      Channel
+  recipient    String
+  subject      String?
+  body         String
   templateCode String?
-  entity      String?
-  entityId    String?
-  status      MessageStatus @default(QUEUED)
-  providerRef String?
-  error       String?
-  attempts    Int           @default(0)
-  createdById String?
-  createdAt   DateTime      @default(now())
-  sentAt      DateTime?
+  entity       String?
+  entityId     String?
+  status       MessageStatus @default(QUEUED)
+  providerRef  String?
+  error        String?
+  attempts     Int           @default(0)
+  createdById  String?
+  createdAt    DateTime      @default(now())
+  sentAt       DateTime?
 
   @@index([channel, createdAt])
   @@index([status])
@@ -1413,15 +1422,15 @@ model MessageLog {
 }
 
 model Notification {
-  id        String   @id @default(cuid())
-  userId    String?  // null = broadcast to permitted roles
-  user      User?    @relation(fields: [userId], references: [id])
+  id        String    @id @default(cuid())
+  userId    String? // null = broadcast to permitted roles
+  user      User?     @relation(fields: [userId], references: [id])
   type      String // LOW_STOCK, CREDIT_LIMIT, APPROVAL_PENDING ...
   title     String
   body      String?
   link      String?
   readAt    DateTime?
-  createdAt DateTime @default(now())
+  createdAt DateTime  @default(now())
 
   @@index([userId, readAt])
   @@map("notifications")
@@ -1453,20 +1462,20 @@ model ApprovalRequest {
 
 /// Excel/CSV import: upload → validate (preview + errors) → commit
 model ImportJob {
-  id          String       @id @default(cuid())
-  type        ImportType
-  fileName    String
-  status      ImportStatus @default(UPLOADED)
-  totalRows   Int          @default(0)
-  validRows   Int          @default(0)
-  errorRows   Int          @default(0)
-  duplicateRows Int        @default(0)
-  rows        Json? // parsed + normalised rows awaiting commit
-  errors      Json? // [{ row, field, message }]
-  createdById String
-  createdBy   User         @relation(fields: [createdById], references: [id])
-  committedAt DateTime?
-  createdAt   DateTime     @default(now())
+  id            String       @id @default(cuid())
+  type          ImportType
+  fileName      String
+  status        ImportStatus @default(UPLOADED)
+  totalRows     Int          @default(0)
+  validRows     Int          @default(0)
+  errorRows     Int          @default(0)
+  duplicateRows Int          @default(0)
+  rows          Json? // parsed + normalised rows awaiting commit
+  errors        Json? // [{ row, field, message }]
+  createdById   String
+  createdBy     User         @relation(fields: [createdById], references: [id])
+  committedAt   DateTime?
+  createdAt     DateTime     @default(now())
 
   @@index([type, createdAt])
   @@map("import_jobs")
