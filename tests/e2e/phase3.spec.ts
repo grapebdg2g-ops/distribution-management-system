@@ -254,4 +254,39 @@ test.describe.serial("Phase 3 sales", () => {
     await page.goto("/orders/pending");
     await expect(page.getByRole("row", { name: /SO-\d{4}-000001/ })).toContainText("3 pcs");
   });
+  test("stock count: the counter submits the difference; another user approves; it posts as a physical-count adjustment", async ({ page }) => {
+    await signIn(page, RINA);
+    await page.goto("/stock/counts/new");
+    await page.getByRole("button", { name: "Create count sheet" }).click();
+    await expect(page.getByRole("heading", { name: "Draft stock count" })).toBeVisible();
+    const input = page.getByLabel("Counted quantity of Mango Juice 250ml");
+    const system = Number(await input.inputValue());
+    await input.fill(String(system - 1));
+    await page.getByRole("button", { name: "Submit differences for approval" }).click();
+    await expect(page.getByText("awaiting approval").first()).toBeVisible();
+    await expect(page.getByText(/you cannot approve it/)).toBeVisible();
+    await expect(page.getByRole("button", { name: "Approve" })).toHaveCount(0);
+
+    await signIn(page, ADMIN);
+    await page.goto("/stock/counts");
+    await page.getByRole("link", { name: "Draft" }).first().click();
+    await page.getByRole("button", { name: "Approve" }).click();
+    await page.getByRole("dialog").getByRole("button", { name: "Approve" }).click();
+    await expect(page.getByRole("heading", { name: /Stock count CNT-\d{4}-000001/ })).toBeVisible();
+    await expect(page.getByText(/Posted as adjustment/)).toBeVisible();
+  });
+
+  test("registers: sales, collections, returns and gross profit, with CSV export", async ({ page }) => {
+    await signIn(page, ADMIN);
+    await page.goto("/sales/registers?from=2026-01-01");
+    await expect(page.getByRole("heading", { name: "Sales registers" })).toBeVisible();
+    await expect(page.getByRole("row", { name: /INV-\d{4}-000001/ })).toBeVisible();
+    for (const tab of ["Collections", "Sales returns", "Gross profit"]) {
+      await page.getByRole("link", { name: tab, exact: true }).click();
+      await expect(page.getByRole("link", { name: tab, exact: true })).toHaveAttribute("aria-current", "page");
+      await expect(page.getByText(/^Total \(/)).toBeVisible();
+    }
+    const [download] = await Promise.all([page.waitForEvent("download"), page.getByRole("link", { name: "Export CSV" }).click()]);
+    expect(download.suggestedFilename()).toMatch(/^profit-register-/);
+  });
 });
