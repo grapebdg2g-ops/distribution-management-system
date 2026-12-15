@@ -3,7 +3,7 @@ import { notFound } from "next/navigation";
 import { Download } from "lucide-react";
 import { pageAccess } from "@/server/auth/current";
 import { can } from "@/server/auth/session";
-import { getImport } from "@/server/modules/imports/service";
+import { getImport, mayDecideImport } from "@/server/modules/imports/service";
 import { AppError } from "@/server/errors";
 import { AccessDenied, PageHeader } from "@/components/ui/page";
 import { Card, CardBody } from "@/components/ui/card";
@@ -15,6 +15,7 @@ import { formatDate, formatDateTime } from "@/lib/dates";
 import { ConfirmAction } from "@/components/forms/confirm-action";
 import { ImportStatusBadge } from "../status";
 import { RowFilter } from "./row-filter";
+import { DecisionButtons } from "../../../stock/adjustments/decision";
 
 export const metadata = { title: "Import preview" };
 const PAGE = 100;
@@ -31,6 +32,9 @@ export default async function ImportPreviewPage({ params, searchParams }: { para
   const page = Math.max(1, Number(sp.page) || 1);
   const visible = filtered.slice((page - 1) * PAGE, page * PAGE);
   const ready = job.status === "VALIDATED";
+  const pending = job.approvals.find((a) => a.status === "PENDING");
+  const lastDecided = job.approvals.find((a) => a.status === "REJECTED");
+  const needsApproval = !!spec.requiresApproval;
   return (
     <>
       <PageHeader
@@ -39,7 +43,19 @@ export default async function ImportPreviewPage({ params, searchParams }: { para
         actions={<>
           {job.errorRows + job.duplicateRows > 0 && <a href={`/api/v1/imports/${id}/errors`} className="inline-flex h-10 items-center gap-2 rounded-lg border border-zinc-300 bg-white px-4 text-sm font-medium text-zinc-700 hover:bg-zinc-50"><Download className="h-4 w-4" />Error report</a>}
           {ready && can(auth, "imports", "CREATE") && <ConfirmAction label="Cancel import" title="Cancel this import?" message="Nothing has been imported. The preview is kept for reference." path={`/api/v1/imports/${id}/cancel`} />}
-          {ready && can(auth, "imports", "POST") && (
+          {ready && needsApproval && !pending && can(auth, "imports", "POST") && (
+            <ConfirmAction
+              variant="primary" label="Submit for approval" title="Submit for approval?" path={`/api/v1/imports/${id}/submit`}
+              message={<>
+                <p>{job.validRows} account(s) will be sent to an approver with accounting approval rights. Nothing posts until they approve.</p>
+                <p className="mt-2 font-medium text-zinc-800">On approval the file is checked again and posted as one journal entry dated {formatDate(job.date)} (Dr each account / Cr Opening Balance Equity). Posted entries are corrected only by reversal.</p>
+              </>}
+            />
+          )}
+          {ready && pending && mayDecideImport(auth, job, { requestedById: pending.requestedById, type: "OPENING_BALANCE_IMPORT" }) && (
+            <DecisionButtons path={`/api/v1/approvals/${pending.id}/decision`} label="these opening balances" />
+          )}
+          {ready && !needsApproval && can(auth, "imports", "POST") && (
             <ConfirmAction
               variant="primary" label={`Import ${job.validRows} row(s)`} title="Import the valid rows?" idempotent path={`/api/v1/imports/${id}/commit`}
               message={<>
@@ -50,7 +66,9 @@ export default async function ImportPreviewPage({ params, searchParams }: { para
           )}
         </>}
       />
-      {ready && !can(auth, "imports", "POST") && <Alert tone="info" className="mb-4">The file is checked. A user with import-posting rights must complete the import.</Alert>}
+      {ready && !pending && !can(auth, "imports", "POST") && <Alert tone="info" className="mb-4">The file is checked. A user with import-posting rights must {needsApproval ? "submit it for approval" : "complete the import"}.</Alert>}
+      {ready && pending && <Alert tone="warning" className="mb-4">Submitted for approval by {pending.requestedBy.fullName} on {formatDateTime(pending.createdAt)}. It posts when an approver with accounting approval rights (not the uploader or the submitter) approves it.</Alert>}
+      {lastDecided && job.status === "CANCELLED" && <Alert tone="error" className="mb-4">Rejected by {lastDecided.decidedBy?.fullName ?? "an approver"}: {lastDecided.decisionNote}. Upload a corrected file.</Alert>}
       {job.status === "FAILED" && <Alert tone="error" className="mb-4">No row can be imported. Download the error report, fix the file and upload it again.</Alert>}
       {job.status === "COMMITTED" && <Alert tone="success" className="mb-4">Imported {job.validRows} row(s) on {formatDateTime(job.committedAt)}.{job.journalEntry ? ` Journal ${job.journalEntry.entryNo}.` : ""}</Alert>}
       {job.unknownHeaders.length > 0 && <Alert tone="warning" className="mb-4">Ignored column(s): {job.unknownHeaders.join(", ")}.</Alert>}

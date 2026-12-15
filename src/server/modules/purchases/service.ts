@@ -9,9 +9,9 @@ import type { ListQuery } from "../../http/handler";
 import { postJournal, reverseJournal, type JournalLineInput } from "../../posting/journal";
 import { nextDocNumber } from "../../posting/numbering";
 import { assertFundsAvailable } from "../../posting/funds";
-import { applyStock, backdatedProducts, isLatestForProducts, planStock, planStockReversal } from "../../posting/stock";
+import { applyStock, isLatestForProducts, planStock, planStockReversal } from "../../posting/stock";
+import { assertNotBackdated, withBackdatingAudit } from "../../posting/backdating";
 import { getSettings } from "../settings/service";
-import { approvedRequest, requestApproval } from "../approvals/service";
 import { calcPurchase } from "@/lib/purchase-calc";
 import { D, costStr, dec, money, moneyStr, type Dec } from "@/lib/money";
 import { dbDateToISO, isoToDbDate, todayISO } from "@/lib/dates";
@@ -223,60 +223,31 @@ export async function deletePurchase(actor: AuthContext, id: string, meta: Meta)
   });
 }
 
-// ───────────────────────────── Back-dating ─────────────────────────────
-
-/**
- * Back-dated stock documents (dated before a product's latest movement) need an Admin's approval
- * for that exact date (decision 7). Returns null when the document may post, or the pending request.
- */
-export async function backdatingGate(actor: AuthContext, args: { entity: string; entityId: string; warehouseId: string; productIds: string[]; date: string; label: string }, meta: Meta) {
-  if (!(await getSettings())["stock.backdatedRequiresApproval"]) return null;
-  const late = await backdatedProducts(prisma, args.warehouseId, args.productIds, args.date);
-  if (!late.length) return null;
-  const ok = await approvedRequest(prisma, "BACKDATED_STOCK", args.entity, args.entityId);
-  if (ok && (ok.payload as { date?: string } | null)?.date === args.date) return null;
-  const names = late.slice(0, 3).map((l) => `${l.name} (last movement ${l.latest})`).join(", ");
-  return requestApproval(actor, {
-    type: "BACKDATED_STOCK", entity: args.entity, entityId: args.entityId,
-    reason: `${args.label} dated ${args.date} is earlier than the latest stock movement of ${names}${late.length > 3 ? ` and ${late.length - 3} more` : ""}`,
-    payload: { date: args.date, products: late.map((l) => ({ id: l.id, name: l.name, latest: l.latest })) },
-  }, meta);
-}
-
-/** Inside the posting transaction: the gate must still hold (another document may have posted meanwhile). */
-export async function assertBackdatingAllowed(tx: Tx, args: { entity: string; entityId: string; warehouseId: string; productIds: string[]; date: string }) {
-  if (!(await getSettings(tx))["stock.backdatedRequiresApproval"]) return;
-  const late = await backdatedProducts(tx, args.warehouseId, args.productIds, args.date);
-  if (!late.length) return;
-  const ok = await approvedRequest(tx, "BACKDATED_STOCK", args.entity, args.entityId);
-  if (!ok || (ok.payload as { date?: string } | null)?.date !== args.date) {
-    throw rule("This entry is back-dated and needs an Admin's approval first. Post it again to send the request.");
-  }
-}
-
 // ───────────────────────────── Posting ─────────────────────────────
 
-export type PostResult = { id: string; status: "POSTED"; purchaseNo: string } | { id: string; status: "PENDING_APPROVAL"; approvalId: string; message: string };
+export type PostResult = { id: string; status: "POSTED"; purchaseNo: string };
 
+/**
+ * Post a draft purchase. A purchase dated before a later stock movement of one of its products is
+ * refused (back-dating rule, posting/backdating.ts) and the refusal is audited; with `useTodayDate`
+ * the draft is re-dated to today and posted (the change of date is recorded in the POST audit entry).
+ */
 export async function postPurchase(actor: AuthContext, id: string, raw: unknown, meta: Meta): Promise<PostResult> {
   const pay = parseInput(postPurchaseSchema, raw ?? {});
   const draft = await prisma.purchase.findUnique({ where: { id }, include: { items: true } });
   if (!draft) throw notFound("Purchase");
   if (draft.status !== "DRAFT") throw rule(`This purchase is already ${draft.status.toLowerCase()}`);
-  const dateISO = dbDateToISO(draft.date);
+  const draftDate = dbDateToISO(draft.date);
+  const dateISO = pay.useTodayDate ? todayISO() : draftDate;
   assertNotFuture(dateISO);
 
-  const gate = await backdatingGate(actor, { entity: "Purchase", entityId: id, warehouseId: draft.warehouseId, productIds: draft.items.map((i) => i.productId), date: dateISO, label: "This purchase" }, meta);
-  if (gate) {
-    return { id, status: "PENDING_APPROVAL", approvalId: gate.id, message: gate.status === "PENDING" ? "This purchase is back-dated. An approval request was sent to the Admins; post it again once it is approved." : "Waiting for approval." };
-  }
-
-  return withTx(async (tx) => {
+  return withBackdatingAudit(actor, { entity: "Purchase", entityId: id }, meta, () => withTx(async (tx) => {
     const p = await lockDraft(tx, id);
     if (p.status !== "DRAFT") throw rule(`This purchase is already ${p.status.toLowerCase()}`);
     const supplier = await tx.supplier.findUniqueOrThrow({ where: { id: p.supplierId } });
     if (supplier.status !== "ACTIVE") throw rule("This supplier is inactive");
-    await assertBackdatingAllowed(tx, { entity: "Purchase", entityId: id, warehouseId: p.warehouseId, productIds: p.items.map((i) => i.productId), date: dateISO });
+    await assertNotBackdated(tx, { warehouseId: p.warehouseId, productIds: p.items.map((i) => i.productId), date: dateISO, label: "This purchase" });
+    if (dateISO !== dbDateToISO(p.date)) await tx.purchase.update({ where: { id }, data: { date: isoToDbDate(dateISO) } });
 
     // Recompute from the stored lines so totals are exactly what gets posted.
     const v: PurchaseInput = {
@@ -340,9 +311,9 @@ export async function postPurchase(actor: AuthContext, id: string, raw: unknown,
         reference: pay.reference ?? null, note: `Paid with purchase ${purchaseNo}`, purchaseId: id,
       }, meta);
     }
-    await audit(tx, { userId: actor.user.id, action: "POST", entity: "Purchase", entityId: id, after: { purchaseNo, costAllocation: basis, grandTotal: header.grandTotal, inventoryValue: moneyStr(calc.inventoryValue), paid: moneyStr(paid) }, ...meta });
+    await audit(tx, { userId: actor.user.id, action: "POST", entity: "Purchase", entityId: id, after: { purchaseNo, date: dateISO, ...(dateISO !== draftDate ? { dateChangedFrom: draftDate } : {}), costAllocation: basis, grandTotal: header.grandTotal, inventoryValue: moneyStr(calc.inventoryValue), paid: moneyStr(paid) }, ...meta });
     return { id, status: "POSTED" as const, purchaseNo };
-  });
+  }));
 }
 
 /**
@@ -353,7 +324,7 @@ export async function postPurchase(actor: AuthContext, id: string, raw: unknown,
 export async function reversePurchase(actor: AuthContext, id: string, raw: unknown, meta: Meta) {
   const v = parseInput(reverseSchema, raw);
   assertNotFuture(v.date);
-  return withTx(async (tx) => {
+  return withBackdatingAudit(actor, { entity: "Purchase", entityId: id }, meta, () => withTx(async (tx) => {
     const p = await lockDraft(tx, id);
     if (p.status !== "POSTED") throw rule("Only a posted purchase can be reversed");
     if (v.date < dbDateToISO(p.date)) throw new AppError("VALIDATION_ERROR", "The reversal date cannot be before the purchase date");
@@ -370,7 +341,7 @@ export async function reversePurchase(actor: AuthContext, id: string, raw: unkno
     await tx.purchase.update({ where: { id }, data: { status: "REVERSED" } });
     await audit(tx, { userId: actor.user.id, action: "REVERSE", entity: "Purchase", entityId: id, after: { reason: v.reason, date: v.date, reversalEntryId: rev?.id }, ...meta });
     return { id, status: "REVERSED" };
-  });
+  }));
 }
 
 // ───────────────────────────── Supplier payments ─────────────────────────────

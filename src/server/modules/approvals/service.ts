@@ -17,6 +17,7 @@ export const APPROVAL_LABELS: Record<ApprovalType, string> = {
   REVERSAL: "Reversal",
   JOURNAL_VOUCHER: "Journal voucher",
   PRICE_BELOW_COST: "Price below cost",
+  OPENING_BALANCE_IMPORT: "Cash & bank opening balances",
 };
 
 /** Where the approver can open the document. */
@@ -25,14 +26,20 @@ export function approvalLink(entity: string, entityId: string) {
     case "Purchase": return `/purchases/${entityId}`;
     case "PurchaseReturn": return `/purchases/returns/${entityId}`;
     case "StockAdjustment": return `/stock/adjustments/${entityId}`;
+    case "ImportJob": return `/products/import/${entityId}`;
     default: return "/stock/approvals";
   }
 }
 
-/** Who may decide a request of this type. Back-dated stock needs an Admin-level approver (decision 7). */
+/**
+ * Who may decide a request of this type. BACKDATED_STOCK requests are no longer created (back-dated
+ * stock is refused outright since 15-12-2026); old ones still need an Admin-level approver.
+ * Opening balances of cash and bank accounts need accounting approval rights.
+ */
 export function canDecide(auth: AuthContext, type: ApprovalType) {
   if (!can(auth, "approvals", "APPROVE")) return false;
   if (type === "BACKDATED_STOCK") return can(auth, "settings", "APPROVE");
+  if (type === "OPENING_BALANCE_IMPORT") return can(auth, "accounting", "APPROVE");
   return true;
 }
 

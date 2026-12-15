@@ -2,7 +2,7 @@
 
 export type ImportTypeKey =
   | "PRODUCT_CATEGORIES" | "PRODUCTS" | "SUPPLIERS" | "CUSTOMERS"
-  | "OPENING_STOCK" | "CUSTOMER_OPENING_BALANCES" | "SUPPLIER_OPENING_BALANCES";
+  | "OPENING_STOCK" | "CUSTOMER_OPENING_BALANCES" | "SUPPLIER_OPENING_BALANCES" | "MONEY_ACCOUNT_OPENING_BALANCES";
 
 export interface ImportColumn {
   key: string;
@@ -19,6 +19,8 @@ export interface ImportSpec {
   needsDate: boolean;
   /** Posts journal entries / stock movements (needs extra care). */
   financial: boolean;
+  /** Posted only when a second person (with accounting approval rights) approves the checked file. */
+  requiresApproval?: boolean;
   columns: ImportColumn[];
 }
 
@@ -108,6 +110,19 @@ export const IMPORT_SPECS: Record<ImportTypeKey, ImportSpec> = {
     columns: [
       { key: "code", header: "Supplier Code", required: true, hint: "Existing supplier code", example: "S00001" },
       { key: "amount", header: "Amount", required: true, hint: "Positive = payable, negative = advance", example: "12000.00" },
+    ],
+  },
+  MONEY_ACCOUNT_OPENING_BALANCES: {
+    label: "Cash & bank opening balances",
+    description: "Money in each cash, bank and mobile-banking account at go-live. Once per account. Unknown bank and mobile-banking accounts are created. Posts Dr the account / Cr Opening Balance Equity after a second person approves it.",
+    needsDate: true, financial: true, requiresApproval: true,
+    columns: [
+      { key: "name", header: "Account Name", required: true, hint: "Existing account (e.g. Cash in Hand), or a new bank / mobile-banking account", example: "Cash in Hand" },
+      { key: "type", header: "Type", hint: "CASH, BANK or MOBILE_BANKING (required for a new account)", example: "CASH" },
+      { key: "bankName", header: "Bank / Provider", hint: "New account: bank name, or bKash / Nagad / Rocket", example: "" },
+      { key: "accountNumber", header: "Account Number", hint: "New account: bank account or wallet number", example: "" },
+      { key: "branch", header: "Branch", hint: "Optional (bank accounts)", example: "" },
+      { key: "amount", header: "Opening Balance", required: true, hint: "Money in the account on the opening date (more than 0)", example: "25000.00" },
     ],
   },
 };

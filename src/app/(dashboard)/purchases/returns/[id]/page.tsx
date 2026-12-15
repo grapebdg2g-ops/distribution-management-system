@@ -34,7 +34,6 @@ export default async function ReturnPage({ params }: { params: Promise<{ id: str
           {!draft && <PrintButton />}
         </>}
       />
-      {draft && r.approval?.status === "PENDING" && <Alert tone="warning" className="mb-4">This return is back-dated and waiting for an Admin’s approval.</Alert>}
       {draft && r.approval?.status === "REJECTED" && <Alert tone="error" className="mb-4">Back-dating was rejected{r.approval.decisionNote ? `: ${r.approval.decisionNote}` : ""}.</Alert>}
       <Card className="mb-4">
         <Table>

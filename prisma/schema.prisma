@@ -188,6 +188,7 @@ enum ApprovalType {
   REVERSAL
   JOURNAL_VOUCHER
   PRICE_BELOW_COST
+  OPENING_BALANCE_IMPORT // cash & bank opening balances: posted only when a second person approves
 }
 
 enum ApprovalStatus {
@@ -205,6 +206,7 @@ enum ImportType {
   OPENING_STOCK
   CUSTOMER_OPENING_BALANCES
   SUPPLIER_OPENING_BALANCES
+  MONEY_ACCOUNT_OPENING_BALANCES
 }
 
 enum ImportStatus {

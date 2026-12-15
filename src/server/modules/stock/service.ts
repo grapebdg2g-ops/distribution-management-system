@@ -9,7 +9,8 @@ import { postJournal, type JournalLineInput } from "../../posting/journal";
 import { nextDocNumber } from "../../posting/numbering";
 import { systemAccount } from "../../posting/accounts";
 import { accountBalance } from "../../posting/ledger";
-import { applyStock, backdatedProducts, planStock, type StockLineInput, type StockPlan } from "../../posting/stock";
+import { applyStock, planStock, type StockLineInput, type StockPlan } from "../../posting/stock";
+import { assertNotBackdated, withBackdatingAudit } from "../../posting/backdating";
 import { requestApproval, APPROVAL_LABELS } from "../approvals/service";
 import { getSettings } from "../settings/service";
 import { defaultWarehouse } from "../warehouse/service";
@@ -17,6 +18,7 @@ import { assertNotFuture, draftNo, isDraftNo } from "../purchases/service";
 import { D, dec, moneyStr, qtyStr, costStr } from "@/lib/money";
 import { dbDateToISO, isoToDbDate, isValidISODate, todayISO } from "@/lib/dates";
 import { adjustmentSchema, ADJUSTMENT_REASONS, type AdjustmentInput } from "@/lib/validation/stock";
+import { redateSchema } from "@/lib/validation/purchases";
 import type { StockMovementType } from "@/generated/prisma/enums";
 
 type Meta = { ip?: string | null; requestId?: string | null };
@@ -240,21 +242,34 @@ export async function deleteAdjustment(actor: AuthContext, id: string, meta: Met
   });
 }
 
-/** Maker submits: an approval request goes to the checkers. Nothing posts yet. */
-export async function submitAdjustment(actor: AuthContext, id: string, meta: Meta) {
+/**
+ * Maker submits: an approval request goes to the checkers. Nothing posts yet.
+ * A back-dated adjustment is refused here already (and audited), so it never reaches a checker;
+ * `useTodayDate` re-dates the draft to today first.
+ */
+export async function submitAdjustment(actor: AuthContext, id: string, meta: Meta, raw?: unknown) {
+  const opts = parseInput(redateSchema, raw ?? {});
   const a = await prisma.stockAdjustment.findUnique({ where: { id }, include: { items: { include: { product: { select: { name: true } } } } } });
   if (!a) throw notFound("Stock adjustment");
   if (a.status !== "DRAFT") throw rule(`This adjustment is already ${a.status.toLowerCase()}`);
-  const dateISO = dbDateToISO(a.date);
+  const draftDate = dbDateToISO(a.date);
+  const dateISO = opts.useTodayDate ? todayISO() : draftDate;
   assertNotFuture(dateISO);
-  const late = (await getSettings())["stock.backdatedRequiresApproval"] ? await backdatedProducts(prisma, a.warehouseId, a.items.map((i) => i.productId), dateISO) : [];
+  await withBackdatingAudit(actor, { entity: "StockAdjustment", entityId: id }, meta, () =>
+    assertNotBackdated(prisma, { warehouseId: a.warehouseId, productIds: a.items.map((i) => i.productId), date: dateISO, label: "This stock adjustment" }));
+  if (dateISO !== draftDate) {
+    if (a.createdById !== actor.user.id && !can(actor, "stock", "EDIT")) throw forbidden();
+    await withTx(async (tx) => {
+      await tx.stockAdjustment.update({ where: { id }, data: { date: isoToDbDate(dateISO) } });
+      await audit(tx, { userId: actor.user.id, action: "UPDATE", entity: "StockAdjustment", entityId: id, before: { date: draftDate }, after: { date: dateISO, why: "Re-dated to today: back-dated stock entries are not allowed" }, ...meta });
+    });
+  }
   const gains = a.items.filter((i) => i.qty.gt(0)).length;
   const reason = `${ADJUSTMENT_REASONS[a.reason]} adjustment dated ${dateISO}: ${a.items.length} product(s)` +
-    `${gains ? `, ${gains} added` : ""}${a.items.length - gains ? `, ${a.items.length - gains} removed` : ""}` +
-    `${late.length ? `. Back-dated before the latest movement of ${late.slice(0, 3).map((l) => l.name).join(", ")}` : ""}`;
+    `${gains ? `, ${gains} added` : ""}${a.items.length - gains ? `, ${a.items.length - gains} removed` : ""}`;
   const req = await requestApproval(actor, {
     type: "STOCK_ADJUSTMENT", entity: "StockAdjustment", entityId: id, reason,
-    payload: { date: dateISO, backdated: late.length > 0, lines: a.items.map((i) => ({ product: i.product.name, qty: i.qty.toString() })) },
+    payload: { date: dateISO, lines: a.items.map((i) => ({ product: i.product.name, qty: i.qty.toString() })) },
   }, meta);
   return { id, status: "PENDING_APPROVAL" as const, approvalId: req.id };
 }
@@ -264,7 +279,8 @@ export async function submitAdjustment(actor: AuthContext, id: string, meta: Met
  * approved adjustment is always posted and a failed posting leaves the request pending.
  */
 export async function decideAdjustment(actor: AuthContext, id: string, decision: "APPROVED" | "REJECTED", note: string | null | undefined, meta: Meta) {
-  return withTx(async (tx) => {
+  // Stock may have moved after the adjustment's date while it waited: then approval is refused (and audited).
+  return withBackdatingAudit(actor, { entity: "StockAdjustment", entityId: id }, meta, () => withTx(async (tx) => {
     const a = await lockAdjustment(tx, id);
     const req = await pendingOf(tx, id);
     if (!req) throw rule("This adjustment has no pending approval request. Submit it first.");
@@ -287,17 +303,14 @@ export async function decideAdjustment(actor: AuthContext, id: string, decision:
       },
     });
     return { id, status: decision === "APPROVED" ? ("POSTED" as const) : ("REJECTED" as const), adjustmentNo: posted?.adjustmentNo ?? null };
-  });
+  }));
 }
 
 async function postAdjustment(tx: Tx, actor: AuthContext, a: Awaited<ReturnType<typeof lockAdjustment>>) {
   const dateISO = dbDateToISO(a.date);
   assertNotFuture(dateISO);
   const settings = await getSettings(tx);
-  const productIds = a.items.map((i) => i.productId);
-  if (settings["stock.backdatedRequiresApproval"] && (await backdatedProducts(tx, a.warehouseId, productIds, dateISO)).length && !can(actor, "settings", "APPROVE")) {
-    throw forbidden("This adjustment is back-dated: only an Admin can approve it");
-  }
+  await assertNotBackdated(tx, { warehouseId: a.warehouseId, productIds: a.items.map((i) => i.productId), date: dateISO, label: "This stock adjustment" });
   const adjustmentNo = await nextDocNumber(tx, "STOCK_ADJUSTMENT", dateISO);
   const reason = a.reason as AdjustmentInput["reason"];
 
@@ -315,7 +328,7 @@ async function postAdjustment(tx: Tx, actor: AuthContext, a: Awaited<ReturnType<
   for (const [type, g] of groups) {
     const plan = await planStock(tx, {
       warehouseId: a.warehouseId, date: dateISO, type, sourceType: "STOCK_ADJUSTMENT", sourceId: a.id, userId: actor.user.id,
-      lines: g.lines, allowNegative: settings["stock.allowNegative"],
+      lines: g.lines, allowNegative: settings["stock.allowNegative"], label: "This stock adjustment",
     });
     plans.push(plan);
     const amt = plan.totalValue;

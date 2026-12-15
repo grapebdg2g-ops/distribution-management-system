@@ -3,6 +3,13 @@ import { test, expect, type Page } from "@playwright/test";
 /** Runs after phase1.spec.ts, which sets these passwords and creates "rina" (Data Entry Operator). */
 const ADMIN = { username: "superadmin", password: "Admin@67890xyz" };
 const RINA = { username: "rina", password: "RinaPass2026" };
+const SALMA = { username: "salma", password: "SalmaPass2026" }; // Accountant, created below
+
+/** Today's date in Dhaka as DD-MM-YYYY, shifted by `days`. */
+function dhakaDMY(days = 0) {
+  const d = new Date(Date.now() + 6 * 3600_000 + days * 86_400_000);
+  return `${String(d.getUTCDate()).padStart(2, "0")}-${String(d.getUTCMonth() + 1).padStart(2, "0")}-${d.getUTCFullYear()}`;
+}
 
 async function signIn(page: Page, who: { username: string; password: string }) {
   await page.goto("/login");
@@ -54,6 +61,54 @@ test.describe.serial("Phase 2 inventory & purchasing", () => {
     await expect(page.getByRole("link", { name: "Karim Traders" })).toBeVisible();
   });
 
+  test("cash opening balance is imported, then posted only when an accountant approves it", async ({ page, browser }) => {
+    await signIn(page, ADMIN);
+    // An accountant to approve it (the uploader cannot approve their own file)
+    await page.goto("/users");
+    await page.getByRole("button", { name: "New user" }).click();
+    const udlg = page.getByRole("dialog", { name: "Create user" });
+    await udlg.getByLabel("Full name").fill("Salma Akter");
+    await udlg.getByLabel("Username").fill("salma");
+    await udlg.getByLabel("Mobile").fill("01812345678");
+    await udlg.getByLabel("Role").selectOption({ label: "Accountant" });
+    await udlg.getByLabel("Temporary password").fill("Temp123456");
+    await udlg.getByRole("button", { name: "Create user" }).click();
+    await expect(page.getByRole("cell", { name: "Salma Akter", exact: true })).toBeVisible();
+
+    await page.goto("/products/import");
+    await page.getByLabel("What are you importing?").selectOption("MONEY_ACCOUNT_OPENING_BALANCES");
+    await page.getByLabel(/^File/).setInputFiles({
+      name: "cash.csv", mimeType: "text/csv",
+      buffer: Buffer.from("Account Name,Type,Bank / Provider,Account Number,Branch,Opening Balance\nCash in Hand,,,,,50000\nPetty Cash,CASH,,,,500\n"),
+    });
+    await page.getByRole("button", { name: "Check file" }).click();
+    await expect(page.getByText(/Use the existing cash account/)).toBeVisible();
+    await expect(page.getByRole("button", { name: /^Import/ })).toHaveCount(0); // never imported directly
+    await page.getByRole("button", { name: "Submit for approval" }).click();
+    await page.getByRole("dialog", { name: "Submit for approval?" }).getByRole("button", { name: "Submit for approval" }).click();
+    await expect(page.getByText(/Submitted for approval by/)).toBeVisible();
+    await expect(page.getByRole("button", { name: "Approve" })).toHaveCount(0);
+    const importUrl = page.url();
+
+    const acc = await (await browser.newContext()).newPage();
+    await acc.goto("/login");
+    await acc.getByLabel("Username or email").fill("salma");
+    await acc.locator("#password").fill("Temp123456");
+    await acc.getByRole("button", { name: "Sign in" }).click();
+    await acc.locator("#currentPassword").fill("Temp123456");
+    await acc.locator("#newPassword").fill(SALMA.password);
+    await acc.locator("#confirmPassword").fill(SALMA.password);
+    await acc.getByRole("button", { name: "Change password" }).click();
+    await expect(acc.getByRole("heading", { name: "Dashboard" })).toBeVisible();
+    await acc.goto("/stock/approvals");
+    await acc.getByRole("row", { name: /Cash & bank opening balances as of/ }).getByRole("button", { name: "Approve" }).click();
+    await acc.getByRole("dialog", { name: /Approve/ }).getByRole("button", { name: "Approve" }).click();
+    await expect(acc.getByText("Nothing waiting for approval.")).toBeVisible();
+
+    await page.goto(importUrl);
+    await expect(page.getByText(/Imported 1 row\(s\).*Journal JE-/)).toBeVisible();
+  });
+
   test("purchase with landed cost: draft, post with part payment, stock and supplier balance update", async ({ page }) => {
     await signIn(page, ADMIN);
     await page.goto("/purchases/new");
@@ -70,27 +125,14 @@ test.describe.serial("Phase 2 inventory & purchasing", () => {
     await page.getByRole("button", { name: "Save as draft" }).click();
     await expect(page.getByRole("heading", { name: "Draft purchase" })).toBeVisible();
 
-    // The cash account is empty (no opening balance yet): the default policy blocks the payment.
-    const draftUrl = page.url();
+    // Cash in Hand holds the approved ৳ 50,000 opening balance: more than that is blocked (default policy).
     await page.getByRole("button", { name: "Post purchase" }).click();
-    let dlg = page.getByRole("dialog", { name: "Post purchase" });
-    await dlg.getByLabel("Paid now (৳)").fill("500");
+    const dlg = page.getByRole("dialog", { name: "Post purchase" });
+    await dlg.getByLabel("Paid now (৳)").fill("60000");
     await dlg.getByRole("button", { name: "Post" }).click();
-    await expect(dlg.getByRole("alert").first()).toContainText(/Not enough money in .*500\.00 needed, 0\.00 available/);
+    await expect(dlg.getByRole("alert").first()).toContainText(/Not enough money in Cash in Hand/);
     await expect(dlg.getByLabel(/Reason for letting the account go below zero/)).toHaveCount(0);
-    await dlg.getByRole("button", { name: "Cancel" }).click();
-
-    // An Admin switches to "approver may override"; the approver then posts with a reason.
-    await page.goto("/settings/business");
-    await page.getByLabel("Payments that would take a cash or bank account below zero").selectOption("APPROVER_OVERRIDE");
-    await page.getByRole("button", { name: /^Save/ }).click();
-    await expect(page.getByText("Settings saved.")).toBeVisible();
-    await page.goto(draftUrl);
-    await page.getByRole("button", { name: "Post purchase" }).click();
-    dlg = page.getByRole("dialog", { name: "Post purchase" });
     await dlg.getByLabel("Paid now (৳)").fill("500");
-    await dlg.getByRole("button", { name: "Post" }).click();
-    await dlg.getByLabel(/Reason for letting the account go below zero/).fill("Opening cash not entered yet; owner paid from hand");
     await dlg.getByRole("button", { name: "Post" }).click();
     await expect(page.getByRole("heading", { name: /Purchase PUR-\d{4}-000001/ })).toBeVisible();
     await expect(page.getByText("partly paid")).toBeVisible();
@@ -165,6 +207,30 @@ test.describe.serial("Phase 2 inventory & purchasing", () => {
     await expect(page.getByText(/Imported 1 row/)).toBeVisible();
     await page.goto("/suppliers");
     await expect(page.getByRole("link", { name: "Akij Food" })).toBeVisible();
+  });
+
+  test("a back-dated purchase is refused and can be posted with today's date", async ({ page }) => {
+    await signIn(page, ADMIN);
+    await page.goto("/purchases/new");
+    const date = page.locator("#pf-date");
+    await date.fill("");
+    await date.pressSequentially(dhakaDMY(-1).replace(/-/g, "")); // Mango has moved today
+    await expect(date).toHaveValue(dhakaDMY(-1));
+    await page.getByLabel(/^Supplier( \*)?$/).selectOption({ label: "Karim Traders (S00001)" });
+    await page.getByLabel("Supplier invoice no.").fill("KT-1002");
+    await page.getByRole("combobox", { name: "Add product" }).fill("Mango");
+    await page.getByRole("option", { name: /Mango Juice 250ml/ }).click();
+    await page.getByLabel("Quantity of Mango Juice 250ml").fill("1");
+    await page.getByLabel("Rate of Mango Juice 250ml").fill("18");
+    await page.getByRole("button", { name: "Save as draft" }).click();
+    await expect(page.getByRole("heading", { name: "Draft purchase" })).toBeVisible();
+    await page.getByRole("button", { name: "Post purchase" }).click();
+    const dlg = page.getByRole("dialog", { name: "Post purchase" });
+    await dlg.getByRole("button", { name: "Post" }).click();
+    await expect(dlg.getByRole("alert").first()).toContainText("Back-dated stock entries are not allowed");
+    await dlg.getByTestId("use-today-date").click();
+    await expect(page.getByRole("heading", { name: /Purchase PUR-\d{4}-000002/ })).toBeVisible();
+    await expect(page.getByText(dhakaDMY(0)).first()).toBeVisible();
   });
 
   test("stock valuation exports as CSV", async ({ page }) => {

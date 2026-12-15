@@ -22,7 +22,7 @@ export default async function ApprovalsPage({ searchParams }: { searchParams: Pr
   const { rows, total } = await listApprovals({ ...q, status: status === "ALL" ? undefined : status, type: params.type });
   return (
     <>
-      <PageHeader title="Approvals" description="Requests that need a second person. You cannot decide your own requests; back-dated stock needs an Admin." />
+      <PageHeader title="Approvals" description="Requests that need a second person. You cannot decide your own requests; cash & bank opening balances need accounting approval rights." />
       <Card>
         <div className="flex flex-wrap items-center gap-2 border-b border-zinc-100 p-3">
           <FilterSelect name="status" label="Status" options={[{ value: "PENDING", label: "Pending (default)" }, { value: "APPROVED", label: "Approved" }, { value: "REJECTED", label: "Rejected" }, { value: "CANCELLED", label: "Cancelled" }, { value: "ALL", label: "Everything" }]} />
@@ -42,7 +42,7 @@ export default async function ApprovalsPage({ searchParams }: { searchParams: Pr
                   <Td><Badge tone={r.status === "APPROVED" ? "green" : r.status === "PENDING" ? "amber" : r.status === "REJECTED" ? "red" : "gray"}>{r.status.toLowerCase()}</Badge>{r.decidedBy && <div className="text-xs text-zinc-500">{r.decidedBy.fullName}</div>}</Td>
                   <Td align="right">
                     {decidable ? <DecisionButtons path={`/api/v1/approvals/${r.id}/decision`} label="this request" />
-                      : r.status === "PENDING" ? <span className="text-xs text-zinc-400">{r.requestedById === auth.user.id ? "Your request" : "Needs an Admin"}</span> : null}
+                      : r.status === "PENDING" ? <span className="text-xs text-zinc-400">{r.requestedById === auth.user.id ? "Your request" : r.type === "OPENING_BALANCE_IMPORT" ? "Needs an accounting approver" : "Needs an Admin"}</span> : null}
                   </Td>
                 </tr>
               );

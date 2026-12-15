@@ -4,13 +4,12 @@ import {
   createPurchase, deletePurchase, getPurchase, postPurchase, recordSupplierPayment, reversePurchase, reverseSupplierPayment, updatePurchase,
 } from "@/server/modules/purchases/service";
 import { createPurchaseReturn, postPurchaseReturn } from "@/server/modules/purchases/returns";
-import { decideApproval } from "@/server/modules/approvals/service";
 import { supplierBalances } from "@/server/modules/suppliers/service";
 import { accountBalance } from "@/server/posting/ledger";
 import { systemAccount } from "@/server/posting/accounts";
 import { updateSettings } from "@/server/modules/settings/service";
 import { runChecks } from "../../scripts/verify-ledgers";
-import { freshDb, fundAccount, makeProduct, meta, superAdmin, userWithRole } from "../helpers";
+import { freshDb, fundAccount, makeProduct, meta, superAdmin } from "../helpers";
 import type { AuthContext } from "@/server/auth/session";
 
 let auth: AuthContext;
@@ -217,41 +216,5 @@ describe("reversal", () => {
     const later = await createPurchase(auth, draft({ date: "2026-12-03", supplierInvoiceNo: "KT-201", costs: [], discount: "0" }), meta);
     await postPurchase(auth, later.id, {}, meta);
     await expect(reversePurchase(auth, q.id, { date: "2026-12-03", reason: "Mistake here" }, meta)).rejects.toMatchObject({ code: "BUSINESS_RULE" });
-  });
-});
-
-describe("back-dated purchases need Admin approval", () => {
-  it("requests approval, refuses self-approval and non-Admin approvers, then posts once approved", async () => {
-    const first = await createPurchase(auth, draft({ date: "2026-12-10", supplierInvoiceNo: "KT-300" }), meta);
-    await postPurchase(auth, first.id, {}, meta);
-
-    const clerk = await userWithRole("DATA_ENTRY_OPERATOR");
-    const old = await createPurchase(clerk.auth, draft({ date: "2026-12-05", supplierInvoiceNo: "KT-299" }), meta);
-    const res = await postPurchase(clerk.auth, old.id, {}, meta);
-    expect(res.status).toBe("PENDING_APPROVAL");
-    expect((await getPurchase(old.id)).status).toBe("DRAFT");
-    const req = await prisma.approvalRequest.findFirstOrThrow({ where: { entityId: old.id } });
-    expect(req).toMatchObject({ type: "BACKDATED_STOCK", status: "PENDING" });
-    // asking again does not create a second request
-    await postPurchase(clerk.auth, old.id, {}, meta);
-    expect(await prisma.approvalRequest.count({ where: { entityId: old.id } })).toBe(1);
-
-    await expect(decideApproval(clerk.auth, req.id, "APPROVED", undefined, meta)).rejects.toMatchObject({ code: "FORBIDDEN" });
-    const manager = await userWithRole("MANAGER");
-    await expect(decideApproval(manager.auth, req.id, "APPROVED", undefined, meta)).rejects.toMatchObject({ code: "FORBIDDEN" });
-    const admin = await userWithRole("ADMIN");
-    await decideApproval(admin.auth, req.id, "APPROVED", "Supplier bill arrived late", meta);
-
-    const posted = await postPurchase(clerk.auth, old.id, {}, meta);
-    expect(posted.status).toBe("POSTED");
-    await ledgersOk();
-  });
-
-  it("is not needed when the setting is off", async () => {
-    const first = await createPurchase(auth, draft({ date: "2026-12-10", supplierInvoiceNo: "KT-400" }), meta);
-    await postPurchase(auth, first.id, {}, meta);
-    await prisma.systemSetting.create({ data: { key: "stock.backdatedRequiresApproval", value: false, group: "BUSINESS", updatedById: auth.user.id } });
-    const old = await createPurchase(auth, draft({ date: "2026-12-05", supplierInvoiceNo: "KT-401" }), meta);
-    expect((await postPurchase(auth, old.id, {}, meta)).status).toBe("POSTED");
   });
 });

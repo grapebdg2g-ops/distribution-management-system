@@ -4,10 +4,10 @@ import { SETTINGS, settingDefaults, fyCode } from "@/lib/settings-registry";
 describe("settings registry", () => {
   it("defaults match the agreed business configuration", () => {
     const d = settingDefaults();
-    expect(d["vat.enabled"]).toBe(false); // not VAT registered
+    expect(d["vat.enabled"]).toBe(false); // VAT off by default
     expect(d["vat.defaultRate"]).toBe("0"); // no hardcoded rate
     expect(d["stock.allowNegative"]).toBe(false);
-    expect(d["stock.backdatedRequiresApproval"]).toBe(true);
+    expect("stock.backdatedRequiresApproval" in d).toBe(false); // replaced by the strict back-dating rule
     expect(d["purchase.landedCostAllocation"]).toBe("BY_VALUE");
     expect(d["general.currency"]).toBe("BDT");
     expect(d["general.dateFormat"]).toBe("DD-MM-YYYY");
@@ -18,7 +18,7 @@ describe("settings registry", () => {
   });
 
   it("VAT and stock policy settings are sensitive", () => {
-    for (const k of ["vat.enabled", "vat.defaultRate", "stock.allowNegative", "stock.backdatedRequiresApproval"] as const) {
+    for (const k of ["vat.enabled", "vat.defaultRate", "stock.allowNegative", "payments.overdrawPolicy"] as const) {
       expect((SETTINGS[k] as { sensitive?: boolean }).sensitive).toBe(true);
     }
   });

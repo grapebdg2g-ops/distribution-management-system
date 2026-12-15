@@ -117,12 +117,10 @@ describe("stock adjustments (maker-checker)", () => {
     await expect(deleteAdjustment(maker, a.id, meta)).rejects.toMatchObject({ code: "BUSINESS_RULE" });
   });
 
-  it("a back-dated adjustment can only be approved by an Admin", async () => {
+  it("a back-dated adjustment is refused at submission and never reaches a checker", async () => {
     const a = await createAdjustment(maker, { date: "2026-11-30", reason: "FOUND", items: [{ productId: soap.id, qty: "1", unitCost: "50" }] }, meta);
-    await submitAdjustment(maker, a.id, meta);
-    const manager = (await userWithRole("MANAGER")).auth;
-    await expect(decideAdjustment(manager, a.id, "APPROVED", null, meta)).rejects.toMatchObject({ code: "FORBIDDEN" });
-    await decideAdjustment(checker, a.id, "APPROVED", null, meta);
+    await expect(submitAdjustment(maker, a.id, meta)).rejects.toMatchObject({ details: { code: "BACKDATED_STOCK_REJECTED" } });
+    expect(await prisma.approvalRequest.count({ where: { entityId: a.id } })).toBe(0);
     await ledgersOk();
   });
 });

@@ -1,6 +1,6 @@
 # Back-dated stock documents and weighted average cost
 
-Status: **analysis and proposal; nothing implemented yet. The owner's decision is needed.** (Phase 2 final review, 15-12-2026)
+Status: **Option A approved by the owner and implemented (15-12-2026).** Sections 1–4 are the analysis as written for the decision; section 5 describes what was built.
 
 ## 1. How it works today
 
@@ -98,6 +98,25 @@ Refuse every stock document dated before the product's latest movement.
 2. **Phase 4:** add **period locking** (no posting into a closed month), as already planned. This addresses Risk 4.
 3. **Option B** only if the business later needs exact restated COGS for old periods. Plan it as its own phase after sales and accounting are stable.
 
-**Decision needed from the owner:**
-- approve Option A (or choose B or C);
-- confirm that a refused back-dated purchase should be entered at today's date.
+## 5. Implemented (Option A as approved, 15-12-2026)
+
+The owner approved Option A in a stricter form: refuse a back-dated document if **any** stock movement of its products, not only an outbound one, is dated after the document's date.
+
+1. **The rule:** `assertNotBackdated` (`src/server/posting/backdating.ts`) is called by the stock engine (`planStock`) after the inventory rows are locked.
+   - Every stock document is covered: purchases, purchase returns, stock adjustments, opening stock and purchase reversals.
+   - The submit step of an adjustment checks it too, so a back-dated adjustment never reaches a checker.
+2. **Never negative on any date:** no movement can be dated before a later one, so the quantity after posting is also the quantity on every later date, and the existing stock check covers all dates.
+   - The only exception is the Admin-only setting *Allow negative stock (with approval)* for adjustments (off by default; see *Decisions*).
+3. **Today's date instead:** the refusal names the products and their last movement dates.
+   - Purchases and purchase returns accept `useTodayDate`; adjustments accept it on submit. The document is re-dated to today and posted (or submitted).
+   - The screens show a button "Change the date to DD-MM-YYYY and post".
+4. **Audit:** every refusal is written to the audit log as `REJECT_BACKDATED` with the reason, the date and the products.
+   - It is written outside the rolled-back posting transaction, so it is kept.
+   - A re-dated document's `POST` entry records `dateChangedFrom`.
+5. **Removed:** the Admin-approval path for back-dated stock and the setting `stock.backdatedRequiresApproval`, since an approval could no longer let a document post.
+   - Pending `BACKDATED_STOCK` requests were closed by the migration.
+6. **Tests:** `tests/integration/backdating.test.ts`.
+   - Cases: the measured example, past-negative stock, purchases, returns, adjustments (at submit and while waiting), mixed products, same-day dates, and the engine-level check.
+   - The e2e test "a back-dated purchase is refused and can be posted with today's date".
+
+Risks 1–3 are closed for new documents. Risk 4 (closed periods) waits for period locking in Phase 4.

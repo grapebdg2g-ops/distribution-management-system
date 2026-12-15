@@ -1,20 +1,22 @@
 import "server-only";
 import { z, type ZodType } from "zod";
 import { prisma, withTx, Prisma, type Db, type Tx } from "../../db";
-import { AppError, notFound, rule } from "../../errors";
+import { AppError, forbidden, notFound, rule } from "../../errors";
 import { audit } from "../../audit";
-import type { AuthContext } from "../../auth/session";
+import { can, type AuthContext } from "../../auth/session";
 import type { ListQuery } from "../../http/handler";
 import { postJournal, type JournalLineInput } from "../../posting/journal";
 import { applyStock, planStock } from "../../posting/stock";
+import { withBackdatingAudit } from "../../posting/backdating";
 import { nextCode } from "../catalog/service";
+import { APPROVAL_LABELS, canDecide, requestApproval } from "../approvals/service";
 import { defaultWarehouse } from "../warehouse/service";
 import { productSchema } from "@/lib/validation/catalog";
 import { supplierSchema } from "@/lib/validation/suppliers";
 import { bdMobile, costInput, moneyInput, optionalCode, optionalEmail, optionalText, qtyInput, requiredText } from "@/lib/validation/common";
 import { IMPORT_SPECS, csvLine, isImportType, type ImportRow, type ImportTypeKey } from "@/lib/imports";
 import { D, dec, moneyStr } from "@/lib/money";
-import { isValidISODate, isoToDbDate, todayISO } from "@/lib/dates";
+import { isValidISODate, isoToDbDate, isoToDMY, todayISO } from "@/lib/dates";
 import { parseSpreadsheet } from "./parse";
 
 type Meta = { ip?: string | null; requestId?: string | null };
@@ -248,6 +250,68 @@ const openingBalances = (kind: "customer" | "supplier"): Validator => async (db,
   return r;
 };
 
+/**
+ * Cash & bank opening balances. One row per money account: an existing account (matched by name) or
+ * a new bank / mobile-banking account, which is created on approval. An account can receive an opening
+ * balance once (a reversed one does not count), and not after money has already moved through it.
+ */
+const KINDS = ["CASH", "BANK", "MOBILE_BANKING"] as const;
+const moneyOpening: Validator = async (db, parsed, date) => {
+  const type: ImportTypeKey = "MONEY_ACCOUNT_OPENING_BALANCES";
+  const r = result(parsed);
+  const accounts = await db.moneyAccount.findMany({ select: { id: true, name: true, kind: true, isActive: true, coaId: true, bankName: true, accountNumber: true } });
+  const byName = new Map(accounts.map((a) => [lc(a.name), a]));
+  const coaIds = accounts.map((a) => a.coaId);
+  const opened = new Set((await db.journalLine.findMany({
+    where: { accountId: { in: coaIds }, journalEntry: { source: "OPENING_BALANCE", status: "POSTED", reversalOfId: null } },
+    distinct: ["accountId"], select: { accountId: true },
+  })).map((l) => l.accountId));
+  const earlier = new Set(date ? (await db.journalLine.findMany({
+    where: { accountId: { in: coaIds }, journalEntry: { source: { not: "OPENING_BALANCE" }, date: { lt: isoToDbDate(date) } } },
+    distinct: ["accountId"], select: { accountId: true },
+  })).map((l) => l.accountId) : []);
+  const numberKey = (bank: string | null | undefined, no: string | null | undefined) => (bank && no ? `${lc(bank)}|${no.replace(/[\s-]/g, "")}` : null);
+  const dbNumbers = new Set(accounts.map((a) => numberKey(a.bankName, a.accountNumber)).filter(Boolean));
+  const seenName = new Set<string>();
+  const seenNumber = new Set<string>();
+  const schema = z.object({
+    name: requiredText("Account name", 100),
+    type: z.preprocess((v) => (typeof v === "string" && v.trim() ? v.trim().toUpperCase().replace(/[\s-]+/g, "_") : undefined),
+      z.enum(KINDS, { error: `Type: use ${KINDS.join(", ")}` }).optional()),
+    bankName: optionalText(100), accountNumber: optionalText(50), branch: optionalText(100),
+    amount: signedMoney("Opening balance"),
+  });
+  parsed.forEach(({ raw }, i) => {
+    const p = parse(type, schema, raw);
+    if (!p.ok) return r.error(i, ...p.messages);
+    const v = p.data;
+    if (dec(v.amount).lt(0)) return r.error(i, "Opening Balance: must be more than zero (an account cannot start below zero)");
+    const existing = byName.get(lc(v.name));
+    if (existing) {
+      if (!existing.isActive) return r.error(i, `${existing.name} is inactive`);
+      if (v.type && v.type !== existing.kind) return r.error(i, `Type: ${existing.name} is a ${existing.kind} account`);
+      if (opened.has(existing.coaId)) return r.dup(i, `${existing.name} already has an opening balance`);
+      if (earlier.has(existing.coaId)) return r.error(i, `${existing.name} already has transactions before ${isoToDMY(date!)}; use an opening date on or before its first transaction`);
+    } else {
+      if (!v.type) return r.error(i, `Type: "${v.name}" is not an existing account; give BANK or MOBILE_BANKING to create it`);
+      if (v.type === "CASH") return r.error(i, `Type: "${v.name}" does not exist. Use the existing cash account (Cash in Hand); more cash accounts come with account management (Phase 4)`);
+      if (!v.bankName) return r.error(i, `Bank / Provider: required for a new ${v.type === "BANK" ? "bank" : "mobile-banking"} account`);
+      if (!v.accountNumber) return r.error(i, "Account Number: required for a new account");
+    }
+    const nk = existing ? null : numberKey(v.bankName, v.accountNumber);
+    if (seenName.has(lc(v.name))) return r.dup(i, `"${v.name}" is repeated in this file`);
+    if (nk && dbNumbers.has(nk)) return r.dup(i, `${v.bankName} account ${v.accountNumber} already exists under another name`);
+    if (nk && seenNumber.has(nk)) return r.dup(i, `${v.bankName} account ${v.accountNumber} is repeated in this file`);
+    seenName.add(lc(v.name));
+    if (nk) seenNumber.add(nk);
+    if (!existing) r.note(i, `New ${v.type === "BANK" ? "bank" : "mobile-banking"} account "${v.name}" will be created`);
+    r.values[i] = existing
+      ? { moneyAccountId: existing.id, coaId: existing.coaId, name: existing.name, amount: moneyStr(dec(v.amount)) }
+      : { moneyAccountId: null, name: v.name, kind: v.type, bankName: v.bankName, accountNumber: v.accountNumber, branch: v.branch, amount: moneyStr(dec(v.amount)) };
+  });
+  return r;
+};
+
 const VALIDATORS: Record<ImportTypeKey, Validator> = {
   PRODUCT_CATEGORIES: categories,
   PRODUCTS: products,
@@ -256,6 +320,7 @@ const VALIDATORS: Record<ImportTypeKey, Validator> = {
   OPENING_STOCK: openingStock,
   CUSTOMER_OPENING_BALANCES: openingBalances("customer"),
   SUPPLIER_OPENING_BALANCES: openingBalances("supplier"),
+  MONEY_ACCOUNT_OPENING_BALANCES: moneyOpening,
 };
 
 // ───────────────────────────── Upload & preview ─────────────────────────────
@@ -316,8 +381,12 @@ export async function getImport(id: string) {
   if (!job) throw notFound("Import");
   const stored = (job.rows ?? { date: null, rows: [], unknownHeaders: [] }) as unknown as Stored;
   const je = await prisma.journalEntry.findFirst({ where: { source: "OPENING_BALANCE", sourceId: id }, select: { id: true, entryNo: true } });
+  const approvals = await prisma.approvalRequest.findMany({
+    where: { entity: "ImportJob", entityId: id }, orderBy: { createdAt: "desc" },
+    include: { requestedBy: { select: { fullName: true } }, decidedBy: { select: { fullName: true } } },
+  });
   const { rows: _r, errors: _e, ...rest } = job;
-  return { ...rest, date: stored.date, rows: stored.rows, unknownHeaders: stored.unknownHeaders, journalEntry: je };
+  return { ...rest, date: stored.date, rows: stored.rows, unknownHeaders: stored.unknownHeaders, journalEntry: je, approvals };
 }
 
 /** CSV of the rows that will not be imported, with the reason, in the template's column order. */
@@ -340,6 +409,7 @@ export async function cancelImport(actor: AuthContext, id: string, meta: Meta) {
     if (job.status === "COMMITTED") throw rule("This import is already committed; correct the data in the relevant screens");
     if (job.status === "CANCELLED") return { id, status: "CANCELLED" };
     await tx.importJob.update({ where: { id }, data: { status: "CANCELLED" } });
+    await tx.approvalRequest.updateMany({ where: { entity: "ImportJob", entityId: id, status: "PENDING" }, data: { status: "CANCELLED", decisionNote: "Import cancelled" } });
     await audit(tx, { userId: actor.user.id, action: "IMPORT_CANCEL", entity: "ImportJob", entityId: id, ...meta });
     return { id, status: "CANCELLED" };
   });
@@ -359,8 +429,16 @@ async function lockJob(tx: Tx, id: string) {
  * asked to upload again, so what was previewed is exactly what gets saved.
  */
 export async function commitImport(actor: AuthContext, id: string, meta: Meta) {
-  return withTx(async (tx) => {
+  return withBackdatingAudit(actor, { entity: "ImportJob", entityId: id }, meta, () => withTx(async (tx) => {
     const job = await lockJob(tx, id);
+    if (IMPORT_SPECS[job.type as ImportTypeKey].requiresApproval) throw rule("This import is posted only when a second person approves it. Submit it for approval.");
+    return commitLocked(tx, actor, job, meta);
+  }, { timeout: 120_000 }));
+}
+
+async function commitLocked(tx: Tx, actor: AuthContext, job: Awaited<ReturnType<typeof lockJob>>, meta: Meta) {
+  const id = job.id;
+  {
     if (job.status !== "VALIDATED") throw rule(job.status === "COMMITTED" ? "This import is already committed" : `This import is ${job.status.toLowerCase()}; upload the file again`);
     const type = job.type as ImportTypeKey;
     // One import of a kind at a time, so duplicate detection cannot race.
@@ -376,7 +454,67 @@ export async function commitImport(actor: AuthContext, id: string, meta: Meta) {
     await tx.importJob.update({ where: { id }, data: { status: "COMMITTED", committedAt: new Date() } });
     await audit(tx, { userId: actor.user.id, action: "IMPORT_COMMIT", entity: "ImportJob", entityId: id, after: { type, imported: values.length, ...created }, ...meta });
     return { id, status: "COMMITTED" as const, imported: values.length, ...created };
+  }
+}
+
+// ───────────────────────────── Approval (maker-checker) ─────────────────────────────
+
+/** Sum of the valid rows' amounts, for the approval request (the approver sees what will post). */
+function validTotal(stored: Stored) {
+  return stored.rows.filter((r) => r.status === "VALID").reduce((s, r) => s.plus(dec((r.raw.amount ?? "0").replace(/,/g, "") || "0")), new D(0));
+}
+
+/** The uploader (or another importer) asks for approval of a checked file. Nothing posts yet. */
+export async function submitImport(actor: AuthContext, id: string, meta: Meta) {
+  const job = await prisma.importJob.findUnique({ where: { id } });
+  if (!job) throw notFound("Import");
+  const spec = IMPORT_SPECS[job.type as ImportTypeKey];
+  if (!spec.requiresApproval) throw rule("This import does not need approval; import it directly");
+  if (job.status !== "VALIDATED") throw rule(`This import is ${job.status.toLowerCase()}`);
+  const stored = job.rows as unknown as Stored;
+  const req = await requestApproval(actor, {
+    type: "OPENING_BALANCE_IMPORT", entity: "ImportJob", entityId: id,
+    reason: `${spec.label} as of ${isoToDMY(stored.date!)}: ${job.validRows} account(s), total ৳ ${moneyStr(validTotal(stored))} (file ${job.fileName})`,
+    payload: { date: stored.date, validRows: job.validRows, total: moneyStr(validTotal(stored)) },
+  }, meta);
+  return { id, status: "PENDING_APPROVAL" as const, approvalId: req.id };
+}
+
+/**
+ * The checker approves (the file is checked again and posted in the same transaction, so an approved
+ * import is always posted) or rejects (the import is cancelled; a corrected file is uploaded again).
+ * Neither the uploader nor the requester may decide, and the approver needs accounting approval rights.
+ */
+export async function decideImport(actor: AuthContext, id: string, decision: "APPROVED" | "REJECTED", note: string | null | undefined, meta: Meta) {
+  return withTx(async (tx) => {
+    const job = await lockJob(tx, id);
+    const req = await tx.approvalRequest.findFirst({ where: { entity: "ImportJob", entityId: id, status: "PENDING" } });
+    if (!req) throw rule("This import has no pending approval request. Submit it first.");
+    await tx.$queryRaw`SELECT "id" FROM "approval_requests" WHERE "id" = ${req.id} FOR UPDATE`;
+    if (job.createdById === actor.user.id || req.requestedById === actor.user.id) throw forbidden("You cannot approve or reject an import you uploaded or submitted");
+    if (!canDecide(actor, req.type)) throw forbidden("Opening balances need an approver with accounting approval rights");
+    if (decision === "REJECTED" && !note?.trim()) throw new AppError("VALIDATION_ERROR", "Give a reason for the rejection", { fieldErrors: { note: ["Required when rejecting"] } });
+
+    let posted: Record<string, unknown> | null = null;
+    if (decision === "APPROVED") posted = await commitLocked(tx, actor, job, meta);
+    else await tx.importJob.update({ where: { id }, data: { status: "CANCELLED" } });
+
+    await tx.approvalRequest.update({ where: { id: req.id }, data: { status: decision, decidedById: actor.user.id, decidedAt: new Date(), decisionNote: note?.trim() || null } });
+    await audit(tx, { userId: actor.user.id, action: decision === "APPROVED" ? "APPROVE" : "REJECT", entity: "ImportJob", entityId: id, after: { decision, note, type: job.type, ...(posted ?? {}) }, ...meta });
+    await tx.notification.create({
+      data: {
+        userId: req.requestedById, type: "APPROVAL_DECIDED",
+        title: `${APPROVAL_LABELS.OPENING_BALANCE_IMPORT} ${decision === "APPROVED" ? "approved and posted" : "rejected"}`,
+        body: note?.trim() || req.reason, link: `/products/import/${id}`,
+      },
+    });
+    return { id, status: decision === "APPROVED" ? ("COMMITTED" as const) : ("CANCELLED" as const), ...(posted ?? {}) };
   }, { timeout: 120_000 });
+}
+
+/** Who may see the approve / reject buttons for this import (the server checks again). */
+export function mayDecideImport(actor: AuthContext, job: { createdById: string }, req: { requestedById: string; type: "OPENING_BALANCE_IMPORT" }) {
+  return job.createdById !== actor.user.id && req.requestedById !== actor.user.id && canDecide(actor, req.type) && can(actor, "approvals", "APPROVE");
 }
 
 type Committer = (tx: Tx, actor: AuthContext, jobId: string, values: Values[], date: string | null) => Promise<Record<string, unknown>>;
@@ -433,6 +571,7 @@ const COMMITTERS: Record<ImportTypeKey, Committer> = {
     await applyStock(tx, plan, je.id);
     return { value: moneyStr(plan.totalValue), journalEntryNo: je.entryNo };
   },
+  MONEY_ACCOUNT_OPENING_BALANCES: (tx, actor, jobId, values, date) => postMoneyOpening(tx, actor, jobId, values, date!),
   CUSTOMER_OPENING_BALANCES: (tx, actor, jobId, values, date) => postOpeningBalances(tx, actor, jobId, values, date!, "customer"),
   SUPPLIER_OPENING_BALANCES: (tx, actor, jobId, values, date) => postOpeningBalances(tx, actor, jobId, values, date!, "supplier"),
 };
@@ -461,4 +600,39 @@ async function postOpeningBalances(tx: Tx, actor: AuthContext, jobId: string, va
     else await tx.supplier.update({ where: { id: v.partyId as string }, data });
   }
   return { journalEntryNo: je.entryNo, total: moneyStr(values.reduce((s, v) => s.plus(dec(v.amount as string)), new D(0))) };
+}
+
+/**
+ * Dr each money account / Cr Opening Balance Equity, in one journal entry. New bank and mobile-banking
+ * accounts get their own ledger account under "Bank Accounts" (1120) or "Mobile Banking" (1130).
+ * The balance is never stored on the account: it is always the sum of its journal lines.
+ */
+async function postMoneyOpening(tx: Tx, actor: AuthContext, jobId: string, values: Values[], date: string) {
+  const lines: JournalLineInput[] = [];
+  let total = new D(0);
+  const created: string[] = [];
+  for (const v of values) {
+    let coaId = v.coaId as string | undefined;
+    if (!v.moneyAccountId) {
+      const parentCode = v.kind === "BANK" ? "1120" : "1130";
+      const parent = await tx.chartOfAccount.findUniqueOrThrow({ where: { code: parentCode } });
+      await tx.$queryRaw`SELECT "id" FROM "chart_of_accounts" WHERE "id" = ${parent.id} FOR UPDATE`;
+      const kids = await tx.chartOfAccount.findMany({ where: { parentId: parent.id }, select: { code: true } });
+      const next = kids.map((k) => Number(k.code.slice(parentCode.length)) || 0).reduce((a, b) => Math.max(a, b), 0) + 1;
+      const coa = await tx.chartOfAccount.create({
+        data: { code: `${parentCode}${String(next).padStart(2, "0")}`, name: v.name as string, type: "ASSET", normalBalance: "DEBIT", parentId: parent.id },
+      });
+      await tx.moneyAccount.create({
+        data: { name: v.name as string, kind: v.kind as "BANK" | "MOBILE_BANKING", coaId: coa.id, bankName: v.bankName as string, accountNumber: v.accountNumber as string, branch: (v.branch as string | null) ?? null },
+      });
+      coaId = coa.id;
+      created.push(v.name as string);
+    }
+    const amt = dec(v.amount as string);
+    lines.push({ account: { id: coaId! }, debit: amt, memo: `Opening balance ${v.name as string}` });
+    total = total.plus(amt);
+  }
+  lines.push({ account: { key: "OPENING_EQUITY" }, credit: total, memo: "Cash & bank opening balances" });
+  const je = await postJournal(tx, { date, source: "OPENING_BALANCE", sourceId: jobId, userId: actor.user.id, narration: `Cash & bank opening balances (${values.length})`, lines });
+  return { journalEntryNo: je.entryNo, total: moneyStr(total), newAccounts: created };
 }

@@ -11,6 +11,7 @@ import { Field, Input, Select, Textarea } from "@/components/ui/form";
 import { Alert } from "@/components/ui/alert";
 import { useSubmit } from "@/components/forms/use-submit";
 import { OverdrawReason } from "@/components/forms/overdraw-reason";
+import { BackdatedRetry } from "@/components/forms/backdated-retry";
 
 type Opt = { id: string; name: string };
 
@@ -19,22 +20,19 @@ export function PostPurchaseDialog({ id, grandTotal, accounts }: { id: string; g
   const initial = { paidAmount: "0", moneyAccountId: accounts[0]?.id ?? "", reference: "", overdrawReason: "" };
   const [open, setOpen] = useState(false);
   const [v, setV] = useState(initial);
-  const [info, setInfo] = useState<string | null>(null);
   const s = useSubmit();
   const close = () => { setOpen(false); setV(initial); s.reset(); };
+  const post = (useTodayDate = false) => void s.run(
+    () => api(`/api/v1/purchases/${id}/post`, { body: { ...v, useTodayDate, moneyAccountId: Number(v.paidAmount) > 0 ? v.moneyAccountId : null }, idempotent: true }),
+    close,
+  );
   return (
     <>
-      <Button onClick={() => { setInfo(null); setOpen(true); }}><CheckCircle2 className="h-4 w-4" />Post purchase</Button>
-      {info && <Alert tone="warning" className="w-full">{info}</Alert>}
+      <Button onClick={() => setOpen(true)}><CheckCircle2 className="h-4 w-4" />Post purchase</Button>
       <Dialog open={open} onClose={close} title="Post purchase" footer={<><Button variant="outline" onClick={close}>Cancel</Button><Button form={`post-${id}`} type="submit" loading={s.busy}>Post</Button></>}>
-        <form id={`post-${id}`} noValidate className="grid gap-4 sm:grid-cols-2" onSubmit={(e) => {
-          e.preventDefault();
-          void s.run(
-            () => api<{ status: string; message?: string }>(`/api/v1/purchases/${id}/post`, { body: { ...v, moneyAccountId: Number(v.paidAmount) > 0 ? v.moneyAccountId : null }, idempotent: true }),
-            (r) => { close(); if (r.status === "PENDING_APPROVAL") setInfo(r.message ?? "Sent for approval."); },
-          );
-        }}>
+        <form id={`post-${id}`} noValidate className="grid gap-4 sm:grid-cols-2" onSubmit={(e) => { e.preventDefault(); post(); }}>
           {s.error && <Alert tone="error" className="sm:col-span-2">{s.error}</Alert>}
+          {s.details?.code === "BACKDATED_STOCK_REJECTED" && <div className="sm:col-span-2"><BackdatedRetry details={s.details} busy={s.busy} onRetry={() => post(true)} /></div>}
           <p className="text-sm text-zinc-600 sm:col-span-2">Posting adds the stock at landed cost and records ৳ {grandTotal} payable to the supplier. A posted purchase cannot be edited; mistakes are corrected by a return or a reversal.</p>
           <Field label="Paid now (৳)" htmlFor={`pp-amt-${id}`} error={s.fieldErrors.paidAmount} hint="0 = pay later"><Input id={`pp-amt-${id}`} inputMode="decimal" value={v.paidAmount} onChange={(e) => setV({ ...v, paidAmount: e.target.value })} /></Field>
           <Field label="Paid from" htmlFor={`pp-acc-${id}`} error={s.fieldErrors.moneyAccountId}>

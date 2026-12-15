@@ -2,8 +2,9 @@ import "server-only";
 import type { Tx, Db } from "../db";
 import { AppError, rule } from "../errors";
 import { D, cost, costStr, dec, money, moneyStr, qty as roundQty, qtyStr, type Dec, type DecimalInput } from "@/lib/money";
-import { isValidISODate, isoToDbDate, dbDateToISO } from "@/lib/dates";
+import { isValidISODate, isoToDbDate } from "@/lib/dates";
 import type { StockMovementType } from "@/generated/prisma/enums";
+import { assertNotBackdated } from "./backdating";
 
 /**
  * Perpetual inventory with Weighted Average Cost (WAC).
@@ -15,6 +16,8 @@ import type { StockMovementType } from "@/generated/prisma/enums";
  *    exactly the same amounts, so GL and stock ledger always agree.
  *  - inventory.avgCost = book value / qty after every movement (4 dp), and an outbound movement that
  *    empties the stock takes the whole remaining value, so no rounding residue is left behind.
+ *  - no movement is dated before a later movement of the same product (back-dating rule, see
+ *    ./backdating.ts), so the quantity checked here is also the quantity on every later date.
  *  - quantity can only go below zero when the caller passes `allowNegative` (an approved exception).
  *
  * Usage (inside one transaction, together with the document and its journal):
@@ -43,6 +46,8 @@ export interface StockInput {
   userId: string;
   lines: StockLineInput[];
   allowNegative?: boolean;
+  /** How the document is named in a back-dating refusal, e.g. "Purchase PUR-0001". */
+  label?: string;
 }
 
 export interface PlannedMovement {
@@ -100,6 +105,8 @@ export async function planStock(tx: Tx, input: StockInput): Promise<StockPlan> {
   const ids = input.lines.map((l) => l.productId);
   const products = await productInfo(tx, ids);
   const state = await lockInventory(tx, input.warehouseId, ids);
+  // Checked under the inventory row locks, so no later-dated movement can slip in concurrently.
+  await assertNotBackdated(tx, { warehouseId: input.warehouseId, productIds: ids, date: input.date, label: input.label });
 
   const movements: PlannedMovement[] = input.lines.map((l, i) => {
     const p = products.get(l.productId);
@@ -176,23 +183,6 @@ export async function applyStock(tx: Tx, plan: StockPlan, journalEntryId: string
       data: { qtyOnHand: qtyStr(f.qty), avgCost: costStr(f.avgCost), version: { increment: 1 } },
     });
   }
-}
-
-/** Latest movement date per product (for the back-dating rule). */
-export async function latestMovementDates(db: Db, warehouseId: string, productIds: string[]) {
-  const rows = await db.stockMovement.groupBy({
-    by: ["productId"], where: { warehouseId, productId: { in: productIds } }, _max: { movementDate: true },
-  });
-  return new Map(rows.filter((r) => r._max.movementDate).map((r) => [r.productId, dbDateToISO(r._max.movementDate!)]));
-}
-
-/** Products (by name) whose latest movement is after `dateISO`. Empty = not back-dated. */
-export async function backdatedProducts(db: Db, warehouseId: string, productIds: string[], dateISO: string) {
-  const latest = await latestMovementDates(db, warehouseId, productIds);
-  const late = [...latest.entries()].filter(([, d]) => d > dateISO).map(([id]) => id);
-  if (!late.length) return [];
-  const names = await db.product.findMany({ where: { id: { in: late } }, select: { name: true, id: true } });
-  return names.map((n) => ({ id: n.id, name: n.name, latest: latest.get(n.id)! }));
 }
 
 /**

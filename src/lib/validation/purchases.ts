@@ -32,7 +32,12 @@ export const postPurchaseSchema = z.object({
   reference: optionalText(100),
   /** Allow a money account to go below zero (only with the override permission and policy). */
   overdrawReason: optionalText(300),
+  /** Re-date the draft to today when it was refused as back-dated (Option A). */
+  useTodayDate: z.boolean().optional().default(false),
 }).refine((v) => Number(v.paidAmount) === 0 || !!v.moneyAccountId, { message: "Select the account the payment comes from", path: ["moneyAccountId"] });
+
+/** Posting a draft return or submitting a draft adjustment: optionally re-date it to today. */
+export const redateSchema = z.object({ useTodayDate: z.boolean().optional().default(false) }).default({ useTodayDate: false });
 
 export const reverseSchema = z.object({
   date: isoDate,

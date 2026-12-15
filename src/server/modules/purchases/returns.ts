@@ -8,11 +8,12 @@ import type { ListQuery } from "../../http/handler";
 import { postJournal, type JournalLineInput } from "../../posting/journal";
 import { nextDocNumber } from "../../posting/numbering";
 import { applyStock, planStock } from "../../posting/stock";
+import { assertNotBackdated, withBackdatingAudit } from "../../posting/backdating";
 import { proportional } from "@/lib/purchase-calc";
 import { D, costStr, dec, moneyStr } from "@/lib/money";
-import { dbDateToISO, isoToDbDate } from "@/lib/dates";
-import { purchaseReturnSchema, type PurchaseReturnInput } from "@/lib/validation/purchases";
-import { assertBackdatingAllowed, assertNotFuture, backdatingGate, draftNo, refreshPaymentStatus } from "./service";
+import { dbDateToISO, isoToDbDate, todayISO } from "@/lib/dates";
+import { purchaseReturnSchema, redateSchema, type PurchaseReturnInput } from "@/lib/validation/purchases";
+import { assertNotFuture, draftNo, refreshPaymentStatus } from "./service";
 
 type Meta = { ip?: string | null; requestId?: string | null };
 
@@ -113,21 +114,23 @@ export async function deletePurchaseReturn(actor: AuthContext, id: string, meta:
   });
 }
 
-export async function postPurchaseReturn(actor: AuthContext, id: string, meta: Meta) {
-  const draft = await prisma.purchaseReturn.findUnique({ where: { id }, include: { items: true } });
+/** Post a draft return. Back-dated returns are refused (and audited); `useTodayDate` re-dates the draft to today. */
+export async function postPurchaseReturn(actor: AuthContext, id: string, meta: Meta, raw?: unknown) {
+  const opts = parseInput(redateSchema, raw ?? {});
+  const draft = await prisma.purchaseReturn.findUnique({ where: { id } });
   if (!draft) throw notFound("Purchase return");
   if (draft.status !== "DRAFT") throw rule(`This return is already ${draft.status.toLowerCase()}`);
-  const dateISO = dbDateToISO(draft.date);
+  const draftDate = dbDateToISO(draft.date);
+  const dateISO = opts.useTodayDate ? todayISO() : draftDate;
   assertNotFuture(dateISO);
-  const gate = await backdatingGate(actor, { entity: "PurchaseReturn", entityId: id, warehouseId: draft.warehouseId, productIds: draft.items.map((i) => i.productId), date: dateISO, label: "This purchase return" }, meta);
-  if (gate) return { id, status: "PENDING_APPROVAL" as const, approvalId: gate.id, message: "This return is back-dated. An approval request was sent to the Admins; post it again once it is approved." };
 
-  return withTx(async (tx) => {
+  return withBackdatingAudit(actor, { entity: "PurchaseReturn", entityId: id }, meta, () => withTx(async (tx) => {
     const r = await lockReturn(tx, id);
     if (r.status !== "DRAFT") throw rule(`This return is already ${r.status.toLowerCase()}`);
     // Serialize returns of the same purchase so the returnable quantity cannot be exceeded concurrently.
     await tx.$queryRaw`SELECT "id" FROM "purchases" WHERE "id" = ${r.purchaseId} FOR UPDATE`;
-    await assertBackdatingAllowed(tx, { entity: "PurchaseReturn", entityId: id, warehouseId: r.warehouseId, productIds: r.items.map((i) => i.productId), date: dateISO });
+    await assertNotBackdated(tx, { warehouseId: r.warehouseId, productIds: r.items.map((i) => i.productId), date: dateISO, label: "This purchase return" });
+    if (dateISO !== dbDateToISO(r.date)) await tx.purchaseReturn.update({ where: { id }, data: { date: isoToDbDate(dateISO) } });
     const v: PurchaseReturnInput = { purchaseId: r.purchaseId!, date: dateISO, reason: r.reason ?? "", refundAccountId: r.refundAccountId, items: r.items.map((i) => ({ purchaseItemId: i.purchaseItemId!, qty: i.qty.toString() })) };
     const { p, lines } = await priceLines(tx, v);
 
@@ -164,9 +167,9 @@ export async function postPurchaseReturn(actor: AuthContext, id: string, meta: M
     }
     await tx.purchaseReturn.update({ where: { id }, data: { returnNo, status: "POSTED", total: moneyStr(credit), journalEntryId: je?.id ?? null } });
     if (!r.refundAccountId) await refreshPaymentStatus(tx, [p.id]);
-    await audit(tx, { userId: actor.user.id, action: "POST", entity: "PurchaseReturn", entityId: id, after: { returnNo, credit: moneyStr(credit), stockValue: moneyStr(stockOut) }, ...meta });
+    await audit(tx, { userId: actor.user.id, action: "POST", entity: "PurchaseReturn", entityId: id, after: { returnNo, date: dateISO, ...(dateISO !== draftDate ? { dateChangedFrom: draftDate } : {}), credit: moneyStr(credit), stockValue: moneyStr(stockOut) }, ...meta });
     return { id, status: "POSTED" as const, returnNo };
-  });
+  }));
 }
 
 export async function listPurchaseReturns(q: ListQuery & { supplierId?: string; status?: string }) {

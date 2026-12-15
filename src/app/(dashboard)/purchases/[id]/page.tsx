@@ -47,7 +47,6 @@ export default async function PurchasePage({ params }: { params: Promise<{ id: s
           {!draft && <PrintButton />}
         </div>}
       />
-      {draft && p.approval?.status === "PENDING" && <Alert tone="warning" className="mb-4">This purchase is back-dated and waiting for an Admin’s approval. Post it again once it is approved.</Alert>}
       {draft && p.approval?.status === "APPROVED" && <Alert tone="success" className="mb-4">Back-dating approved. You can post it now.</Alert>}
       {draft && p.approval?.status === "REJECTED" && <Alert tone="error" className="mb-4">Back-dating was rejected{p.approval.decisionNote ? `: ${p.approval.decisionNote}` : ""}. Change the date or ask again by posting.</Alert>}
 

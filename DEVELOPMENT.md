@@ -3,7 +3,7 @@
 Project: Distribution Management System (wholesale + retail, Bangladesh, BDT)
 
 ## Current status
-**Stage:** Phase 2 (Products, Inventory & Purchasing) — ✅ complete; first and second final-review items done (15-12-2026). Pull request open as a **draft**, not merged. **Waiting for the owner's decisions (see *Decisions requiring approval*) and final approval. Phase 3 not started.**
+**Stage:** Phase 2 (Products, Inventory & Purchasing) — ✅ complete; review rounds 1–3 done, the owner's decisions of 15-12-2026 implemented. Pull request open as a **draft**, not merged. **Waiting for the owner's final approval before merging or starting Phase 3.**
 
 ## Phases
 | Phase | Scope | Status |
@@ -83,7 +83,7 @@ Project: Distribution Management System (wholesale + retail, Bangladesh, BDT)
 - Book value = Σ `stock_movements.totalCost`. When stock reaches zero the issue takes the whole remaining value, so no rounding residue is left behind.
 - **Negative stock is refused** (`INSUFFICIENT_STOCK`, with available and required quantities). The engine has an `allowNegative` flag for the Phase 3 approval flow; in Phase 2 it is only on when an Admin enables `stock.allowNegative`.
 - Whole-number units reject fractional quantities everywhere.
-- Back-dating: a stock document dated before a product's latest movement needs an Admin's approval (decision 7). The approval is tied to the exact date.
+- Back-dating: since 15-12-2026 a stock document dated before a later movement of one of its products is refused (Option A, `posting/backdating.ts`). Originally it needed an Admin's approval (decision 7).
 
 ### Products (menu: Products)
 - Products: list with filters (category, brand, status, low stock), create / edit dialog, delete only without history. Codes are auto-generated (P00001…) unless given. The unit cannot change after stock has moved.
@@ -117,7 +117,7 @@ Project: Distribution Management System (wholesale + retail, Bangladesh, BDT)
 - **Stock adjustments (maker-checker):** a draft is submitted for approval, and a different user approves it. Approval posts it in the same transaction, so an approved adjustment is always posted.
   - Gains: Dr Inventory / Cr Other Income at the entered cost.
   - Losses: Dr Stock Loss, or Dr Stock Damage for damage and expiry / Cr Inventory, at average cost.
-  - A back-dated adjustment needs an Admin approver. Editing a submitted draft withdraws the request.
+  - A back-dated adjustment is refused at submission (and again on approval if stock moved after its date meanwhile). Editing a submitted draft withdraws the request.
 - **Approvals** inbox: pending, approved, rejected and cancelled requests. You cannot decide your own request. A rejection needs a reason, and the requester is notified.
 - Warehouse page (single warehouse; name, address, summary).
 
@@ -242,19 +242,69 @@ Requested by the owner before approval.
    - **Tests:** `tests/integration/inventory-control.test.ts` (5).
 5. **Repository security review.** Report given to the owner; visibility not changed.
    - **No secrets** and no real business data (customers, suppliers, prices). Phone numbers and names are test placeholders.
-   - **Commit author:** every commit records the owner's personal e-mail address and the business name "QatarLight DMS".
+   - **Commit author:** the earlier commits record the owner's personal e-mail address and a business name as the author.
    - **Design documents** describe internal controls and policies.
    - **Recommendation:** make the repository private.
 
 Tests: 174 / 174 (35 unit + 139 integration, `npm run check`), 19 / 19 e2e. Migrations verified on an empty database (no drift) and applied to the dev database.
 
-## Decisions requiring approval
-| # | Decision | Recommendation |
+## Owner's decisions of 15-12-2026 (third round): implemented
+| # | Decision | Done |
 |---|---|---|
-| 1 | Back-dated stock documents: Option A (strict rule), B (re-costing engine) or C (no back-dating) | A now; B only later if needed |
-| 2 | Default overdraw policy. With **BLOCK**, no payment is possible until a money account has a balance, and money-account opening balances only arrive in Phase 4. Only purchase-return refunds bring money in before that | Keep BLOCK as the default and add **cash / bank opening balances to the Excel/CSV import** now (small). Or use "approver may override" until Phase 4 |
-| 3 | Repository visibility | Make it private (consequences in the report) |
-| 4 | Future commits: use GitHub's private no-reply e-mail address instead of the personal address | Yes. Rewriting past commits to remove it is possible but needs a force-push; not recommended |
+| 1 | Back-dated stock: **Option A**. Refuse if any movement of the product is dated after the document; never negative on any date; enter with today's date instead; audit the refusal | Yes. See below and docs/BACKDATED_COSTING.md §5 |
+| 2 | **Cash & bank opening balances** in the Excel/CSV import: validation, duplicates, preview, approval before posting, double entry against Opening Balance Equity, auditable and not editable. Overdraw policy stays **BLOCK** | Yes |
+| 3 | Future commits use GitHub's private no-reply e-mail address; no history rewrite, no force-push | Yes. The repository's local git config uses the `…@users.noreply.github.com` address from 15-12-2026 |
+| 4 | Repository stays **public**: review the public docs for sensitive business information | Yes. See below |
+| 5–6 | PR stays a draft; no merge, no Phase 3 | Yes |
+
+### 1. Back-dated stock documents (Option A)
+- **Rule:** `src/server/posting/backdating.ts`, called by the stock engine under the inventory row locks.
+  - Every stock document is covered: purchases, purchase returns, adjustments (also at submission), opening stock, reversals.
+  - A document is refused when any of its products has a movement dated after the document's date.
+  - Same-day dates, earlier dates for other products, and past dates after every movement are allowed without approval.
+- **Never negative on any date:** follows from the rule. No movement can precede a later one, so the quantity checked at posting is also the quantity on every later date.
+- **Today's date instead:**
+  - the refusal names the products and their last movement dates;
+  - purchases, returns and adjustment submissions accept `useTodayDate`;
+  - the screens show "Change the date to DD-MM-YYYY and post / submit".
+- **Audit:** refusals are written as `REJECT_BACKDATED` with the reason, outside the rolled-back transaction. A re-dated document records `dateChangedFrom`.
+- **Removed:** the Admin-approval path and the setting `stock.backdatedRequiresApproval` (a stored value is ignored). The migration closed pending `BACKDATED_STOCK` requests.
+
+### 2. Cash & bank opening balances (import type `MONEY_ACCOUNT_OPENING_BALANCES`)
+- **Columns:** Account Name, Type, Bank / Provider, Account Number, Branch, Opening Balance.
+  - An existing account is matched by name.
+  - New bank and mobile-banking accounts are created on approval, with their own ledger account under 1120 / 1130.
+- **Checks:**
+  - **Errors:** amount > 0; type must match an existing account; inactive account; transactions before the opening date; a new account without type, bank / provider or number; new cash accounts.
+  - **Duplicates:** one opening balance per account (reversed ones do not count); a name or bank account number repeated in the file or the books.
+- **Approval (maker-checker):**
+  - the uploader submits;
+  - an approver with `approvals:APPROVE` and `accounting:APPROVE` (Accountant, Admin) who is neither the uploader nor the submitter approves on the Approvals screen or the import page;
+  - the file is re-checked and posted in the same transaction;
+  - rejection needs a reason and cancels the import;
+  - the import can never be committed directly.
+- **Accounting:** one journal entry, source OPENING_BALANCE: Dr each money account / Cr Opening Balance Equity.
+  - Balances are never stored; posted lines cannot be edited or deleted (database triggers).
+  - Upload, request, decision and commit are audited.
+
+### 4. Public repository review
+- **No secrets:**
+  - only `.env.example` with placeholders;
+  - CI uses no secrets;
+  - test passwords and phone numbers are fixtures.
+- **No real business data:** no customers, suppliers, prices, staff or bank details. Seeds hold only system defaults (chart of accounts, roles, Walk-in Customer, Main Warehouse, Cash in Hand).
+- **Changed:**
+  - removed the business name from DEVELOPMENT.md;
+  - reworded the VAT decision to "off by default" (it stated the business's VAT registration status) in docs/PHASE1_PLAN.md and a test comment.
+- **Left public, low sensitivity:**
+  - the design decisions in docs/PHASE1_PLAN.md §4 (delivery model, commission basis, overpayment handling). They describe how the software works and contain no figures.
+  - the security design (sessions, rate limits, CSRF, backups). It holds no keys and relies on no obscurity.
+- **Cannot be changed without rewriting history (not done, as instructed):** earlier commits show the personal e-mail address and the business name as author.
+
+Tests: 188 / 188 (35 unit + 153 integration, `npm run check`), 21 / 21 e2e.
+- **New integration tests:** `backdating.test.ts` (9), `money-opening-import.test.ts` (7).
+- **New e2e tests:** the cash opening balance approved by an Accountant; a back-dated purchase refused and posted with today's date.
+- **Migration `20261217000200`:** verified on an empty database (no drift) and applied to the dev database.
 
 ## Fixes found during Phase 1 verification
 - Backup list crashed once a backup existed (Node 22 `fs.Stats` dates are getters and are lost when spread). Fixed; covered by `tests/integration/backup.test.ts` and the E2E backup test.
@@ -262,7 +312,8 @@ Tests: 174 / 174 (35 unit + 139 integration, `npm run check`), 19 / 19 e2e. Migr
 - Build-tracing warnings for runtime-configured upload and backup folders. Fixed.
 
 ## Carried over to later phases
-- Money-account opening balances: Phase 4 (or the import, if decision 2 is approved). Until then the default overdraw policy blocks payments from an empty account.
+- More cash accounts (petty cash etc.), editing money-account details and transfers between accounts: Phase 4 (account management and contra vouchers). Opening balances of cash, bank and mobile-banking accounts can already be imported.
+- Correcting a posted opening balance (by reversal): Phase 4, with journal vouchers. Until then the approval step is the safeguard.
 - Negative-stock override with approval (the engine flag exists): Phase 3, with sales.
 - Physical stock count sheets (count → variance → adjustment): Phase 3, when stock moves daily through sales. Count differences can already be posted as "Physical count" adjustments.
 - Low-stock notifications: Phase 3, with sales. Low stock is already shown on the Products and Stock screens.
@@ -271,7 +322,8 @@ Tests: 174 / 174 (35 unit + 139 integration, `npm run check`), 19 / 19 e2e. Migr
 - A Sales Representative's dashboard limited to their own customers: Phase 5, when SR/DSR records exist.
 - Content-Security-Policy with nonces and HSTS: Phase 6 (HSTS belongs on the HTTPS reverse proxy).
 - Dark mode: not planned unless requested.
-- Weighted average cost is calculated in posting order. An Admin-approved back-dated document does not re-cost issues already posted after its date, and a back-dated stock-out is checked against today's quantity. See docs/BACKDATED_COSTING.md; decision pending.
+- Back-dated stock documents are refused (Option A). Exact restating of old costs (Option B) is not planned unless needed. Closed-period protection comes with period locking in Phase 4.
+- Movements posted before 15-12-2026 may already be out of date order (back-dated with the old Admin approval); the rule applies to new documents.
 - Purchases posted before 15-12-2026 (second review) have no recorded landed-cost basis; they show "not recorded".
 - Phase 4: the voucher screens must not offer the Inventory account (already refused by the engine and the database), plus the other controls in WORKFLOWS §2.6.
 - The E2E suite must run as a whole (Phase 2 tests use users and passwords created by Phase 1 tests).
@@ -298,6 +350,9 @@ Tests: 174 / 174 (35 unit + 139 integration, `npm run check`), 19 / 19 e2e. Migr
 | 15-12-2026 | Final review: paisa allocation by largest remainder; partial returns rounded on the running total |
 | 15-12-2026 | Final review: CI on GitHub Actions without any repository secrets |
 | 15-12-2026 | Second review: overdraw control on the lowest future balance (not just today's), with row locks; default BLOCK |
+| 15-12-2026 | Third round (owner): back-dated stock documents refused outright (Option A, strict form) instead of Admin approval; checked in the stock engine so no caller can bypass it |
+| 15-12-2026 | Third round (owner): cash & bank opening balances imported with maker-checker approval; approval posts in the same transaction, as with stock adjustments |
+| 15-12-2026 | Third round (owner): repository stays public; future commits use the GitHub no-reply e-mail address; history is not rewritten |
 | 15-12-2026 | Second review: Inventory protected in two layers (engine allowlist + commit-time DB rule), not only detected by db:verify |
 | 15-12-2026 | Second review: purchases.costAllocation not back-filled for older purchases; recording a guessed basis would falsify the audit trail |
 | 15-12-2026 | Phase 2: spreadsheet libraries `read-excel-file` (read .xlsx) and `papaparse` (CSV) chosen; `exceljs` and `write-excel-file` rejected because of audit advisories. Templates and reports are CSV, which Excel opens directly |

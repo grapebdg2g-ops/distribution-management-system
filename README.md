@@ -102,8 +102,11 @@ Go to **Products → Data Import** and load the files in this order:
 3. suppliers and customers
 4. opening stock
 5. supplier and customer opening balances
+6. cash & bank opening balances (the money in each cash, bank and mobile-banking account)
 
 Download the CSV template for each type there. Every file is checked first, and you see a preview with every problem, plus a downloadable error report, before anything is saved. Opening stock and opening balances post to the books on the opening date you choose (normally your go-live date).
+
+Cash & bank opening balances are **submitted for approval**. They post only when a second person with accounting approval rights (an Accountant or Admin, not the uploader) approves them under **Stock → Approvals** or on the import page. Supplier payments are blocked until the paying account has enough money (setting *Payments that would take a cash or bank account below zero*, default **Block**). Enter the opening cash before the first payment.
 
 ## Ledger integrity check
 

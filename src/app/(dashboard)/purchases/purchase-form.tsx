@@ -60,7 +60,7 @@ export function PurchaseForm({ id, initial, suppliers, accounts, basis }: {
               {suppliers.map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}
             </Select>
           </Field>
-          <Field label="Date" htmlFor="pf-date" error={err("date")} required hint="Earlier than existing stock movements needs Admin approval">
+          <Field label="Date" htmlFor="pf-date" error={err("date")} required hint="Not earlier than the latest stock movement of these products">
             <DateInput id="pf-date" max={todayISO()} value={v.date} onChange={(d) => setV({ ...v, date: d })} />
           </Field>
           <Field label="Supplier invoice no." htmlFor="pf-inv" error={err("supplierInvoiceNo")}><Input id="pf-inv" value={v.supplierInvoiceNo} onChange={(e) => setV({ ...v, supplierInvoiceNo: e.target.value })} /></Field>

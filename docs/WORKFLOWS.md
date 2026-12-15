@@ -70,7 +70,7 @@ inserts header + lines; the deferred DB trigger re-checks balance at commit.
 3. Same customer + same amount + same reference within N minutes → warning requiring confirmation.
 
 ### 2.5 Cash / bank overdraw control (Phase 2 final review)
-Setting `payments.overdrawPolicy` (Settings → Business → Cash & Bank; changing it needs `settings:APPROVE`).
+Setting `payments.overdrawPolicy` (Settings → Business → Cash & Bank; changing it needs `settings:APPROVE`). Default **BLOCK** (confirmed by the owner 15-12-2026). Money enters the accounts through the approved cash & bank opening-balance import (§8).
 
 | Policy | Effect |
 |---|---|
@@ -132,7 +132,7 @@ On every stock **out**: issued at current `avgCost`; average unchanged. If `oldQ
 ```
 Stock Adjustment (DRAFT): reason (damage, expiry, loss, found, correction, physical count, other), date, lines (add / remove qty; unit cost for added stock)
       ──► Submit ──► approval request (STOCK_ADJUSTMENT) to everyone with approvals:APPROVE
-      ──► Approver (≠ maker; an Admin if back-dated) approves ──► posted in the same transaction:
+      ──► Approver (≠ maker) approves ──► posted in the same transaction (refused if stock moved after its date meanwhile):
             gains  : ADJUSTMENT_IN / COUNT_GAIN at entered cost   Dr Inventory  / Cr Other Income
             losses : ADJUSTMENT_OUT / COUNT_LOSS at average cost  Dr Stock Loss / Cr Inventory
             damage / expiry : DAMAGE at average cost              Dr Stock Damage / Cr Inventory
@@ -149,7 +149,7 @@ New Purchase (DRAFT, temporary number)
   supplier, supplier invoice no (unique per supplier among live purchases), date
   lines: product, qty, rate, line discount
   invoice discount; extra costs: billed by supplier OR paid from a money account
-        │ Post (purchases:POST) ── back-dated? → Admin approval first (decision 7)
+        │ Post (purchases:POST) ── dated before a later movement of its products? → refused (§3, Option A)
         ▼   one transaction
   1. calcPurchase: invoice discount shared by value → netValue; extra costs shared by value or qty
      (setting) → landedValue; whole paisa by largest remainder: shares add up exactly, none negative,
@@ -231,7 +231,12 @@ Later: Customer Collection (allocate FIFO or chosen invoices) · Sales Return (�
 - **Delivery:** a posted invoice starts `deliveryStatus = PENDING` and moves through `PACKED` → `DISPATCHED` → `DELIVERED` (who/when recorded). Stock leaves at posting, so the ledger and stock never disagree; delivery status is operational only.
 - **VAT:** with VAT disabled (default) no VAT lines are calculated or posted; the formulas in §5.2 apply only once an Admin enables VAT.
 - **Commission (net collected sales):** for each rep and month, `base = Σ collections allocated to the rep's invoices − Σ sales returns of those invoices` (discounts are already excluded from invoice value); `amount = base × rate`. Accrual: Dr Commission Expense / Cr Commission Payable *(rep)*. One accrual per rep, period and basis.
-- **Back-dated stock documents:** a stock document dated before the product's latest movement creates an `approval_request` (`BACKDATED_STOCK`); it posts only after an Admin (≠ requester) approves.
+- **Back-dated stock documents (Option A, 15-12-2026; replaces Admin approval):** a stock document (purchase, purchase return, adjustment, opening stock, reversal) is **refused** when any of its products has a movement dated **after** the document's date. The rule is checked by the stock engine under the inventory row locks, so no caller can bypass it.
+  - Same-day and later dates are allowed, and so are other products. A past date after every movement needs no approval.
+  - **Never negative on any date:** since no movement can be inserted before a later one, the quantity after posting is also the quantity on every later date. The normal "not enough stock" check therefore covers every date. The one exception is the Admin-only setting *Allow negative stock (with approval)* for stock adjustments (off by default).
+  - **Refusal:** the user sees which products moved later and on what date, and gets a button to change the document's date to today and post (adjustments: submit). The refusal and its reason are written to the audit log (`REJECT_BACKDATED`), outside the rolled-back posting. A re-dated document records `dateChangedFrom` in its POST audit entry.
+  - **Waiting adjustments:** an adjustment that waited for approval while stock moved after its date is refused on approval; the checker rejects it and the maker re-enters it.
+  - Details and the measured risk: docs/BACKDATED_COSTING.md.
 - **Posting:** a user posts a document only with `<module>:POST`; `APPROVE` is for approvals, reversals and overrides.
 
 ## 8. Excel / CSV import (Phase 2)
@@ -241,9 +246,28 @@ Choose type (+ opening date for opening stock / balances) ──► upload .xlsx
   ──► every row validated with the same rules as the forms; duplicates detected in-file and against the DB
   ──► preview: valid / duplicate / error per row, notes (e.g. "new brand will be created"), CSV error report
   ──► Import (imports:POST): re-validated inside one transaction; if anything changed → nothing saved
+      (cash & bank balances: Submit for approval (imports:POST) → a second person with approvals:APPROVE and
+       accounting:APPROVE, not the uploader or submitter, approves → re-validated and posted in the same
+       transaction; reject (reason required) → import cancelled, nothing posted)
         products / categories / suppliers / customers   → master records (codes generated when blank)
         opening stock         → OPENING movements, Dr Inventory / Cr Opening Balance Equity (products with no history)
         customer balances     → Dr AR (receivable) or Cr AR (advance) / Opening Balance Equity, once per customer
         supplier balances     → Cr AP (payable) or Dr AP (advance) / Opening Balance Equity, once per supplier
+        cash & bank balances  → Dr each money account / Cr Opening Balance Equity, one entry, once per account
 ```
+
+**Cash & bank opening balances** (approved 15-12-2026):
+- **Rows:** one row per account, matched by name to an existing account (e.g. *Cash in Hand*), or a new bank / mobile-banking account. A new account needs its type, bank or provider, and account number. It is created on approval with its own ledger account under 1120 *Bank Accounts* or 1130 *Mobile Banking* (codes 112001, 113001, …). New cash accounts wait for account management (Phase 4).
+- **Checks:**
+  - amount more than 0;
+  - one opening balance per account (a reversed one does not count);
+  - a name or bank account number repeated in the file or the books is a duplicate;
+  - an account that already has transactions before the opening date is refused;
+  - type must match for an existing account;
+  - inactive accounts are refused.
+- **Integrity:**
+  - the balance is never stored on the account; it is the sum of its journal lines;
+  - posted lines cannot be edited or deleted (immutability triggers);
+  - a correction is a reversal;
+  - upload, approval request, decision and commit are all audited.
 
