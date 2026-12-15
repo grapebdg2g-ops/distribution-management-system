@@ -26,6 +26,8 @@ export default defineConfig({
     command: `npx tsx tests/e2e/prepare-db.ts && npx next start -p ${PORT}`,
     url: `http://localhost:${PORT}/api/v1/health`,
     reuseExistingServer: false,
+    // In CI show the app's own output, so a server-side failure is visible in the job log.
+    stdout: process.env.CI ? "pipe" : "ignore",
     timeout: 120_000,
     env: { E2E_DATABASE_URL: E2E_DB, DATABASE_URL: E2E_DB, APP_URL: `http://localhost:${PORT}`, UPLOAD_DIR: "./storage/e2e-uploads", BACKUP_DIR: "./storage/e2e-backups", NEXT_TELEMETRY_DISABLED: "1" },
   },

@@ -12,7 +12,7 @@ settings, the complete schema + integrity SQL, seeded master data, and a dashboa
 |---|---|---|
 | 1.1 | Project setup | Next.js 16 + TS 5.9 + Tailwind 4, ESLint (incl. import-boundary rules), Prettier, Vitest, Playwright; pinned versions; `.env.example`; README install steps; Docker Compose for local Postgres |
 | 1.2 | Database | `schema.prisma` (this design) + initial migration + SQL migration for CHECKs, balance trigger, immutability triggers, partial unique index. Test: inserting an unbalanced entry or updating a posted line fails at DB level |
-| 1.3 | Seed | 7 roles, full permission matrix, Super Admin from env (forced password change), company profile, current FY, document sequences, default Chart of Accounts, Cash money account, Main Warehouse, Walk-in Customer, default settings (VAT off, negative stock off) |
+| 1.3 | Seed | 7 roles, full permission matrix, Super Admin from env (forced password change), company profile, current FY, document sequences, default Chart of Accounts, Cash money account, Main Warehouse, Walk-in Customer, default settings (VAT off; negative stock is not a setting: impossible since 15-12-2026) |
 | 1.4 | Core server libs | Prisma singleton (pg adapter), Decimal money helpers + BDT formatting, Asia/Dhaka date helpers, API handler wrapper (errors, Zod, auth, permission, idempotency, audit, request id) |
 | 1.5 | Posting engine skeleton | `postJournal`, `nextDocNumber`, `assertPeriodOpen` with full unit + integration tests (used first in Phase 2). `applyMovements` built and tested in Phase 2 |
 | 1.6 | Authentication | Login/logout, argon2id, DB sessions, idle/absolute timeout, rate limiting, account lockout, login history, change password, CSRF + security headers in middleware |
@@ -39,7 +39,7 @@ only permitted menus/APIs; DB rejects unbalanced or edited ledger rows; dashboar
 |---|---|---|
 | Floating-point creeping in (JS `number`, JSON, chart libs) | wrong totals | Decimal end-to-end; API sends strings; lint rule banning `parseFloat`/`Number()` in money modules; property tests on invoice math |
 | Back-dated stock documents invalidate WAC | wrong COGS & profit | Date guard + Admin approval (decision 7); cost-recompute job only with approval |
-| Negative stock allowed → WAC undefined | wrong valuation | Default off; if overridden, out at last avg and true-up on next receipt via adjustment line |
+| Negative stock allowed → WAC undefined | wrong valuation | **Never allowed** (owner's decision 15-12-2026): no setting, no override, database CHECK constraints |
 | Concurrency on hot products | oversell / deadlock | Ordered row locks, short transactions, retry on 40001/40P01 |
 | Balance queries slow after years of data | slow ledgers/dashboard | Composite indexes; FY-opening snapshots at year close; optional trigger-maintained balance table |
 | Data migration from current system / opening balances wrong | books don't tie from day 1 | Opening-balance import wizard (Phase 4) with trial balance check before go-live |
@@ -55,16 +55,16 @@ The open questions of the design stage were answered by the owner. These decisio
 | # | Topic | Decision | Where it lives |
 |---|---|---|---|
 | 1 | DSR model | **Warehouse delivery.** SR/DSR collect orders; the warehouse invoices, prepares and delivers. Van sales stay possible later (`WarehouseKind.VAN`, `TRANSFER_IN/OUT` reserved). | `sales.deliveryStatus / deliveredAt / deliveredById` |
-| 2 | VAT | **Not VAT-registered.** VAT is off by default; no input/output VAT is posted; rates are settings, never hard-coded. Only a user with `settings:APPROVE` (Admin) can enable it. | `vat.enabled` (sensitive setting), `VAT_INPUT`/`VAT_OUTPUT` accounts seeded **inactive** |
+| 2 | VAT | VAT is **off by default**; no input/output VAT is posted; rates are settings, never hard-coded. Only a user with `settings:APPROVE` (Admin) can enable it. | `vat.enabled` (sensitive setting), `VAT_INPUT`/`VAT_OUTPUT` accounts seeded **inactive** |
 | 3 | Purchase extra costs | Transport, labour etc. are **capitalised** into inventory by landed-cost allocation (by line value). Operating expenses are recorded separately as expenses. | `purchase_costs`, Phase 2 |
 | 4 | Customer overpayment | **Allowed.** Held as a credit balance on the customer's AR sub-ledger (negative AR) and adjusted against future invoices. No separate advance account. | derived from AR lines |
 | 5 | Retail | One default **Walk-in Customer** (`WALKIN`, seeded) for retail cash sales; registered customers may buy on cash or credit. | seed |
 | 6 | Cash / credit / due | Cash = fully paid at sale; Credit = nothing paid; Due = partly paid. | `sales.paidAtSale`, dashboard |
-| 7 | Back-dated stock entries | Need **Admin approval** (`approval_requests`, type `BACKDATED_STOCK`). | Phase 2 |
+| 7 | Back-dated stock entries | Originally: need **Admin approval**. **Amended 15-12-2026 (Option A):** refused when any of the products moved after the document's date; entered with today's date instead; refusal audited. See docs/BACKDATED_COSTING.md. | `posting/backdating.ts` |
 | 8 | Posting permissions | Configurable per role through the new `POST` action (separate from `CREATE`); approvals through `APPROVE`. | `permissions` |
 | 9 | Deletion | Posted financial transactions are never deleted; corrections are reversal entries (`REVERSED` status). Enforced by DB triggers. | integrity migration |
 | 10 | Commission | On **net collected sales** (after discounts and sales returns, based on actual collections). Rates configurable; reports per SR/DSR. | `commissions` (basis `NET_COLLECTED_SALES`) |
 | 11 | Hosting | **Local development only** for now; deployment-ready with local setup docs (README). | README |
 | 12 | Roles | Super Admin, Admin, Accountant, Manager, Sales Manager, Sales Representative, Data Entry Operator. | seed |
-| 13 | Import | Excel/CSV import with validation, duplicate detection, preview and error report for products, categories, customers, suppliers, opening stock and customer/supplier opening balances. | `import_jobs`, per module in Phases 2–4 |
+| 13 | Import | Excel/CSV import with validation, duplicate detection, preview and error report for products, categories, customers, suppliers, opening stock and customer/supplier/cash & bank opening balances; every opening import needs an independent second-person approval (15-12-2026). | `import_jobs`, per module in Phases 2–4 |
 | 14 | Locale | BDT ৳, English, DD-MM-YYYY, Asia/Dhaka, single warehouse. | settings |

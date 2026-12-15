@@ -1,0 +1,127 @@
+# Continuous integration: every pull request (and every push to main) is checked on a clean
+# machine with an empty PostgreSQL 16. No secrets are needed: the database is a throwaway service
+# container that accepts local connections without a password, and the seed admin password is
+# generated per run.
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  NODE_VERSION: "22"
+  NEXT_TELEMETRY_DISABLED: "1"
+  DATABASE_URL: postgresql://postgres@localhost:5432/dms_ci
+  TEST_DATABASE_URL: postgresql://postgres@localhost:5432/dms_test
+  APP_URL: http://localhost:3000
+  UPLOAD_DIR: ./storage/uploads
+  BACKUP_DIR: ./storage/ci-backups
+
+jobs:
+  verify:
+    name: Typecheck, lint, tests, migrations, build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # the migration-order check compares with the base commit
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+      - name: Install dependencies
+        run: npm ci
+
+      # Prisma applies migrations in folder-name order. A new migration must sort after every
+      # migration that already exists on the target branch, and existing migrations must not be
+      # changed, renamed or deleted. Pull requests compare with their base commit, pushes with the
+      # previous commit; a manual run checks names only.
+      - name: Migration order
+        env:
+          MIGRATION_BASE_REF: ${{ github.event.pull_request.base.sha || github.event.before || '' }}
+        run: npm run db:check-migrations
+
+      - name: Generate Prisma client
+        run: npx prisma generate
+      - name: Create databases
+        run: |
+          psql -h localhost -U postgres -c "CREATE DATABASE dms_ci" -c "CREATE DATABASE dms_test"
+          echo "SEED_ADMIN_PASSWORD=ci-$(openssl rand -hex 16)" >> "$GITHUB_ENV"
+
+      - name: Typecheck
+        run: npm run typecheck
+      - name: Lint
+        run: npm run lint
+      - name: Unit tests
+        run: npm run test:unit
+      - name: Integration tests
+        run: npm run test:integration
+
+      # Migrations on an empty database: apply them all, confirm the result is exactly
+      # schema.prisma, seed twice (the seed must be idempotent), then run the ledger checks.
+      - name: Migrations on a fresh database
+        run: |
+          npx prisma migrate deploy
+          npx prisma migrate status
+          npx prisma migrate diff --from-config-datasource --to-schema prisma/schema.prisma --exit-code
+          npm run db:seed
+          npm run db:seed
+          npm run db:verify
+
+      - name: Production build
+        run: npm run build
+
+  e2e:
+    name: End-to-end (Playwright)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+      - name: Install dependencies
+        run: npm ci
+      - name: Generate Prisma client
+        run: npx prisma generate
+      - name: Install Chromium for Playwright
+        run: npx playwright install --with-deps chromium
+      - name: Production build
+        run: npm run build
+      - name: End-to-end tests
+        # The e2e suite creates and rebuilds its own database (dms_e2e) before the server starts.
+        run: npm run test:e2e
+      - name: Keep screenshots of failures
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-results
+          path: test-results/
+          retention-days: 7

@@ -9,6 +9,8 @@ import type { AuthContext } from "../../auth/session";
 
 export const backupDir = () => path.resolve(/*turbopackIgnore: true*/ process.env.BACKUP_DIR ?? "./backups");
 const NAME_RE = /^dms-\d{8}-\d{6}\.dump$/;
+const LOCK_WAIT_MS = 60_000;
+const BACKUP_TIMEOUT_MS = 15 * 60_000;
 
 export function isBackupName(name: string) {
   return NAME_RE.test(name);
@@ -46,11 +48,20 @@ export async function createBackup(actor: AuthContext, meta: { ip?: string | nul
   const name = `dms-${ts}.dump`;
   const file = path.join(/*turbopackIgnore: true*/ backupDir(), name);
   await new Promise<void>((resolve, reject) => {
-    const p = spawn("pg_dump", ["--format=custom", "--no-owner", "--file", file], { env: pgEnv() });
+    // Never wait for a password prompt or forever on a table lock: fail with a clear message instead.
+    const p = spawn("pg_dump", ["--format=custom", "--no-owner", "--no-password", `--lock-wait-timeout=${LOCK_WAIT_MS}`, "--file", file], {
+      env: pgEnv(), stdio: ["ignore", "ignore", "pipe"],
+    });
     let err = "";
+    const timer = setTimeout(() => { err = `pg_dump did not finish within ${BACKUP_TIMEOUT_MS / 60000} minutes`; p.kill("SIGTERM"); }, BACKUP_TIMEOUT_MS);
     p.stderr.on("data", (d) => (err += d.toString()));
-    p.on("error", (e) => reject(new AppError("INTERNAL", `pg_dump could not be started: ${e.message}. Install PostgreSQL client tools.`)));
-    p.on("close", (code) => (code === 0 ? resolve() : reject(new AppError("INTERNAL", `Backup failed: ${err.trim().slice(0, 300)}`))));
+    p.on("error", (e) => { clearTimeout(timer); reject(new AppError("INTERNAL", `pg_dump could not be started: ${e.message}. Install PostgreSQL client tools.`)); });
+    p.on("close", (code) => {
+      clearTimeout(timer);
+      if (code === 0) return resolve();
+      console.error(`[backup] pg_dump exited with ${code}: ${err.trim()}`);
+      reject(new AppError("INTERNAL", `Backup failed: ${err.trim().slice(0, 300)}`));
+    });
   });
   const s = await stat(file);
   await audit(prisma, { userId: actor.user.id, action: "BACKUP", entity: "Database", entityId: name, after: { sizeBytes: s.size }, ...meta });

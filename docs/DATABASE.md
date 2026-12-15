@@ -192,7 +192,7 @@ CREATE UNIQUE INDEX je_one_live_posting ON journal_entries(source, source_id)
 |---|---|
 | Storing balances invites drift | Balances derived from journal lines; indexes `(account_id,date)`, `(customer_id,date)`, `(supplier_id,date)` keep it fast. If volume grows, add a *trigger-maintained* `account_balances` snapshot that users can't edit. |
 | WAC needs running state | `inventory` row per product/warehouse, written only by the engine, locked `FOR UPDATE`, reconciled against `stock_movements` (`qty_after`, `avg_cost_after` stored on every movement for audit). |
-| Back-dated transactions break WAC | Policy (recommended): stock documents may only be posted **on or after the latest stock movement date of that product**; back-dating needs Admin approval and triggers a cost re-computation job. Approved as decision 7. |
+| Back-dated transactions break WAC | Policy (recommended): stock documents may only be posted **on or after the latest stock movement date of that product**; back-dating needs Admin approval and triggers a cost re-computation job. Approved as decision 7. **Amended 15-12-2026:** back-dated stock documents are refused outright (Option A, see docs/BACKDATED_COSTING.md); no re-computation job. |
 | Concurrency (two cashiers sell last unit) | Row locks on inventory in a consistent order (sorted product id) to avoid deadlocks; retry on serialization failure. |
 | Duplicate payments | `Idempotency-Key` + `idempotency_keys` table; supplier-invoice-no unique per supplier; UI disables double submit. |
 | Document numbering gaps / races | `document_sequences` per doc type per FY locked `FOR UPDATE`; number assigned **at posting**, drafts use cuid. |
@@ -219,3 +219,39 @@ CREATE UNIQUE INDEX je_one_live_posting ON journal_entries(source, source_id)
 `npm run db:verify` (`scripts/verify-ledgers.ts`) re-derives, in one read-only snapshot: every entry balances and matches its header;
 trial balance; no postings to group accounts; control-account lines name their party; every REVERSED entry has its reversal;
 inventory qty = Σ stock movements; Inventory GL = Σ movement value; Σ qty × avg cost within rounding. Exit code 1 on any failure.
+
+## 9. Phase 2 changes (migration `20261216000000_phase2_inventory_purchases`)
+| Change | Why |
+|---|---|
+| `purchase_items.netValue`, `purchase_items.landedValue` | Returns are valued from the exact amounts the purchase posted (supplier credit = net, stock out = landed), so a full return clears a line to the paisa |
+| `purchase_costs.paidFromAccountId` (FK → money_accounts) | An extra cost is either billed by the supplier (added to AP) or paid directly from cash / bank |
+| `purchase_supplier_invoice_live`: partial unique (supplierId, supplierInvoiceNo) where not REVERSED | Blocks double entry of a supplier bill, but allows re-entry after a reversal |
+| `approval_one_pending`: partial unique (type, entity, entityId) where PENDING | One open request per document, even under concurrent clicks |
+| `sm_value_sign` CHECK | A stock movement's value has the same sign as its quantity |
+| `sai_qty_nonzero`, `sai_cost_nonneg`, `pr_total_nonneg` CHECKs | No zero-quantity adjustment lines, negative costs or negative return totals |
+| Sequences `product_code_seq`, `supplier_code_seq`, `customer_code_seq` | Concurrency-safe automatic codes (P00001, S00001, C00001) |
+
+### Phase 2 final review (migrations `20261217000000_purchase_cost_allocation_basis`, `20261217000100_inventory_control_account`)
+| Change | Why |
+|---|---|
+| Enum `CostAllocationBasis` (BY_VALUE, BY_QUANTITY); column `purchases.costAllocation` | Set when a purchase is posted, so its landed values stay explainable after the setting changes. NULL on drafts and on purchases posted before the column existed (not back-filled: the basis would be a guess) |
+| Constraint triggers `jel_inventory_matches_stock` (journal lines) and `sm_inventory_matches_gl` (stock movements), function `dms_assert_inventory_matches_stock()` | At commit, an entry's Inventory lines must equal its linked stock movements. A journal can never move Inventory without stock, or the reverse |
+
+### Phase 2 approval items (migration `20261217000200_money_account_opening_import`)
+| Change | Why |
+|---|---|
+| `ImportType` + `MONEY_ACCOUNT_OPENING_BALANCES` | Cash & bank opening balances import |
+| `ApprovalType` + `OPENING_BALANCE_IMPORT` | That import posts only after a second person approves it |
+| Pending `BACKDATED_STOCK` requests set to `CANCELLED` | Back-dated stock entries are now refused outright (Option A), so such a request can never lead to a posting |
+
+No new tables or columns. New money accounts created by the import get a `chart_of_accounts` leaf under 1120 / 1130. Their balance is never stored.
+
+### Final decisions before merge (migrations `20261217000300_no_negative_stock`, `20261217000400_opening_import_controls`)
+| Change | Why |
+|---|---|
+| CHECK `inventory_qty_not_negative` (`qtyOnHand ≥ 0`), CHECK `stock_movements_qty_after_not_negative` (`qtyAfter ≥ 0`) | Negative stock is impossible for every user and document, even through direct SQL. Added NOT VALID then validated; an older database with negative rows keeps them, with a notice, while new rows are always checked |
+| Triggers `customers_opening_balance_guard`, `suppliers_opening_balance_guard` (`dms_guard_party_opening_balance`) | A posted opening balance copy on a party cannot be changed |
+| Trigger `import_jobs_committed_guard` (`dms_guard_committed_import`) | A committed import (the record of what was posted) can be neither changed nor deleted |
+
+Stored running state is still only `inventory` (qty + average cost). Supplier balances, dues, payment status inputs and stock value are always computed from journal lines and stock movements.
+

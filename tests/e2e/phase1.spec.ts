@@ -132,7 +132,7 @@ test.describe.serial("Phase 1 foundation", () => {
     await page.goto("/settings/financial-years");
     await expect(page.getByRole("cell", { name: "FY 2026-27", exact: true })).toBeVisible();
     await page.getByRole("button", { name: "New financial year" }).click();
-    await page.getByLabel("Start date").fill("2027-07-01");
+    await page.getByLabel("Start date").fill("01-07-2027");
     await expect(page.getByLabel("Name")).toHaveValue("FY 2027-28");
     await page.getByRole("dialog").getByRole("button", { name: "Create" }).click();
     await expect(page.getByRole("cell", { name: "FY 2027-28", exact: true })).toBeVisible();
@@ -141,10 +141,14 @@ test.describe.serial("Phase 1 foundation", () => {
   });
 
   test("backup can be created", async ({ page }) => {
+    test.setTimeout(120_000);
     await signIn(page, "superadmin", NEW_ADMIN_PASSWORD);
     await page.goto("/settings/backup");
     await page.getByRole("button", { name: "Back up now" }).click();
-    await expect(page.getByText(/Backup dms-\d{8}-\d{6}\.dump created/)).toBeVisible({ timeout: 30_000 });
+    // Wait for the outcome either way, so a failure reports the server's message instead of a timeout.
+    const outcome = page.getByRole("alert").or(page.getByText(/Backup dms-\d{8}-\d{6}\.dump created/)).first();
+    await expect(outcome).toBeVisible({ timeout: 90_000 });
+    await expect(outcome).toHaveText(/Backup dms-\d{8}-\d{6}\.dump created/);
   });
 
   test("logout ends the session", async ({ page }) => {

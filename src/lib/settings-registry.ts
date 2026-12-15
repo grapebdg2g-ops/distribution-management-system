@@ -108,14 +108,10 @@ export const SETTINGS = {
   }),
 
   // ---------------- Stock ----------------
-  "stock.allowNegative": def({
-    group: "BUSINESS", section: "Stock", label: "Allow negative stock (with approval)", input: "boolean",
-    schema: z.boolean(), default: false, sensitive: true,
-  }),
-  "stock.backdatedRequiresApproval": def({
-    group: "BUSINESS", section: "Stock", label: "Back-dated stock entries require Admin approval", input: "boolean",
-    schema: z.boolean(), default: true, sensitive: true,
-  }),
+  // "stock.allowNegative" was removed on 15-12-2026: negative stock is impossible for every user and
+  // document (owner's decision). A stored value is ignored.
+  // "stock.backdatedRequiresApproval" was removed on 15-12-2026: back-dated stock entries are now always
+  // refused (Option A, posting/backdating.ts), so an approval could never let one post. A stored value is ignored.
   "stock.lowStockAlerts": def({
     group: "BUSINESS", section: "Stock", label: "Low-stock alerts", input: "boolean",
     schema: z.boolean(), default: true,
@@ -124,6 +120,18 @@ export const SETTINGS = {
     group: "BUSINESS", section: "Stock", label: "Landed-cost allocation (transport, labour)", input: "select",
     schema: z.enum(["BY_VALUE", "BY_QUANTITY"]), default: "BY_VALUE", sensitive: true,
     options: [{ value: "BY_VALUE", label: "By line value (recommended)" }, { value: "BY_QUANTITY", label: "By quantity" }],
+  }),
+
+  // ---------------- Cash & bank ----------------
+  "payments.overdrawPolicy": def({
+    group: "BUSINESS", section: "Cash & Bank", label: "Payments that would take a cash or bank account below zero", input: "select",
+    help: "Checked on the payment date and every later date. An override needs the Accounting approve permission and a reason, and is audited.",
+    schema: z.enum(["BLOCK", "APPROVER_OVERRIDE", "ALLOW"]), default: "BLOCK", sensitive: true,
+    options: [
+      { value: "BLOCK", label: "Block (recommended)" },
+      { value: "APPROVER_OVERRIDE", label: "Block, but an accounting approver may allow it with a reason" },
+      { value: "ALLOW", label: "Allow (no check)" },
+    ],
   }),
 
   // ---------------- Posting ----------------
