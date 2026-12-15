@@ -358,3 +358,9 @@ END $$ LANGUAGE plpgsql;
 CREATE TRIGGER "sales_returns_check_posting" BEFORE UPDATE ON "sales_returns"
   FOR EACH ROW WHEN (OLD."status" = 'DRAFT' AND NEW."status" = 'POSTED')
   EXECUTE FUNCTION dms_check_sales_return_posting();
+
+-- ============================ CODES =========================================================
+-- Automatic codes for the minimal SR/DSR list (decision Q2): sales representatives and the basic
+-- staff record each SR/DSR is linked to.
+CREATE SEQUENCE IF NOT EXISTS "rep_code_seq" START 1;
+CREATE SEQUENCE IF NOT EXISTS "employee_code_seq" START 1;

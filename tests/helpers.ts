@@ -11,7 +11,7 @@ export async function freshDb() {
   const tables = await prisma.$queryRaw<{ tablename: string }[]>`
     SELECT tablename FROM pg_tables WHERE schemaname = 'public' AND tablename <> '_prisma_migrations'`;
   await prisma.$executeRawUnsafe(`TRUNCATE ${tables.map((t) => `"${t.tablename}"`).join(", ")} RESTART IDENTITY CASCADE`);
-  for (const seq of ["product_code_seq", "supplier_code_seq", "customer_code_seq"]) await prisma.$executeRawUnsafe(`ALTER SEQUENCE "${seq}" RESTART WITH 1`);
+  for (const seq of ["product_code_seq", "supplier_code_seq", "customer_code_seq", "rep_code_seq", "employee_code_seq"]) await prisma.$executeRawUnsafe(`ALTER SEQUENCE "${seq}" RESTART WITH 1`);
   await runSeed(prisma, {
     adminUsername: "superadmin",
     adminPassword: ADMIN_PASSWORD,

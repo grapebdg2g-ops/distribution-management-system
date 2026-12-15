@@ -33,21 +33,43 @@ export const NAV: NavItem[] = [
       { label: "Supplier Payments", href: "/purchases/payments", module: "purchases" },
     ],
   },
-  { label: "Order Management", href: "/orders", icon: "ClipboardList", module: "orders", phase: 3 },
-  { label: "Sales", href: "/sales", icon: "ShoppingCart", module: "sales", phase: 3 },
+  {
+    label: "Order Management", href: "/orders", icon: "ClipboardList", module: "orders", phase: 3,
+    children: [
+      { label: "Sales Orders", href: "/orders", module: "orders" },
+      { label: "Pending Quantities", href: "/orders/pending", module: "orders" },
+    ],
+  },
+  {
+    label: "Sales", href: "/sales", icon: "ShoppingCart", module: "sales", phase: 3,
+    children: [
+      { label: "Invoices", href: "/sales", module: "sales" },
+      { label: "Collections", href: "/sales/collections", module: "sales" },
+      { label: "Sales Returns", href: "/sales/returns", module: "sales" },
+      { label: "Registers", href: "/sales/registers", module: "sales" },
+      { label: "Approvals", href: "/sales/approvals", module: "approvals" },
+    ],
+  },
   {
     label: "Stock", href: "/stock", icon: "Warehouse", module: "stock", phase: 2,
     children: [
       { label: "Stock & Valuation", href: "/stock", module: "stock" },
       { label: "Movements", href: "/stock/movements", module: "stock" },
       { label: "Adjustments", href: "/stock/adjustments", module: "stock" },
+      { label: "Stock Counts", href: "/stock/counts", module: "stock" },
       { label: "Approvals", href: "/stock/approvals", module: "approvals" },
       { label: "Warehouse", href: "/stock/warehouse", module: "stock" },
     ],
   },
   { label: "Supplier", href: "/suppliers", icon: "Truck", module: "suppliers", phase: 2 },
-  { label: "SR & DSR", href: "/sr", icon: "UserCheck", module: "sr", phase: 5 },
-  { label: "Retailer", href: "/customers", icon: "Store", module: "customers", phase: 3 },
+  { label: "SR & DSR", href: "/sr", icon: "UserCheck", module: "sr", phase: 3 },
+  {
+    label: "Retailer", href: "/customers", icon: "Store", module: "customers", phase: 3,
+    children: [
+      { label: "Customers", href: "/customers", module: "customers" },
+      { label: "Due List & Ageing", href: "/customers/dues", module: "customers" },
+    ],
+  },
   { label: "Transaction", href: "/accounting", icon: "ArrowLeftRight", module: "accounting", phase: 4 },
   { label: "Staff", href: "/staff", icon: "Users", module: "staff", phase: 5 },
   { label: "Reports", href: "/reports", icon: "BarChart3", module: "reports", phase: 5 },
