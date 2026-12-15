@@ -4,7 +4,7 @@
  * and generates Idempotency-Keys for money-moving calls.
  */
 export class ApiError extends Error {
-  constructor(public code: string, message: string, public status: number, public fieldErrors: Record<string, string[]> = {}) {
+  constructor(public code: string, message: string, public status: number, public fieldErrors: Record<string, string[]> = {}, public details: Record<string, unknown> | null = null) {
     super(message);
   }
 }
@@ -38,7 +38,7 @@ export async function api<T = unknown>(
   const json = await res.json().catch(() => null);
   if (!res.ok) {
     const e = json?.error ?? {};
-    throw new ApiError(e.code ?? "INTERNAL", e.message ?? `Request failed (${res.status})`, res.status, e.details?.fieldErrors ?? {});
+    throw new ApiError(e.code ?? "INTERNAL", e.message ?? `Request failed (${res.status})`, res.status, e.details?.fieldErrors ?? {}, e.details ?? null);
   }
   return json?.data as T;
 }

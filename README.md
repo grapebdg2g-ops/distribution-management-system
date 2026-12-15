@@ -3,7 +3,7 @@
 Wholesale and retail distribution management for a Bangladeshi distributor. It covers products and inventory (weighted average cost), purchases, sales, customers, suppliers, double-entry accounting, SR/DSR and reports.
 Currency is BDT (৳), dates are DD-MM-YYYY, and the time zone is Asia/Dhaka.
 
-> **Status:** Phase 1 (foundation) is complete. See [DEVELOPMENT.md](DEVELOPMENT.md) for progress and [docs/](docs) for the design.
+> **Status:** Phase 1 (foundation) and Phase 2 (products, inventory, purchasing, imports) are complete. See [DEVELOPMENT.md](DEVELOPMENT.md) for progress and [docs/](docs) for the design.
 
 ## Requirements
 
@@ -52,7 +52,7 @@ Currency is BDT (৳), dates are DD-MM-YYYY, and the time zone is Asia/Dhaka.
 npm run check          # typecheck + lint + unit & integration tests (uses TEST_DATABASE_URL)
 npx next build && npm run test:e2e   # browser tests (Playwright) run against the production build
 ```
-The browser tests start the app on port 3100 against a fresh `dms_e2e` database.
+The browser tests start the app on port 3100 against a fresh `dms_e2e` database. The Phase 2 browser tests continue from the state the Phase 1 tests leave behind, so always run the whole e2e suite together.
 If Playwright cannot find its browser, install it with `npx playwright install chromium`. If a Chromium binary is already installed, point to it with `PW_CHROMIUM_PATH=/path/to/chromium`.
 
 ## Backup & restore
@@ -72,6 +72,17 @@ If Playwright cannot find its browser, install it with `npx playwright install c
   The script asks you to type the database name to confirm. It restores in a single transaction (all or nothing), applies any pending migrations and runs the ledger checks.
 - Database passwords are passed to `pg_dump`/`pg_restore` through environment variables, never on the command line.
 
+## Loading your existing data
+
+Go to **Products → Data Import** and load the files in this order:
+1. categories
+2. products
+3. suppliers and customers
+4. opening stock
+5. supplier and customer opening balances
+
+Download the CSV template for each type there. Every file is checked first, and you see a preview with every problem, plus a downloadable error report, before anything is saved. Opening stock and opening balances post to the books on the opening date you choose (normally your go-live date).
+
 ## Ledger integrity check
 
 ```bash
@@ -86,7 +97,7 @@ This rebuilds every control figure from the immutable journal and stock ledgers:
 | `npm run dev` / `build` / `start` | Development server, production build, production server |
 | `npm run typecheck` / `lint` | TypeScript and ESLint (including the rule that only the posting engine writes ledgers) |
 | `npm run test` / `test:unit` / `test:integration` / `test:e2e` | Automated tests |
-| `npm run db:migrate` | Create a new migration while developing (`prisma migrate dev`) |
+| `npm run db:migrate` | Apply pending migrations (`prisma migrate deploy`) |
 | `npm run db:seed` | Seed configuration (idempotent) |
 | `npm run db:verify` | Ledger integrity check |
 

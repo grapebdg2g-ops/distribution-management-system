@@ -58,7 +58,7 @@ export async function postJournal(tx: Tx, input: JournalInput) {
     if (!acc.isActive) throw new AppError("VALIDATION_ERROR", `Line ${i + 1}: "${acc.name}" is inactive`);
     const dr = money(dec(l.debit ?? 0));
     const cr = money(dec(l.credit ?? 0));
-    if (dr.isNegative() || cr.isNegative()) throw new AppError("VALIDATION_ERROR", `Line ${i + 1}: amounts cannot be negative`);
+    if (dr.lt(0) || cr.lt(0)) throw new AppError("VALIDATION_ERROR", `Line ${i + 1}: amounts cannot be negative`);
     if (dr.isZero() === cr.isZero()) throw new AppError("VALIDATION_ERROR", `Line ${i + 1}: enter either a debit or a credit`);
     const party = acc.systemKey ? PARTY_REQUIRED[acc.systemKey as SystemAccountKey] : undefined;
     if (party && !l[party]) throw new AppError("VALIDATION_ERROR", `Line ${i + 1}: "${acc.name}" requires a ${party.replace("Id", "")}`);

@@ -1,7 +1,7 @@
 import type { Module } from "./permissions";
 
 /** Phase currently delivered. Sidebar shows only modules whose phase <= this (no dead links). */
-export const DELIVERED_PHASE = 1;
+export const DELIVERED_PHASE = 2;
 
 export interface NavItem {
   label: string;
@@ -15,11 +15,36 @@ export interface NavItem {
 /** The 15 sidebar sections in the agreed order. */
 export const NAV: NavItem[] = [
   { label: "Dashboard", href: "/", icon: "LayoutDashboard", module: "dashboard", phase: 1 },
-  { label: "Products", href: "/products", icon: "Package", module: "products", phase: 2 },
-  { label: "Products Receive", href: "/purchases", icon: "PackagePlus", module: "purchases", phase: 2 },
+  {
+    label: "Products", href: "/products", icon: "Package", module: "products", phase: 2,
+    children: [
+      { label: "Products", href: "/products", module: "products" },
+      { label: "Categories", href: "/products/categories", module: "products" },
+      { label: "Brands", href: "/products/brands", module: "products" },
+      { label: "Units", href: "/products/units", module: "products" },
+      { label: "Data Import", href: "/products/import", module: "imports" },
+    ],
+  },
+  {
+    label: "Products Receive", href: "/purchases", icon: "PackagePlus", module: "purchases", phase: 2,
+    children: [
+      { label: "Purchases", href: "/purchases", module: "purchases" },
+      { label: "Purchase Returns", href: "/purchases/returns", module: "purchases" },
+      { label: "Supplier Payments", href: "/purchases/payments", module: "purchases" },
+    ],
+  },
   { label: "Order Management", href: "/orders", icon: "ClipboardList", module: "orders", phase: 3 },
   { label: "Sales", href: "/sales", icon: "ShoppingCart", module: "sales", phase: 3 },
-  { label: "Stock", href: "/stock", icon: "Warehouse", module: "stock", phase: 2 },
+  {
+    label: "Stock", href: "/stock", icon: "Warehouse", module: "stock", phase: 2,
+    children: [
+      { label: "Stock & Valuation", href: "/stock", module: "stock" },
+      { label: "Movements", href: "/stock/movements", module: "stock" },
+      { label: "Adjustments", href: "/stock/adjustments", module: "stock" },
+      { label: "Approvals", href: "/stock/approvals", module: "approvals" },
+      { label: "Warehouse", href: "/stock/warehouse", module: "stock" },
+    ],
+  },
   { label: "Supplier", href: "/suppliers", icon: "Truck", module: "suppliers", phase: 2 },
   { label: "SR & DSR", href: "/sr", icon: "UserCheck", module: "sr", phase: 5 },
   { label: "Retailer", href: "/customers", icon: "Store", module: "customers", phase: 3 },

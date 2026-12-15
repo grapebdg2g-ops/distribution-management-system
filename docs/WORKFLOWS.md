@@ -95,34 +95,51 @@ On every stock **out**: issued at current `avgCost`; average unchanged. If `oldQ
 3. Compute cost, insert `stock_movements` (with `qty_after`, `avg_cost_after`), update `inventory` (`version + 1`).
 4. Return costed lines → used by the caller to build the COGS / Inventory journal lines, so stock value and GL always move in the same transaction.
 
-### 3.3 Adjustments & physical count (authorization + audit)
+### 3.3 Adjustments (as built in Phase 2)
 ```
-Stock Count (DRAFT): system qty snapshot ──► enter counted qty ──► submit
-      ──► approver (≠ counter, needs stock.APPROVE) ──► generates StockAdjustment
-      ──► POST: COUNT_GAIN/COUNT_LOSS movements + journal ──► audit log
-Damage / manual adjustment: DRAFT ──► approve ──► POST (same engine)
+Stock Adjustment (DRAFT): reason (damage, expiry, loss, found, correction, physical count, other), date, lines (add / remove qty; unit cost for added stock)
+      ──► Submit ──► approval request (STOCK_ADJUSTMENT) to everyone with approvals:APPROVE
+      ──► Approver (≠ maker; an Admin if back-dated) approves ──► posted in the same transaction:
+            gains  : ADJUSTMENT_IN / COUNT_GAIN at entered cost   Dr Inventory  / Cr Other Income
+            losses : ADJUSTMENT_OUT / COUNT_LOSS at average cost  Dr Stock Loss / Cr Inventory
+            damage / expiry : DAMAGE at average cost              Dr Stock Damage / Cr Inventory
+      ──► Reject (reason required) ──► stays DRAFT; the maker can edit and resubmit
+Editing a submitted draft withdraws its pending request. Posted adjustments are never edited or deleted.
 ```
-Low-stock alerts: `qtyOnHand ≤ minStock` → dashboard widget + notification (deduplicated per product per day).
+Physical count sheets (snapshot → counted qty → variance adjustment) arrive with Phase 3; until then count differences are posted as "Physical count" adjustments.
+Low stock (`qty ≤ minStock`) is flagged on the Products and Stock screens; notifications come with Phase 3.
 
-## 4. Purchase workflow (Deliverable 7a)
+## 4. Purchase workflow (as built in Phase 2)
 
 ```
-New Purchase (DRAFT)
-  supplier, supplier invoice no (unique per supplier), date
-  lines: product, qty, rate, item discount
-  invoice discount, additional costs (capitalise ✓ / expense), VAT
-  paid now: amount + money account (optional, partial allowed)
-        │ POST (purchase.APPROVE or purchase.CREATE per settings)
+New Purchase (DRAFT, temporary number)
+  supplier, supplier invoice no (unique per supplier among live purchases), date
+  lines: product, qty, rate, line discount
+  invoice discount; extra costs: billed by supplier OR paid from a money account
+        │ Post (purchases:POST) ── back-dated? → Admin approval first (decision 7)
+        ▼   one transaction
+  1. calcPurchase: invoice discount shared by value → netValue; extra costs shared by value or qty
+     (setting) → landedValue; paisa rounding, last line takes the remainder
+  2. gap-free number PUR-<FY>-000001
+  3. journal: Dr Inventory (Σ landed) / Cr AP (payable: lines − discount + supplier-billed costs)
+              / Cr money account (costs paid directly)
+  4. stock IN at landed unit cost (WAC recalculated)
+  5. list purchase price ← latest rate (unless a later-dated purchase exists)
+  6. optional payment now → Supplier Payment (below)
         ▼
-  1. allocate invoice discount + capitalised costs to lines by value → landedUnitCost
-  2. stock IN (WAC update)                         ─┐
-  3. journal: Dr Inventory / Cr AP (+costs, VAT)     │ one transaction
-  4. if paid now → PurchasePayment + journal + allocation
-  5. paymentStatus = UNPAID | PARTIAL | PAID        ─┘
-  6. update product.purchasePrice (last purchase rate, informational)
-        ▼
-Later: Supplier Payment (allocate to one or many purchases, FIFO by default)
-       Purchase Return (link to purchase lines, qty ≤ purchased − already returned, stock must be available)
+Supplier Payment (purchases:POST): Dr AP / Cr money account; applied to the chosen purchase,
+  then oldest dues first; excess = advance (negative supplier balance).
+  Same supplier + amount within 10 min → POSSIBLE_DUPLICATE warning (user confirms).
+  Reversal (purchases:APPROVE) = reversing entry; dues ignore reversed payments.
+
+Purchase Return (DRAFT → Post): lines from the purchase, qty ≤ purchased − already returned,
+  stock must be on hand. credit = share of the line's net value; stock out = share of landed value.
+  Journal: Dr AP (or Dr refund money account) credit · Cr Inventory stock value
+           · difference → Dr Stock Loss (unrecoverable capitalised cost) or Cr Other Income.
+
+Purchase Reversal (purchases:APPROVE): only if no returns, no live payments, and no later stock
+  movement of its products; reversing journal + exact stock reversal; status REVERSED.
+Payment status UNPAID / PARTIAL / PAID is derived: grandTotal − live payments − credit-type returns.
 ```
 
 ## 5. Sales workflow (Deliverable 7b)
@@ -178,3 +195,17 @@ Later: Customer Collection (allocate FIFO or chosen invoices) · Sales Return (�
 - **Commission (net collected sales):** for each rep and month, `base = Σ collections allocated to the rep's invoices − Σ sales returns of those invoices` (discounts are already excluded from invoice value); `amount = base × rate`. Accrual: Dr Commission Expense / Cr Commission Payable *(rep)*. One accrual per rep, period and basis.
 - **Back-dated stock documents:** a stock document dated before the product's latest movement creates an `approval_request` (`BACKDATED_STOCK`); it posts only after an Admin (≠ requester) approves.
 - **Posting:** a user posts a document only with `<module>:POST`; `APPROVE` is for approvals, reversals and overrides.
+
+## 8. Excel / CSV import (Phase 2)
+```
+Choose type (+ opening date for opening stock / balances) ──► upload .xlsx or .csv (≤ 5 MB, ≤ 5,000 rows)
+  ──► headers matched (case/spacing ignored), missing required columns rejected up front
+  ──► every row validated with the same rules as the forms; duplicates detected in-file and against the DB
+  ──► preview: valid / duplicate / error per row, notes (e.g. "new brand will be created"), CSV error report
+  ──► Import (imports:POST): re-validated inside one transaction; if anything changed → nothing saved
+        products / categories / suppliers / customers   → master records (codes generated when blank)
+        opening stock         → OPENING movements, Dr Inventory / Cr Opening Balance Equity (products with no history)
+        customer balances     → Dr AR (receivable) or Cr AR (advance) / Opening Balance Equity, once per customer
+        supplier balances     → Cr AP (payable) or Dr AP (advance) / Opening Balance Equity, once per supplier
+```
+

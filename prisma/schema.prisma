@@ -786,7 +786,9 @@ model Purchase {
   returns     PurchaseReturn[]
   allocations PurchasePaymentAllocation[]
 
-  @@unique([supplierId, supplierInvoiceNo])
+  // one live (draft/posted) purchase per supplier invoice number: partial UNIQUE index in SQL, so a reversed
+  // purchase can be re-entered correctly
+  @@index([supplierId, supplierInvoiceNo])
   @@index([date])
   @@map("purchases")
 }
@@ -801,7 +803,9 @@ model PurchaseItem {
   rate         Decimal  @db.Decimal(18, 4)
   discount     Decimal  @default(0) @db.Decimal(18, 2)
   lineTotal    Decimal  @db.Decimal(18, 2) // qty*rate − discount
-  landedUnitCost Decimal @db.Decimal(18, 4) // after allocating invoice discount & costs
+  netValue     Decimal  @default(0) @db.Decimal(18, 2) // lineTotal − share of invoice discount = what the supplier charged
+  landedValue  Decimal  @default(0) @db.Decimal(18, 2) // netValue + share of capitalised costs = inventory value received
+  landedUnitCost Decimal @db.Decimal(18, 4) // landedValue / qty
 
   returnItems PurchaseReturnItem[]
 
@@ -815,6 +819,9 @@ model PurchaseCost {
   description String // Transport, Labour, ...
   amount      Decimal  @db.Decimal(18, 2)
   capitalize  Boolean  @default(true) // true → into inventory cost
+  // null = billed by the supplier (added to the payable); set = paid directly from this money account
+  paidFromAccountId String?
+  paidFromAccount   MoneyAccount? @relation(fields: [paidFromAccountId], references: [id], onDelete: Restrict)
 
   @@map("purchase_costs")
 }
@@ -1117,6 +1124,7 @@ model MoneyAccount {
   createdAt     DateTime         @default(now())
 
   purchasePayments PurchasePayment[]
+  purchaseCosts    PurchaseCost[]
   salesPayments    SalesPayment[]
   expenses         Expense[]
   incomes          Income[]

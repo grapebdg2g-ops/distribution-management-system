@@ -219,3 +219,17 @@ CREATE UNIQUE INDEX je_one_live_posting ON journal_entries(source, source_id)
 `npm run db:verify` (`scripts/verify-ledgers.ts`) re-derives, in one read-only snapshot: every entry balances and matches its header;
 trial balance; no postings to group accounts; control-account lines name their party; every REVERSED entry has its reversal;
 inventory qty = Σ stock movements; Inventory GL = Σ movement value; Σ qty × avg cost within rounding. Exit code 1 on any failure.
+
+## 9. Phase 2 changes (migration `20261216000000_phase2_inventory_purchases`)
+| Change | Why |
+|---|---|
+| `purchase_items.netValue`, `purchase_items.landedValue` | Returns are valued from the exact amounts the purchase posted (supplier credit = net, stock out = landed), so a full return clears a line to the paisa |
+| `purchase_costs.paidFromAccountId` (FK → money_accounts) | An extra cost is either billed by the supplier (added to AP) or paid directly from cash / bank |
+| `purchase_supplier_invoice_live`: partial unique (supplierId, supplierInvoiceNo) where not REVERSED | Blocks double entry of a supplier bill, but allows re-entry after a reversal |
+| `approval_one_pending`: partial unique (type, entity, entityId) where PENDING | One open request per document, even under concurrent clicks |
+| `sm_value_sign` CHECK | A stock movement's value has the same sign as its quantity |
+| `sai_qty_nonzero`, `sai_cost_nonneg`, `pr_total_nonneg` CHECKs | No zero-quantity adjustment lines, negative costs or negative return totals |
+| Sequences `product_code_seq`, `supplier_code_seq`, `customer_code_seq` | Concurrency-safe automatic codes (P00001, S00001, C00001) |
+
+Stored running state is still only `inventory` (qty + average cost). Supplier balances, dues, payment status inputs and stock value are always computed from journal lines and stock movements.
+

@@ -53,7 +53,7 @@ function groupDigits(int: string, style: NumberFormatStyle): string {
 
 export function formatNumber(v: DecimalInput, dp = MONEY_DP, style: NumberFormatStyle = "international"): string {
   const d = dec(v).toDecimalPlaces(dp, D.ROUND_HALF_UP);
-  const neg = d.isNegative() && !d.isZero();
+  const neg = d.lt(0);
   const [int, frac] = d.abs().toFixed(dp).split(".");
   return `${neg ? "-" : ""}${groupDigits(int, style)}${frac ? `.${frac}` : ""}`;
 }
@@ -63,6 +63,6 @@ export function formatBDT(v: DecimalInput, opts: { symbol?: boolean; style?: Num
   const { symbol = true, style = "international" } = opts;
   const d = money(v);
   const body = formatNumber(d.abs(), MONEY_DP, style);
-  const sign = d.isNegative() && !d.isZero() ? "-" : "";
+  const sign = d.lt(0) ? "-" : "";
   return symbol ? `${sign}৳ ${body}` : `${sign}${body}`;
 }

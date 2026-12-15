@@ -128,7 +128,7 @@ export default async function DashboardPage() {
                   {d.accountBalances.map((a) => (
                     <li key={a.id} className="flex items-center justify-between px-4 py-2.5 text-sm">
                       <span className="flex items-center gap-2">{a.name}<Badge tone="gray">{a.kind.replace("_", " ").toLowerCase()}</Badge></span>
-                      <span className={`num font-semibold ${dec(a.balance).isNegative() ? "text-red-600" : "text-zinc-900"}`}>{money(a.balance)}</span>
+                      <span className={`num font-semibold ${dec(a.balance).lt(0) ? "text-red-600" : "text-zinc-900"}`}>{money(a.balance)}</span>
                     </li>
                   ))}
                 </ul>

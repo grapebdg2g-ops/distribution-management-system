@@ -11,6 +11,7 @@ export async function freshDb() {
   const tables = await prisma.$queryRaw<{ tablename: string }[]>`
     SELECT tablename FROM pg_tables WHERE schemaname = 'public' AND tablename <> '_prisma_migrations'`;
   await prisma.$executeRawUnsafe(`TRUNCATE ${tables.map((t) => `"${t.tablename}"`).join(", ")} RESTART IDENTITY CASCADE`);
+  for (const seq of ["product_code_seq", "supplier_code_seq", "customer_code_seq"]) await prisma.$executeRawUnsafe(`ALTER SEQUENCE "${seq}" RESTART WITH 1`);
   await runSeed(prisma, {
     adminUsername: "superadmin",
     adminPassword: ADMIN_PASSWORD,
@@ -47,3 +48,22 @@ export async function superAdmin() {
 }
 
 export const meta = { ip: "127.0.0.1", requestId: "test" };
+
+let pn = 0;
+/** Minimal product fixture (category + unit "Piece" unless kg requested). */
+export async function makeProduct(opts: { name?: string; kg?: boolean; minStock?: string } = {}) {
+  pn += 1;
+  const cat = (await prisma.productCategory.findFirst({ where: { name: "Test Category", parentId: null } }))
+    ?? (await prisma.productCategory.create({ data: { name: "Test Category" } }));
+  const unit = await prisma.unit.findUniqueOrThrow({ where: { name: opts.kg ? "Kilogram" : "Piece" } });
+  return prisma.product.create({
+    data: {
+      code: `TP${pn}${Date.now().toString(36)}`, name: opts.name ?? `Test Product ${pn}`, categoryId: cat.id, unitId: unit.id,
+      purchasePrice: "0", wholesalePrice: "0", retailPrice: "0", minStock: opts.minStock ?? "0",
+    },
+  });
+}
+
+export async function mainWarehouse() {
+  return prisma.warehouse.findFirstOrThrow({ where: { isDefault: true } });
+}

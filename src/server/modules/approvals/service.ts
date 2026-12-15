@@ -1,0 +1,115 @@
+import "server-only";
+import { prisma, withTx, Prisma, type Db } from "../../db";
+import { AppError, forbidden, notFound, rule } from "../../errors";
+import { audit } from "../../audit";
+import { can, type AuthContext } from "../../auth/session";
+import { notifyPermitted } from "../notifications/service";
+import type { ApprovalType } from "@/generated/prisma/enums";
+import type { ListQuery } from "../../http/handler";
+
+type Meta = { ip?: string | null; requestId?: string | null };
+
+export const APPROVAL_LABELS: Record<ApprovalType, string> = {
+  BACKDATED_STOCK: "Back-dated stock entry",
+  STOCK_ADJUSTMENT: "Stock adjustment",
+  CREDIT_LIMIT_OVERRIDE: "Credit limit override",
+  NEGATIVE_STOCK: "Negative stock",
+  REVERSAL: "Reversal",
+  JOURNAL_VOUCHER: "Journal voucher",
+  PRICE_BELOW_COST: "Price below cost",
+};
+
+/** Where the approver can open the document. */
+export function approvalLink(entity: string, entityId: string) {
+  switch (entity) {
+    case "Purchase": return `/purchases/${entityId}`;
+    case "PurchaseReturn": return `/purchases/returns/${entityId}`;
+    case "StockAdjustment": return `/stock/adjustments/${entityId}`;
+    default: return "/stock/approvals";
+  }
+}
+
+/** Who may decide a request of this type. Back-dated stock needs an Admin-level approver (decision 7). */
+export function canDecide(auth: AuthContext, type: ApprovalType) {
+  if (!can(auth, "approvals", "APPROVE")) return false;
+  if (type === "BACKDATED_STOCK") return can(auth, "settings", "APPROVE");
+  return true;
+}
+
+/**
+ * Ask for approval (idempotent: an existing PENDING request for the same document is returned).
+ * Runs in its own write so it survives the refusal of the action that needed it.
+ */
+export async function requestApproval(
+  actor: AuthContext,
+  req: { type: ApprovalType; entity: string; entityId: string; reason: string; payload?: Prisma.InputJsonValue },
+  meta: Meta,
+) {
+  const existing = await prisma.approvalRequest.findFirst({ where: { type: req.type, entity: req.entity, entityId: req.entityId, status: "PENDING" } });
+  if (existing) return existing;
+  return withTx(async (tx) => {
+    const created = await tx.approvalRequest.create({
+      data: { type: req.type, entity: req.entity, entityId: req.entityId, reason: req.reason, payload: req.payload ?? Prisma.JsonNull, requestedById: actor.user.id },
+    });
+    await audit(tx, { userId: actor.user.id, action: "REQUEST_APPROVAL", entity: req.entity, entityId: req.entityId, after: { type: req.type, reason: req.reason }, ...meta });
+    await notifyPermitted(tx, "approvals", "APPROVE", {
+      type: "APPROVAL_PENDING",
+      title: `${APPROVAL_LABELS[req.type]} needs approval`,
+      body: req.reason,
+      link: "/stock/approvals",
+    });
+    return created;
+  });
+}
+
+/**
+ * The APPROVED request for this document, if any. It stays APPROVED for the audit trail; it cannot be
+ * reused because a document posts only once (DRAFT → POSTED, and a reversed document never posts again).
+ */
+export async function approvedRequest(db: Db, type: ApprovalType, entity: string, entityId: string) {
+  return db.approvalRequest.findFirst({ where: { type, entity, entityId, status: "APPROVED" }, orderBy: { decidedAt: "desc" } });
+}
+
+export async function listApprovals(q: ListQuery & { status?: string; type?: string }) {
+  const where: Prisma.ApprovalRequestWhereInput = {
+    ...(q.status ? { status: q.status as never } : {}),
+    ...(q.type ? { type: q.type as never } : {}),
+    ...(q.search ? { reason: { contains: q.search, mode: "insensitive" as const } } : {}),
+  };
+  const [rows, total] = await Promise.all([
+    prisma.approvalRequest.findMany({
+      where,
+      include: { requestedBy: { select: { fullName: true } }, decidedBy: { select: { fullName: true } } },
+      orderBy: [{ status: "asc" }, { createdAt: "desc" }],
+      skip: (q.page - 1) * q.pageSize,
+      take: q.pageSize,
+    }),
+    prisma.approvalRequest.count({ where }),
+  ]);
+  return { rows, total };
+}
+
+export async function decideApproval(actor: AuthContext, id: string, decision: "APPROVED" | "REJECTED", note: string | undefined, meta: Meta) {
+  return withTx(async (tx) => {
+    const rows = await tx.$queryRaw<{ id: string }[]>`SELECT "id" FROM "approval_requests" WHERE "id" = ${id} FOR UPDATE`;
+    if (!rows.length) throw notFound("Approval request");
+    const r = await tx.approvalRequest.findUniqueOrThrow({ where: { id } });
+    if (r.status !== "PENDING") throw rule(`This request is already ${r.status.toLowerCase()}`);
+    if (r.requestedById === actor.user.id) throw forbidden("You cannot approve or reject your own request");
+    if (!canDecide(actor, r.type)) throw forbidden(r.type === "BACKDATED_STOCK" ? "Back-dated stock entries need an Admin to approve them" : undefined);
+    if (decision === "REJECTED" && !note?.trim()) throw new AppError("VALIDATION_ERROR", "Give a reason for the rejection", { fieldErrors: { note: ["Required when rejecting"] } });
+    const updated = await tx.approvalRequest.update({
+      where: { id },
+      data: { status: decision, decidedById: actor.user.id, decidedAt: new Date(), decisionNote: note?.trim() || null },
+    });
+    await audit(tx, { userId: actor.user.id, action: decision === "APPROVED" ? "APPROVE" : "REJECT", entity: r.entity, entityId: r.entityId, before: { status: r.status }, after: { status: decision, type: r.type, note }, ...meta });
+    await tx.notification.create({
+      data: {
+        userId: r.requestedById, type: "APPROVAL_DECIDED",
+        title: `${APPROVAL_LABELS[r.type]} ${decision === "APPROVED" ? "approved" : "rejected"}`,
+        body: note?.trim() || r.reason, link: approvalLink(r.entity, r.entityId),
+      },
+    });
+    return updated;
+  });
+}
