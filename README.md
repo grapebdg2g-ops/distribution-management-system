@@ -68,6 +68,7 @@ The browser tests start the app on port 3100 against a fresh `dms_e2e` database.
 
 GitHub Actions (`.github/workflows/ci.yml`) runs on every pull request and every push to `main`. It needs no repository secrets.
 - **verify** job:
+  - migration order: every new migration must sort after the existing ones, and existing migrations must not change (see DEVELOPMENT.md, *Migration naming rule*);
   - typecheck and lint;
   - unit and integration tests on PostgreSQL 16;
   - migrations on an empty database, with a check that they produce exactly `prisma/schema.prisma`;
@@ -125,6 +126,7 @@ This rebuilds every control figure from the immutable journal and stock ledgers:
 | `npm run db:migrate` | Apply pending migrations (`prisma migrate deploy`) |
 | `npm run db:seed` | Seed configuration (idempotent) |
 | `npm run db:verify` | Ledger integrity check |
+| `npm run db:check-migrations` | Check that new migrations sort after the existing ones and that existing migrations are unchanged |
 
 ## Security notes for going live
 

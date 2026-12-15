@@ -3,7 +3,7 @@
 Project: Distribution Management System (wholesale + retail, Bangladesh, BDT)
 
 ## Current status
-**Stage:** Phase 2 (Products, Inventory & Purchasing) — ✅ complete; review rounds 1–4 done, all of the owner's decisions of 15-12-2026 implemented. Pull request open as a **draft**, not merged. **Waiting for the owner's final approval before merging or starting Phase 3.**
+**Stage:** Phase 2 (Products, Inventory & Purchasing) — ✅ complete; review rounds 1–4 done, all of the owner's decisions of 15-12-2026 implemented, plus the migration-order guard. Pull request open as a **draft**, not merged. **Waiting for the owner's final approval before merging or starting Phase 3.**
 
 ## Phases
 | Phase | Scope | Status |
@@ -340,6 +340,51 @@ Tests: 188 / 188 (35 unit + 153 integration, `npm run check`), 21 / 21 e2e.
 
 Tests: 213 / 213 (35 unit + 178 integration, `npm run check`), 21 / 21 e2e. Migrations `20261217000300` and `20261217000400` verified on an empty database (no drift) and applied to the dev database.
 
+## Migration naming rule (applies to every future migration)
+Prisma applies migrations in the **lexicographic order of their folder names**. It never compares them with the clock or with the date they were written. The order of the folder names *is* the order of the database's history.
+
+**Current latest migration: `20261217000400_opening_import_controls`.** Every new migration must be named after it.
+
+**Why this matters now:**
+- The Phase 2 migrations carry timestamps of 16-12-2026 and 17-12-2026, although they were written on 15-12-2026. The names were chosen by hand to keep the sequence, because `prisma migrate dev` cannot be run by the AI agent.
+- They are correct and must stay as they are. Renaming an applied migration makes Prisma treat it as both missing and new on every database that already has it.
+- The danger is the **next** migration. `prisma migrate dev` names a migration from the current clock, so one created before 18-12-2026 gets a timestamp such as `20261215…`. That sorts *before* migrations that already exist.
+- On a fresh database it would then run too early. In a rehearsal, such a migration failed a fresh install with `P3018: column "costAllocation" of relation "purchases" does not exist`.
+- On an upgraded database the same migration runs last, so fresh and upgraded databases would follow different histories.
+
+**Rules:**
+1. Name every new migration `<YYYYMMDDHHMMSS>_<snake_case_description>`, with a timestamp **later than the latest existing migration**, currently `20261217000400`. Example: `20261218000000_sales_invoices`. After that, each new one must be later than the previous one.
+2. If `prisma migrate dev` (or `migrate dev --create-only`) generates an earlier timestamp, **rename the new folder before committing it**. Pick the next free timestamp after the latest existing one, then run `npm run db:check-migrations`.
+3. Every migration needs its own timestamp. Two migrations in one change use consecutive values (`…000000`, `…000100`).
+4. **Never** rename, edit or delete a migration that has been committed. Applied migrations are history. A correction is a new migration.
+5. Hand-written SQL (triggers, constraints, enum values) follows the same naming. After writing a migration, check it with `npx prisma migrate diff --from-config-datasource --to-schema prisma/schema.prisma --exit-code` on a database that has all migrations applied.
+
+**Enforced by CI.** The step *Migration order* in the *verify* job runs `scripts/check-migration-order.ts` (`npm run db:check-migrations`). It compares the change with its base commit: the target branch of a pull request, or the previous commit of a push.
+
+It fails when:
+- a new migration does not sort after the latest existing one;
+- an existing migration was modified, renamed or deleted;
+- a name is malformed;
+- two migrations share a timestamp.
+
+**Local use:**
+- `npm run db:check-migrations` compares the working tree (uncommitted migrations included) with `origin/main`.
+- `npm run db:check-migrations -- <ref>` compares with any other commit.
+
+Unit tests: `tests/unit/migration-order.test.ts`.
+
+## Migration-order guard (15-12-2026): implemented
+- **Owner's question:** why are migrations dated 17-12-2026 on 15-12-2026?
+  - **Answer:** the names were hand-chosen sequence numbers, not clock times.
+  - The current order is correct. It was verified on an empty database and by upgrading a database built from the Phase 1 commit (`74a19b5`, its own migrations and seed): all 8 apply in order, the result equals `schema.prisma`, and `db:verify` passes.
+  - Migration history is **unchanged**: nothing renamed or edited, no commit rewritten.
+- **Added:**
+  - the CI step *Migration order* (checkout now fetches full history so the base commit is available);
+  - `scripts/check-migration-order.ts` and the npm script `db:check-migrations`;
+  - unit tests `tests/unit/migration-order.test.ts` (7);
+  - the naming rule above.
+- **Rehearsed:** a new migration named `20261215150000_…` and an edited existing migration were both refused (exit code 1). The real set passes against `main` (6 new migrations, in order) and against `HEAD`.
+
 ## Fixes found during Phase 1 verification
 - Backup list crashed once a backup existed (Node 22 `fs.Stats` dates are getters and are lost when spread). Fixed; covered by `tests/integration/backup.test.ts` and the E2E backup test.
 - Dialogs had no accessible name, and the navigation landmark label sat on the wrong element. Both fixed.
@@ -389,10 +434,12 @@ Tests: 213 / 213 (35 unit + 178 integration, `npm run check`), 21 / 21 e2e. Migr
 | 15-12-2026 | Third round (owner): repository stays public; future commits use the GitHub no-reply e-mail address; history is not rewritten |
 | 15-12-2026 | Fourth round (owner): negative stock impossible everywhere (no setting, no override, DB constraints); commit author is the GitHub username |
 | 15-12-2026 | Fourth round (owner): every opening import needs independent approval; committed imports and posted party opening balances are frozen by triggers |
+| 15-12-2026 | Migration names are fixed history: never renamed or edited; every new migration must sort after the latest one (currently `20261217000400`), enforced by a CI step |
 | 15-12-2026 | Second review: Inventory protected in two layers (engine allowlist + commit-time DB rule), not only detected by db:verify |
 | 15-12-2026 | Second review: purchases.costAllocation not back-filled for older purchases; recording a guessed basis would falsify the audit trail |
 | 15-12-2026 | Phase 2: spreadsheet libraries `read-excel-file` (read .xlsx) and `papaparse` (CSV) chosen; `exceljs` and `write-excel-file` rejected because of audit advisories. Templates and reports are CSV, which Excel opens directly |
 
 ## Known environment notes
+- `prisma migrate dev` names a new migration from the clock. Until 18-12-2026 that sorts before the existing Phase 2 migrations; rename the folder as the *Migration naming rule* says (CI refuses it otherwise).
 - Prisma refuses `migrate reset` when run by an AI agent. Reset the dev database manually: `DROP SCHEMA public CASCADE; CREATE SCHEMA public;`, then `npx prisma migrate deploy && npm run db:seed`.
 - Playwright: if its bundled browser is missing, set `PW_CHROMIUM_PATH` to an installed Chromium.

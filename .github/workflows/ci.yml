@@ -41,12 +41,24 @@ jobs:
           --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 20
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # the migration-order check compares with the base commit
       - uses: actions/setup-node@v4
         with:
           node-version: ${{ env.NODE_VERSION }}
           cache: npm
       - name: Install dependencies
         run: npm ci
+
+      # Prisma applies migrations in folder-name order. A new migration must sort after every
+      # migration that already exists on the target branch, and existing migrations must not be
+      # changed, renamed or deleted. Pull requests compare with their base commit, pushes with the
+      # previous commit; a manual run checks names only.
+      - name: Migration order
+        env:
+          MIGRATION_BASE_REF: ${{ github.event.pull_request.base.sha || github.event.before || '' }}
+        run: npm run db:check-migrations
+
       - name: Generate Prisma client
         run: npx prisma generate
       - name: Create databases
