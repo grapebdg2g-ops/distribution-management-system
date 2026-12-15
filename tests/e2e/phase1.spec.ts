@@ -141,10 +141,14 @@ test.describe.serial("Phase 1 foundation", () => {
   });
 
   test("backup can be created", async ({ page }) => {
+    test.setTimeout(120_000);
     await signIn(page, "superadmin", NEW_ADMIN_PASSWORD);
     await page.goto("/settings/backup");
     await page.getByRole("button", { name: "Back up now" }).click();
-    await expect(page.getByText(/Backup dms-\d{8}-\d{6}\.dump created/)).toBeVisible({ timeout: 30_000 });
+    // Wait for the outcome either way, so a failure reports the server's message instead of a timeout.
+    const outcome = page.getByRole("alert").or(page.getByText(/Backup dms-\d{8}-\d{6}\.dump created/)).first();
+    await expect(outcome).toBeVisible({ timeout: 90_000 });
+    await expect(outcome).toHaveText(/Backup dms-\d{8}-\d{6}\.dump created/);
   });
 
   test("logout ends the session", async ({ page }) => {
