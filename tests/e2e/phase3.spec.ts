@@ -222,4 +222,36 @@ test.describe.serial("Phase 3 sales", () => {
     await page.goto("/sales/returns");
     await expect(page.getByRole("row", { name: /SR-\d{4}-\d{6}/ })).toContainText("Cash refund");
   });
+  test("order: data-entry drafts, a manager confirms, part of it is invoiced; the rest stays pending", async ({ page }) => {
+    await signIn(page, RINA);
+    await page.goto("/orders/new");
+    await pickCustomer(page, "Rahman Store");
+    await addProduct(page, "Mango", "Mango Juice 250ml");
+    await expect(page.getByText(/on open orders 0/)).toBeVisible();
+    await page.getByLabel("Quantity of Mango Juice 250ml").fill("4");
+    await page.getByLabel("Delivery date").fill("20-12-2026");
+    await page.getByRole("button", { name: "Save as draft" }).click();
+    await expect(page.getByRole("heading", { name: "Draft sales order" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Confirm order" })).toHaveCount(0); // no orders:POST
+
+    await signIn(page, ADMIN);
+    await page.goto("/orders?status=DRAFT");
+    await page.getByRole("link", { name: "Draft" }).first().click();
+    await page.getByRole("button", { name: "Confirm order" }).click();
+    await expect(page.getByRole("heading", { name: /Sales order SO-\d{4}-000001/ })).toBeVisible();
+    await page.getByRole("link", { name: "Make invoice" }).click();
+    await expect(page.getByRole("heading", { name: /New invoice from order SO-/ })).toBeVisible();
+    await expect(page.getByText("pending on order 4")).toBeVisible();
+    await page.getByLabel("Quantity of Mango Juice 250ml").fill("1");
+    await page.getByRole("button", { name: "Save as draft" }).click();
+    await expect(page.getByRole("link", { name: /SO-\d{4}-000001/ })).toBeVisible();
+    await page.getByRole("button", { name: "Post invoice" }).click();
+    await page.getByRole("dialog", { name: "Post invoice" }).getByRole("button", { name: "Post" }).click();
+    await expect(page.getByRole("heading", { name: /Invoice INV-\d{4}-\d{6}/ })).toBeVisible();
+
+    await page.getByRole("link", { name: /SO-\d{4}-000001/ }).click();
+    await expect(page.getByText("partially invoiced")).toBeVisible();
+    await page.goto("/orders/pending");
+    await expect(page.getByRole("row", { name: /SO-\d{4}-000001/ })).toContainText("3 pcs");
+  });
 });

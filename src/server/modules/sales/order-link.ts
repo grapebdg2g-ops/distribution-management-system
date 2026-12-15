@@ -44,5 +44,8 @@ export async function applyOrderInvoicing(tx: Tx, orderId: string, items: { prod
   for (const l of state) await tx.salesOrderItem.update({ where: { id: l.id }, data: { invoicedQty: qtyStr(l.inv) } });
   const any = state.some((l) => l.inv.gt(0));
   const all = state.every((l) => l.inv.gte(l.qty));
+  // A cancelled order stays cancelled when one of its earlier invoices is reversed.
+  const o = await tx.salesOrder.findUniqueOrThrow({ where: { id: orderId }, select: { status: true } });
+  if (o.status === "CANCELLED") return;
   await tx.salesOrder.update({ where: { id: orderId }, data: { status: all ? "INVOICED" : any ? "PARTIALLY_INVOICED" : "CONFIRMED" } });
 }

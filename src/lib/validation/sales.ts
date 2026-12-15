@@ -95,3 +95,17 @@ export const postReturnSchema = z.object({
   useTodayDate: z.boolean().optional().default(false),
   overdrawReason: optionalText(300),
 }).default({ useTodayDate: false, overdrawReason: null });
+
+/** Sales order (plan §1.3). Prices and rate rules as for invoices (decision Q1); nothing is reserved (Q3). */
+export const salesOrderSchema = z.object({
+  date: isoDate,
+  customerId: id("the customer"),
+  channel: z.enum(saleChannels, { error: "Select wholesale or retail" }),
+  salesRepId: optionalId,
+  deliveryDate: z.preprocess((v) => (v === "" ? null : v), isoDate.nullable().optional()),
+  note: optionalText(500),
+  items: z.array(saleItemSchema).min(1, "Add at least one product").max(200),
+}).refine((v) => !v.deliveryDate || v.deliveryDate >= v.date, { message: "Delivery cannot be before the order date", path: ["deliveryDate"] });
+export type SalesOrderInput = z.infer<typeof salesOrderSchema>;
+
+export const orderCancelSchema = z.object({ reason: z.string().trim().min(5, "Give a reason (at least 5 characters)").max(300) });

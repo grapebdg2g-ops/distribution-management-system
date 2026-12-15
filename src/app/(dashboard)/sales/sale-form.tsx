@@ -18,14 +18,22 @@ export type RepOpt = { id: string; code: string; name: string; type: string };
 export type SaleLine = {
   productId: string; code: string; name: string; unit: string; allowDecimal: boolean; stock: string; vatRate: string;
   qty: string; listRate: string; rate: string; discount: string;
+  /** Open-order quantity of this product (orders screen, information only: decision Q3). */
+  pending?: string;
+  /** Invoice from an order: the most that can still be invoiced on this line. */
+  maxQty?: string;
 };
 export type SaleFormValues = {
   date: string; customer: CustomerOpt | null; channel: "WHOLESALE" | "RETAIL"; salesRepId: string; note: string;
   invoiceDiscount: string; deliveryCharge: string; roundOff: string; items: SaleLine[];
+  /** Orders only. */
+  deliveryDate?: string;
+  /** Invoice made from a sales order: customer and products are fixed by the order. */
+  order?: { id: string; orderNo: string } | null;
 };
 export type SaleFormSettings = { vatEnabled: boolean; maxItemDiscountPercent: string; maxInvoiceDiscountPercent: string; roundOffLimit: string; canChangeRate: boolean };
 
-type ProductOpt = { id: string; code: string; name: string; unit: { shortName: string; allowDecimal: boolean }; stock: string; price: string; vatRate: string };
+type ProductOpt = { id: string; code: string; name: string; unit: { shortName: string; allowDecimal: boolean }; stock: string; pending: string; price: string; vatRate: string };
 
 const num = (s: string) => /^\d+(\.\d+)?$/.test(s.trim().replace(/,/g, ""));
 const signed = (s: string) => /^-?\d+(\.\d+)?$/.test(s.trim());
@@ -35,11 +43,13 @@ const signed = (s: string) => /^-?\d+(\.\d+)?$/.test(s.trim());
  * read-only unless the user may change rates (decision Q1); discounts are open to every invoice
  * creator (decision Q8). The server repeats every check; this screen only previews the totals.
  */
-export function SaleForm({ id, initial, reps, settings }: { id?: string; initial: SaleFormValues; reps: RepOpt[]; settings: SaleFormSettings }) {
+export function SaleForm({ id, initial, reps, settings, mode = "invoice" }: { id?: string; initial: SaleFormValues; reps: RepOpt[]; settings: SaleFormSettings; mode?: "invoice" | "order" }) {
   const router = useRouter();
   const [v, setV] = useState<SaleFormValues>(initial);
   const s = useSubmit();
   const walkIn = !!v.customer?.isWalkIn;
+  const isOrder = mode === "order";
+  const fromOrder = !isOrder && !!v.order;
 
   const calc = useMemo(() => {
     const items = v.items.map((i) => ({ qty: num(i.qty) ? i.qty : "0", rate: num(i.rate) ? i.rate : "0", discount: num(i.discount) ? i.discount : "0", vatRate: i.vatRate }));
@@ -64,7 +74,7 @@ export function SaleForm({ id, initial, reps, settings }: { id?: string; initial
         const p = found.get(i.productId);
         if (!p) return i;
         const kept = i.rate !== i.listRate;
-        return { ...i, listRate: p.price, rate: kept ? i.rate : p.price, stock: p.stock };
+        return { ...i, listRate: p.price, rate: kept ? i.rate : p.price, stock: p.stock, pending: p.pending };
       }) }));
     } catch { /* the server re-prices at save anyway */ }
   };
@@ -73,7 +83,17 @@ export function SaleForm({ id, initial, reps, settings }: { id?: string; initial
   const err = (k: string) => s.fieldErrors[k];
 
   const save = () => s.run(async () => {
+    if (isOrder) {
+      const body = {
+        date: v.date, customerId: v.customer?.id ?? "", channel: v.channel, salesRepId: v.salesRepId || null, note: v.note, deliveryDate: v.deliveryDate || null,
+        items: v.items.map((i) => ({ productId: i.productId, qty: i.qty, rate: i.rate === i.listRate ? null : i.rate, discount: i.discount || "0" })),
+      };
+      return id
+        ? api<{ id: string }>(`/api/v1/orders/${id}`, { method: "PATCH", body })
+        : api<{ id: string }>("/api/v1/orders", { body, idempotent: true });
+    }
     const body = {
+      orderId: v.order?.id ?? null,
       date: v.date, customerId: v.customer?.id ?? "", channel: v.channel, salesRepId: v.salesRepId || null, note: v.note,
       invoiceDiscount: v.invoiceDiscount || "0", deliveryCharge: v.deliveryCharge || "0", roundOff: v.roundOff || "0",
       items: v.items.map((i) => ({ productId: i.productId, qty: i.qty, rate: i.rate === i.listRate ? null : i.rate, discount: i.discount || "0" })),
@@ -81,7 +101,7 @@ export function SaleForm({ id, initial, reps, settings }: { id?: string; initial
     return id
       ? api<{ id: string }>(`/api/v1/sales/${id}`, { method: "PATCH", body })
       : api<{ id: string }>("/api/v1/sales", { body, idempotent: true });
-  }, (r) => router.push(`/sales/${r?.id ?? id}`));
+  }, (r) => router.push(`${isOrder ? "/orders" : "/sales"}/${r?.id ?? id}`));
 
   return (
     <form noValidate className="space-y-4" onSubmit={(e) => { e.preventDefault(); void save(); }}>
@@ -89,13 +109,15 @@ export function SaleForm({ id, initial, reps, settings }: { id?: string; initial
       <Card>
         <CardBody className="grid gap-4 sm:grid-cols-4">
           <Field label="Customer" htmlFor="sf-cust" error={err("customerId")} required className="sm:col-span-2">
-            <CustomerPicker id="sf-cust" value={v.customer} onPick={(c) => void reprice({ ...v, customer: c, channel: c.isWalkIn ? "RETAIL" : (c.defaultTier as "WHOLESALE" | "RETAIL") })} />
+            {fromOrder
+              ? <Input id="sf-cust" readOnly value={v.customer ? `${v.customer.name} (${v.customer.code})` : ""} />
+              : <CustomerPicker id="sf-cust" value={v.customer} onPick={(c) => void reprice({ ...v, customer: c, channel: c.isWalkIn ? "RETAIL" : (c.defaultTier as "WHOLESALE" | "RETAIL") })} />}
           </Field>
-          <Field label="Date" htmlFor="sf-date" error={err("date")} required hint="Not earlier than the latest stock movement of these products">
+          <Field label={isOrder ? "Order date" : "Date"} htmlFor="sf-date" error={err("date")} required hint={isOrder ? undefined : "Not earlier than the latest stock movement of these products"}>
             <DateInput id="sf-date" max={todayISO()} value={v.date} onChange={(d) => void reprice({ ...v, date: d })} />
           </Field>
           <Field label="Price list" htmlFor="sf-chan" error={err("channel")} hint={walkIn ? "Walk-in sales use retail prices" : undefined}>
-            <Select id="sf-chan" value={v.channel} disabled={walkIn} onChange={(e) => void reprice({ ...v, channel: e.target.value as "WHOLESALE" | "RETAIL" })}>
+            <Select id="sf-chan" value={v.channel} disabled={walkIn || fromOrder} onChange={(e) => void reprice({ ...v, channel: e.target.value as "WHOLESALE" | "RETAIL" })}>
               <option value="WHOLESALE">Wholesale</option>
               <option value="RETAIL">Retail</option>
             </Select>
@@ -106,16 +128,24 @@ export function SaleForm({ id, initial, reps, settings }: { id?: string; initial
               {reps.map((r) => <option key={r.id} value={r.id}>{r.name} ({r.code})</option>)}
             </Select>
           </Field>
-          {walkIn && <Alert tone="info" className="sm:col-span-2">Walk-in Customer: cash only. The full amount is received when the invoice is posted.</Alert>}
+          {isOrder && (
+            <Field label="Delivery date" htmlFor="sf-deliv-date" error={err("deliveryDate")}>
+              <DateInput id="sf-deliv-date" min={v.date} value={v.deliveryDate ?? ""} onChange={(d) => setV({ ...v, deliveryDate: d })} />
+            </Field>
+          )}
+          {fromOrder && <Alert tone="info" className="sm:col-span-2">From order {v.order!.orderNo}: invoice up to the quantity still pending on each line. Stock is checked when the invoice is posted.</Alert>}
+          {walkIn && !isOrder && <Alert tone="info" className="sm:col-span-2">Walk-in Customer: cash only. The full amount is received when the invoice is posted.</Alert>}
         </CardBody>
       </Card>
 
       <Card>
         <CardHeader title="Products" action={!settings.canChangeRate ? <span className="inline-flex items-center gap-1 text-xs text-zinc-500"><Lock className="h-3 w-3" />Rates follow the price list</span> : undefined} />
         <div className="border-b border-zinc-100 p-3">
-          {v.customer
+          {fromOrder
+            ? <p className="text-sm text-zinc-500">Only the order&apos;s products can be invoiced. Remove a line or lower its quantity to invoice part of the order.</p>
+            : v.customer
             ? <SaleProductPicker customerId={v.customer.id} channel={v.channel} date={v.date} exclude={v.items.map((i) => i.productId)}
-                onPick={(p) => setV({ ...v, items: [...v.items, { productId: p.id, code: p.code, name: p.name, unit: p.unit.shortName, allowDecimal: p.unit.allowDecimal, stock: p.stock, vatRate: p.vatRate, qty: "1", listRate: p.price, rate: p.price, discount: "0" }] })} />
+                onPick={(p) => setV({ ...v, items: [...v.items, { productId: p.id, code: p.code, name: p.name, unit: p.unit.shortName, allowDecimal: p.unit.allowDecimal, stock: p.stock, pending: p.pending, vatRate: p.vatRate, qty: "1", listRate: p.price, rate: p.price, discount: "0" }] })} />
             : <p className="text-sm text-zinc-500">Choose the customer first, so the right prices are used.</p>}
         </div>
         <div className="overflow-x-auto">
@@ -126,12 +156,14 @@ export function SaleForm({ id, initial, reps, settings }: { id?: string; initial
             <tbody className="divide-y divide-zinc-100">
               {v.items.length === 0 && <tr><td colSpan={6} className="px-3 py-6 text-center text-zinc-500">No products yet.</td></tr>}
               {v.items.map((it, i) => {
-                const over = num(it.qty) && Number(it.qty) > Number(it.stock);
+                const over = !isOrder && num(it.qty) && Number(it.qty) > Number(it.stock);
+                const overOrder = it.maxQty !== undefined && num(it.qty) && Number(it.qty) > Number(it.maxQty);
                 return (
                   <tr key={it.productId}>
                     <td className="px-3 py-2">
                       <div className="font-medium text-zinc-900">{it.name}</div>
-                      <div className={`text-xs ${over ? "text-red-600" : "text-zinc-500"}`}>{it.code} · in stock {formatNumber(it.stock, it.allowDecimal ? 3 : 0)} {it.unit}{over ? " · not enough stock" : ""}</div>
+                      <div className={`text-xs ${over ? "text-red-600" : "text-zinc-500"}`}>{it.code} · in stock {formatNumber(it.stock, it.allowDecimal ? 3 : 0)} {it.unit}{isOrder && it.pending !== undefined ? ` · on open orders ${formatNumber(it.pending, it.allowDecimal ? 3 : 0)}` : ""}{over ? " · not enough stock" : ""}</div>
+                      {it.maxQty !== undefined && <div className={`text-xs ${overOrder ? "text-red-600" : "text-zinc-500"}`}>pending on order {formatNumber(it.maxQty, it.allowDecimal ? 3 : 0)}</div>}
                     </td>
                     <td className="px-3 py-2"><div className="flex items-center justify-end gap-1"><Input aria-label={`Quantity of ${it.name}`} className="w-24 text-right" inputMode="decimal" value={it.qty} onChange={(e) => setItem(i, { qty: e.target.value })} /><span className="w-8 text-xs text-zinc-500">{it.unit}</span></div></td>
                     <td className="px-3 py-2 text-right">
@@ -154,19 +186,21 @@ export function SaleForm({ id, initial, reps, settings }: { id?: string; initial
           <CardBody className="space-y-3">
             <Field label="Note" htmlFor="sf-note" error={err("note")}><Textarea id="sf-note" rows={3} value={v.note} onChange={(e) => setV({ ...v, note: e.target.value })} /></Field>
             <p className="text-xs text-zinc-500">
-              A draft has no effect on stock or accounts. At posting the prices are checked again for the posting date, stock is taken out at its average cost, and any line sold below cost needs a second person&apos;s approval.
+              {isOrder ? "An order does not reserve stock and has no effect on the books. Confirm it, then make invoices from it; stock is checked when an invoice is posted." : <>A draft has no effect on stock or accounts. At posting the prices are checked again for the posting date, stock is taken out at its average cost, and any line sold below cost needs a second person&apos;s approval.</>}
             </p>
           </CardBody>
         </Card>
         <Card>
           <CardHeader title="Totals" />
           <CardBody className="space-y-2 text-sm">
-            <Row label="Subtotal" value={calc?.subtotal} />
+            <Row label={isOrder ? "Order total" : "Subtotal"} value={calc?.subtotal} strong={isOrder} />
+            {!isOrder && <>
             <Amount id="sf-idisc" label="Invoice discount" value={v.invoiceDiscount} onChange={(x) => setV({ ...v, invoiceDiscount: x })} error={err("invoiceDiscount")} />
             {settings.vatEnabled && <Row label="VAT" value={calc?.vatAmount} />}
             <Amount id="sf-deliv" label="Delivery charge" value={v.deliveryCharge} onChange={(x) => setV({ ...v, deliveryCharge: x })} error={err("deliveryCharge")} />
             <Amount id="sf-round" label={`Round-off (±${settings.roundOffLimit})`} value={v.roundOff} onChange={(x) => setV({ ...v, roundOff: x })} error={err("roundOff")} />
             <Row label="Grand total" value={calc?.grandTotal} strong />
+            </>}
             {calc?.errors.map((e) => <Alert key={e} tone="warning">{e}</Alert>)}
           </CardBody>
         </Card>

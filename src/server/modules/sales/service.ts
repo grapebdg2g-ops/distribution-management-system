@@ -25,6 +25,7 @@ import { createSalesPayment } from "./payments";
 import { refreshPaymentStatus, saleDues } from "./dues";
 import { applyOrderInvoicing, assertOrderLines } from "./order-link";
 import { notifyLowStock, stockCrossings } from "./low-stock";
+import { pendingByProduct } from "./orders";
 
 type Meta = { ip?: string | null; requestId?: string | null };
 
@@ -70,6 +71,12 @@ async function buildDraft(tx: Tx, actor: AuthContext, v: SaleInput, existing: Ex
   const prices = await resolvePrices(tx, { customerId: v.customerId, channel, date: v.date, productIds: ids });
   const mayChange = await canChangeRate(tx, actor);
   const pool = [...existing];
+  // An invoice made from an order may keep a rate that a user holding sales:APPROVE set on the order (Q1);
+  // posting checks again that the setter still holds that permission.
+  if (v.orderId) {
+    const set = await tx.salesOrderItem.findMany({ where: { orderId: v.orderId, rateSetById: { not: null } }, select: { productId: true, rate: true, rateSetById: true } });
+    pool.push(...set.map((l) => ({ productId: l.productId, rate: l.rate.toString(), rateSetById: l.rateSetById })));
+  }
   const rateChanges: { productId: string; name: string; listRate: string; rate: string }[] = [];
 
   const items = v.items.map((it, i) => {
@@ -599,8 +606,9 @@ export async function saleProductOptions(a: { search?: string; customerId?: stri
     const c = await prisma.customer.findUnique({ where: { id: a.customerId } });
     if (c) prices = await resolvePrices(prisma, { customerId: c.id, channel: channelFor(c, a.channel), date: a.date ?? todayISO(), productIds: products.map((p) => p.id) });
   }
+  const pending = await pendingByProduct(products.map((p) => p.id));
   return products.map((p) => ({
-    id: p.id, code: p.code, name: p.name, unit: p.unit, vatRate: (p.vatRate ?? 0).toString(),
+    id: p.id, code: p.code, name: p.name, unit: p.unit, vatRate: (p.vatRate ?? 0).toString(), pending: qtyStr(pending.get(p.id) ?? 0),
     stock: qtyStr(p.inventory.reduce((x, i) => x.plus(dec(i.qtyOnHand.toString())), new D(0))),
     price: moneyStr(prices.get(p.id)?.price ?? dec((a.channel === "WHOLESALE" ? p.wholesalePrice : p.retailPrice).toString())),
   }));
