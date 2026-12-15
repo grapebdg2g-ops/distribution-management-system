@@ -69,6 +69,9 @@ export function toAppError(err: unknown): AppError {
   if (msg.includes("DMS_UNBALANCED_JOURNAL") || msg.includes("DMS_JOURNAL_HEADER_MISMATCH")) return new AppError("UNBALANCED_JOURNAL", "Journal entry is not balanced");
   if (msg.includes("DMS_FY_CLOSED") || msg.includes("DMS_DATE_OUTSIDE_FY")) return new AppError("PERIOD_CLOSED", "The date is outside an open financial year");
   if (msg.includes("DMS_IMMUTABLE")) return new AppError("CONFLICT", "Posted records cannot be changed or deleted. Use a reversal.");
+  // Other database rules (Phase 3 sales guards, walk-in, below-cost, returns...): show the rule's own text.
+  const dbRule = /DMS_[A-Z_]+: ([^\n"]+)/.exec(msg);
+  if (dbRule) return new AppError("BUSINESS_RULE", dbRule[1].trim().replace(/^./, (c) => c.toUpperCase()));
   if (msg.includes("fy_no_overlap")) return new AppError("CONFLICT", "Financial years cannot overlap");
   if (e?.code === "P2002") {
     const fields = (e.meta?.target as string[] | undefined) ?? e.meta?.driverAdapterError?.cause?.constraint?.fields ?? [];

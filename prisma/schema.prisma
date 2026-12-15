@@ -945,52 +945,56 @@ model SalesOrderItem {
   qty         Decimal    @db.Decimal(18, 3)
   invoicedQty Decimal    @default(0) @db.Decimal(18, 3)
   rate        Decimal    @db.Decimal(18, 2)
+  listRate    Decimal    @db.Decimal(18, 2) // resolved tier/special price; rate ≠ listRate needs rateSetById
+  rateSetById String? // user (holding sales:APPROVE) who changed the rate (decision Q1)
   discount    Decimal    @default(0) @db.Decimal(18, 2)
 
   @@map("sales_order_items")
 }
 
 model Sale {
-  id                 String               @id @default(cuid())
-  invoiceNo          String               @unique
-  date               DateTime             @db.Date
-  channel            SaleChannel
-  customerId         String
-  customer           Customer             @relation(fields: [customerId], references: [id])
-  warehouseId        String
-  warehouse          Warehouse            @relation(fields: [warehouseId], references: [id])
-  orderId            String?
-  order              SalesOrder?          @relation(fields: [orderId], references: [id])
-  salesRepId         String?
-  salesRep           SalesRepresentative? @relation(fields: [salesRepId], references: [id])
-  subtotal           Decimal              @db.Decimal(18, 2) // Σ line totals (after item discount)
-  invoiceDiscount    Decimal              @default(0) @db.Decimal(18, 2)
-  vatAmount          Decimal              @default(0) @db.Decimal(18, 2)
-  deliveryCharge     Decimal              @default(0) @db.Decimal(18, 2)
-  roundOff           Decimal              @default(0) @db.Decimal(18, 2)
-  grandTotal         Decimal              @db.Decimal(18, 2)
-  costTotal          Decimal              @default(0) @db.Decimal(18, 2) // COGS snapshot
-  paidAtSale         Decimal              @default(0) @db.Decimal(18, 2) // paid at posting → Cash / Credit / Due classification
-  paymentStatus      PaymentStatus        @default(UNPAID)
-  status             DocStatus            @default(DRAFT)
-  deliveryStatus     DeliveryStatus       @default(PENDING) // warehouse delivery model
-  deliveredAt        DateTime?
-  deliveredById      String?
-  creditOverride     Boolean              @default(false) // credit-limit breach approved
-  creditApprovedById String?
-  note               String?
-  createdById        String
-  postedById         String?
-  postedAt           DateTime?
-  journalEntryId     String?              @unique
-  journalEntry       JournalEntry?        @relation(fields: [journalEntryId], references: [id])
-  createdAt          DateTime             @default(now())
-  updatedAt          DateTime             @updatedAt
+  id                  String               @id @default(cuid())
+  invoiceNo           String               @unique
+  date                DateTime             @db.Date
+  channel             SaleChannel
+  customerId          String
+  customer            Customer             @relation(fields: [customerId], references: [id])
+  warehouseId         String
+  warehouse           Warehouse            @relation(fields: [warehouseId], references: [id])
+  orderId             String?
+  order               SalesOrder?          @relation(fields: [orderId], references: [id])
+  salesRepId          String?
+  salesRep            SalesRepresentative? @relation(fields: [salesRepId], references: [id])
+  subtotal            Decimal              @db.Decimal(18, 2) // Σ line totals (after item discount)
+  invoiceDiscount     Decimal              @default(0) @db.Decimal(18, 2)
+  vatAmount           Decimal              @default(0) @db.Decimal(18, 2)
+  deliveryCharge      Decimal              @default(0) @db.Decimal(18, 2)
+  roundOff            Decimal              @default(0) @db.Decimal(18, 2)
+  grandTotal          Decimal              @db.Decimal(18, 2)
+  costTotal           Decimal              @default(0) @db.Decimal(18, 2) // COGS snapshot
+  paidAtSale          Decimal              @default(0) @db.Decimal(18, 2) // paid at posting → Cash / Credit / Due classification
+  paymentStatus       PaymentStatus        @default(UNPAID)
+  status              DocStatus            @default(DRAFT)
+  deliveryStatus      DeliveryStatus       @default(PENDING) // warehouse delivery model
+  deliveredAt         DateTime?
+  deliveredById       String?
+  creditOverride      Boolean              @default(false) // credit-limit breach approved
+  creditApprovedById  String?
+  belowCostApprovalId String? // approved PRICE_BELOW_COST request the posting relied on (decision Q1)
+  note                String?
+  createdById         String
+  postedById          String?
+  postedAt            DateTime?
+  journalEntryId      String?              @unique
+  journalEntry        JournalEntry?        @relation(fields: [journalEntryId], references: [id])
+  createdAt           DateTime             @default(now())
+  updatedAt           DateTime             @updatedAt
 
-  items       SaleItem[]
-  returns     SalesReturn[]
-  allocations SalesPaymentAllocation[]
-  commissions Commission[]
+  paymentAtSale SalesPayment?            @relation("PaymentAtSale")
+  items         SaleItem[]
+  returns       SalesReturn[]
+  allocations   SalesPaymentAllocation[]
+  commissions   Commission[]
 
   @@index([date, channel])
   @@index([customerId, date])
@@ -999,19 +1003,21 @@ model Sale {
 }
 
 model SaleItem {
-  id        String  @id @default(cuid())
-  saleId    String
-  sale      Sale    @relation(fields: [saleId], references: [id], onDelete: Cascade)
-  productId String
-  product   Product @relation(fields: [productId], references: [id])
-  qty       Decimal @db.Decimal(18, 3)
-  rate      Decimal @db.Decimal(18, 2) // price actually charged
-  listRate  Decimal @db.Decimal(18, 2) // tier/special price at time of sale
-  discount  Decimal @default(0) @db.Decimal(18, 2)
-  vatRate   Decimal @default(0) @db.Decimal(5, 2)
-  vatAmount Decimal @default(0) @db.Decimal(18, 2)
-  lineTotal Decimal @db.Decimal(18, 2)
-  unitCost  Decimal @default(0) @db.Decimal(18, 4) // WAC at posting → COGS
+  id                   String  @id @default(cuid())
+  saleId               String
+  sale                 Sale    @relation(fields: [saleId], references: [id], onDelete: Cascade)
+  productId            String
+  product              Product @relation(fields: [productId], references: [id])
+  qty                  Decimal @db.Decimal(18, 3)
+  rate                 Decimal @db.Decimal(18, 2) // price actually charged
+  listRate             Decimal @db.Decimal(18, 2) // tier/special price at time of sale
+  discount             Decimal @default(0) @db.Decimal(18, 2)
+  invoiceDiscountShare Decimal @default(0) @db.Decimal(18, 2) // this line's share of the invoice discount
+  rateSetById          String? // user (holding sales:APPROVE) who changed the rate (decision Q1)
+  vatRate              Decimal @default(0) @db.Decimal(5, 2)
+  vatAmount            Decimal @default(0) @db.Decimal(18, 2)
+  lineTotal            Decimal @db.Decimal(18, 2) // qty × rate − discount (before invoice discount and VAT)
+  unitCost             Decimal @default(0) @db.Decimal(18, 4) // WAC at posting → COGS
 
   returnItems SalesReturnItem[]
 
@@ -1030,6 +1036,8 @@ model SalesPayment {
   amount           Decimal              @db.Decimal(18, 2)
   collectedByRepId String?
   collectedByRep   SalesRepresentative? @relation(fields: [collectedByRepId], references: [id])
+  atSaleId         String?              @unique // set when this is an invoice's payment at sale
+  atSale           Sale?                @relation("PaymentAtSale", fields: [atSaleId], references: [id], onDelete: Restrict)
   reference        String?
   note             String?
   status           JournalStatus        @default(POSTED)
