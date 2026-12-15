@@ -77,6 +77,8 @@ export const allocateCreditSchema = z.object({
 export const collectionReverseSchema = z.object({
   date: isoDate,
   reason: z.string().trim().min(5, "Give a reason (at least 5 characters)").max(300),
+  /** Taking the money back out may overdraw the account: allowed only by policy + permission. */
+  overdrawReason: optionalText(300),
 });
 
 export const salesReturnSchema = z.object({

@@ -16,6 +16,8 @@ import { PrintButton } from "../../purchases/purchase-actions";
 import { CustomerDialog } from "../customer-dialog";
 import { toFormValues } from "../form-values";
 import { RemoveSpecialPrice, SpecialPriceDialog } from "./special-prices";
+import { customerCollectionState } from "@/server/modules/sales/collections";
+import { ApplyCreditButton } from "../../sales/collections/collection-form";
 
 export const metadata = { title: "Customer" };
 
@@ -34,7 +36,7 @@ export default async function CustomerPage({ params, searchParams }: { params: P
   const to = sp.to && isValidISODate(sp.to) ? sp.to : undefined;
   const ledger = await customerLedger(id, from, to).catch((e) => { if (e instanceof AppError && e.code === "NOT_FOUND") notFound(); throw e; });
   const c = ledger.customer;
-  const [prices, open] = await Promise.all([listSpecialPrices(id), openInvoices(id)]);
+  const [prices, open, collState] = await Promise.all([listSpecialPrices(id), openInvoices(id), customerCollectionState(id)]);
   const canEdit = can(auth, "customers", "EDIT");
   const bal = Number(c.balance);
   const qs = new URLSearchParams(Object.entries({ from, to }).filter(([, v]) => v) as [string, string][]).toString();
@@ -47,6 +49,7 @@ export default async function CustomerPage({ params, searchParams }: { params: P
           {canEdit && <CustomerDialog label="Edit" customer={toFormValues(c)} isWalkIn={c.isWalkIn} />}
           {can(auth, "sales", "CREATE") && c.status === "ACTIVE" && <Link href={`/sales/new?customerId=${c.id}`} className="inline-flex h-10 items-center rounded-lg border border-zinc-300 bg-white px-4 text-sm font-medium text-zinc-700 hover:bg-zinc-50">New invoice</Link>}
           {can(auth, "sales", "POST") && !c.isWalkIn && c.status === "ACTIVE" && <Link href={`/sales/collections/new?customerId=${c.id}`} className="inline-flex h-10 items-center rounded-lg border border-zinc-300 bg-white px-4 text-sm font-medium text-zinc-700 hover:bg-zinc-50">Record collection</Link>}
+          {can(auth, "sales", "POST") && Number(collState.credit) > 0 && collState.open.length > 0 && <ApplyCreditButton customerId={c.id} credit={collState.credit} />}
           {can(auth, "customers", "EXPORT") && <a href={`/api/v1/customers/${c.id}/ledger/export?${qs}`} className="inline-flex h-10 items-center gap-2 rounded-lg border border-zinc-300 bg-white px-4 text-sm font-medium text-zinc-700 hover:bg-zinc-50"><Download className="h-4 w-4" />CSV</a>}
           {can(auth, "customers", "PRINT") && <PrintButton />}
         </div>}

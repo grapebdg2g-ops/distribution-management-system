@@ -169,4 +169,37 @@ test.describe.serial("Phase 3 sales", () => {
     await expect(page.getByText(/Delivered by Super Administrator/)).toBeVisible();
     await expect(page.getByRole("button", { name: "Delivery" })).toHaveCount(0);
   });
+
+  test("collection pays the open invoice; the overpayment is kept as credit; a reversal makes it due again", async ({ page }) => {
+    await signIn(page, SALMA);
+    await page.goto("/sales/collections/new");
+    await pickCustomer(page, "Rahman Store");
+    await expect(page.getByText(/due ৳ 130.00 of ৳ 230.00/)).toBeVisible();
+    await page.getByLabel("Amount (৳)").fill("200");
+    await page.getByLabel("Reference").fill("bKash TX-991");
+    await page.getByRole("button", { name: "Record collection" }).click();
+    await expect(page.getByRole("heading", { name: /Money receipt MR-\d{4}-\d{6}/ })).toBeVisible();
+    await expect(page.getByText("Held as credit")).toBeVisible();
+    await expect(page.getByRole("row", { name: /INV-\d{4}-000001/ })).toContainText("130.00");
+
+    // the same collection again is flagged as a likely duplicate
+    await page.goto("/sales/collections/new");
+    await pickCustomer(page, "Rahman Store");
+    await page.getByLabel("Amount (৳)").fill("200");
+    await page.getByLabel("Reference").fill("bKash TX-991");
+    await page.getByRole("button", { name: "Record collection" }).click();
+    await expect(page.getByText(/already recorded/)).toBeVisible();
+    await page.getByRole("button", { name: "Cancel" }).click();
+
+    await signIn(page, ADMIN);
+    await page.goto("/sales/collections?atSale=0");
+    await page.getByRole("link", { name: /MR-/ }).first().click();
+    await page.getByRole("button", { name: "Reverse" }).click();
+    const dlg = page.getByRole("dialog", { name: "Reverse collection" });
+    await dlg.getByLabel("Reason").fill("Entered against the wrong customer");
+    await dlg.getByRole("button", { name: "Reverse" }).click();
+    await expect(page.getByText("reversed", { exact: true })).toBeVisible();
+    await page.goto("/customers/dues");
+    await expect(page.getByRole("row", { name: /Rahman Store/ })).toContainText("310.00"); // 130 + the 180 invoice, both due again
+  });
 });
