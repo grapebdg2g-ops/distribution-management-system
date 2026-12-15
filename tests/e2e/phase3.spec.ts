@@ -202,4 +202,24 @@ test.describe.serial("Phase 3 sales", () => {
     await page.goto("/customers/dues");
     await expect(page.getByRole("row", { name: /Rahman Store/ })).toContainText("310.00"); // 130 + the 180 invoice, both due again
   });
+  test("Walk-in return is refunded in cash, never credited; goods go back into stock", async ({ page }) => {
+    await signIn(page, ADMIN);
+    await page.goto("/sales");
+    await page.getByRole("link", { name: /INV-\d{4}-000003/ }).click();
+    await page.getByRole("link", { name: "Return goods" }).click();
+    await expect(page.getByRole("heading", { name: /Return goods from INV-\d{4}-000003/ })).toBeVisible();
+    const settlement = page.getByLabel(/^Settlement/);
+    await expect(settlement.locator("option", { hasText: "Credit on customer account" })).toHaveCount(0);
+    await page.getByLabel("Return quantity of Mango Juice 250ml").fill("1");
+    await page.getByLabel("Reason").fill("Seal broken, customer brought it back");
+    await page.getByRole("button", { name: "Save return as draft" }).click();
+    await expect(page.getByRole("heading", { name: "Draft sales return" })).toBeVisible();
+    await page.getByRole("button", { name: "Post return" }).click();
+    await expect(page.getByRole("heading", { name: /Sales return SR-\d{4}-\d{6}/ })).toBeVisible();
+    await expect(page.getByText(/Refund paid from/)).toBeVisible();
+    await expect(page.getByText("৳ 25.00")).toBeVisible();
+
+    await page.goto("/sales/returns");
+    await expect(page.getByRole("row", { name: /SR-\d{4}-\d{6}/ })).toContainText("Cash refund");
+  });
 });

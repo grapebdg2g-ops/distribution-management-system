@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { Pencil, Receipt, Wallet } from "lucide-react";
+import { Pencil, Receipt, Undo2, Wallet } from "lucide-react";
 import { pageAccess } from "@/server/auth/current";
 import { can } from "@/server/auth/session";
 import { getSale, isDraftNo } from "@/server/modules/sales/service";
@@ -53,6 +53,7 @@ export default async function SalePage({ params }: { params: Promise<{ id: strin
           {draft && !pending.length && mayRequest && s.credit?.exceeded && !approvedTypes.has("CREDIT_LIMIT_OVERRIDE") && <RequestApprovalDialog id={id} type="CREDIT_LIMIT_OVERRIDE" label="Request credit override" />}
           {draft && !pending.length && can(auth, "sales", "POST") && <PostSaleDialog id={id} grandTotal={formatNumber(s.grandTotal.toString(), 2)} accounts={accounts} walkIn={s.customer.isWalkIn} />}
           {posted && !s.customer.isWalkIn && s.due && Number(s.due.due) > 0 && can(auth, "sales", "POST") && <Link href={`/sales/collections/new?customerId=${s.customerId}&saleId=${id}`} className={btn}><Wallet className="h-4 w-4" />Collect</Link>}
+          {posted && s.vatAmount.isZero() && can(auth, "sales", "CREATE") && <Link href={`/sales/returns/new?saleId=${id}`} className={btn}><Undo2 className="h-4 w-4" />Return goods</Link>}
           {posted && can(auth, "sales", "EDIT") && <DeliveryDialog id={id} current={s.deliveryStatus} />}
           {posted && can(auth, "sales", "APPROVE") && <ReverseDialog path={`/api/v1/sales/${id}/reverse`} what="invoice" note="Only possible while no return, later collection or later stock movement depends on it. A payment taken at sale is refunded from the same account." />}
           {!draft && <Link href={`/sales/${id}/receipt`} className={btn}><Receipt className="h-4 w-4" />80 mm receipt</Link>}
