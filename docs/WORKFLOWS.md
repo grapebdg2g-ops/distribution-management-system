@@ -43,7 +43,7 @@ inserts header + lines; the deferred DB trigger re-checks balance at commit.
 | Cash paid at sale | Money account | AR *(customer)* *(collection record, same tx — so even cash sales appear in the customer ledger and the cashbook)* |
 | **Customer collection** | Money account (or SR Receivable *(rep)* if collected by SR/DSR in the field) | AR *(customer)* |
 | SR/DSR deposits field cash | Money account | SR Receivable *(rep)* |
-| **Sales return** | Sales Returns · VAT Output (reversed share) | AR *(customer)* or Money account (refund) |
+| **Sales return** | Sales Returns · VAT Output (reversed share) | AR *(customer)* or Money account (refund). **Walk-in Customer (Q9):** always refunded through a money account (cash, bank or mobile banking) under the overdraw policy; never credited to the walk-in AR, so it never holds an advance or credit balance |
 |  | Inventory at original unit cost (or Damaged write-off if not restockable) | COGS |
 | **Stock adjustment / damage / count loss** | Stock Loss / Damaged Stock expense | Inventory (at WAC) |
 | Stock gain / found | Inventory | Stock Loss (gain reduces the loss account) |
@@ -187,8 +187,16 @@ Payment status UNPAID / PARTIAL / PAID is derived: grandTotal − live payments 
 1. customer special price (customer_product_prices, valid on date)   → if exists
 2. else tier price:  channel WHOLESALE → product.wholesalePrice
                      channel RETAIL    → product.retailPrice
-3. user may edit rate only with sales.EDIT_PRICE (a sub-permission); selling below cost needs APPROVE
+3. rate changes (Q1, 15-12-2026): only a user holding sales:APPROVE may change a line's rate away
+   from the resolved price; the line records who set it (rateSetById). Everyone else uses the resolved rate.
+4. below cost (Q1/Q8): if a line's NET unit price (rate − item discount share − invoice discount share)
+   is below the product's current WAC, posting needs an independent PRICE_BELOW_COST approval
+   (decider ≠ requester, creator, poster), for every user including Admin and Super Admin.
 ```
+At posting, prices are resolved again: lines that kept the resolved price take today's price, and the
+user is shown the new total before posting; authorised changed rates are kept. The setting
+`pricing.allowPriceEdit` can switch rate changes off for everyone; nothing can switch the below-cost
+approval off.
 Channel defaults from the customer (`WHOLESALE` dealer, `RETAIL` retailer, `BOTH` → user chooses).
 
 ### 5.2 Invoice calculation (all Decimal, half-up to 2 dp per step)
@@ -200,7 +208,18 @@ subtotal     = Σ lineNet
 grandTotal   = subtotal − invoiceDiscount + Σ lineVAT + deliveryCharge ± roundOff
 due          = grandTotal − paidNow
 ```
-Invoice discount is apportioned to lines for VAT and return-value purposes.
+Invoice discount is apportioned to lines (stored per line as `invoiceDiscountShare`) for VAT, the
+below-cost check and return values.
+
+- **Discounts (Q8):** anyone with `sales:CREATE`/`sales:EDIT` may give item and invoice discounts, within
+  the `discount.max*Percent` settings. Discounts count in the net unit price, so they can never avoid the
+  below-cost approval.
+- **Round-off (Q5/Q10):** |roundOff| ≤ `sales.roundOffLimit` (default ৳1.00, range ৳0.00–৳10.00; the
+  database refuses more than ৳10). The setting can be changed only by a user whose role is Admin or Super
+  Admin and who holds `settings:APPROVE`; the change is audited.
+- **Walk-in Customer (Q6):** cash only: credit limit ৳0, the grand total must be paid in full at posting,
+  no credit override; the walk-in customer cannot be made a credit customer or deactivated, and takes no
+  collections (Q9).
 
 ### 5.3 Flow
 ```

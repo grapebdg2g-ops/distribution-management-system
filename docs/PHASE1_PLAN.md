@@ -68,3 +68,18 @@ The open questions of the design stage were answered by the owner. These decisio
 | 12 | Roles | Super Admin, Admin, Accountant, Manager, Sales Manager, Sales Representative, Data Entry Operator. | seed |
 | 13 | Import | Excel/CSV import with validation, duplicate detection, preview and error report for products, categories, customers, suppliers, opening stock and customer/supplier/cash & bank opening balances; every opening import needs an independent second-person approval (15-12-2026). | `import_jobs`, per module in Phases 2–4 |
 | 14 | Locale | BDT ৳, English, DD-MM-YYYY, Asia/Dhaka, single warehouse. | settings |
+
+**Phase 3 decisions (owner, 15-12-2026; full text in docs/PHASE3_PLAN.md §7):**
+
+| # | Topic | Decision |
+|---|---|---|
+| Q1 | Selling rates | Only `sales:APPROVE` may change a rate from the resolved price. Any net price below current WAC needs an independent `PRICE_BELOW_COST` approval for every user; maker ≠ checker. |
+| Q2 | SR/DSR | Minimal list in Phase 3 (name, type, mobile, active), referenced by orders, invoices and collections. Commission, targets, SR receivables and field cash: Phase 5. |
+| Q3 | Orders | No stock reservation; stock on hand and pending order qty are shown; stock is checked when the invoice posts. |
+| Q4 | Returns | Only against a posted invoice; qty, net credited price and original cost are validated against the invoice and earlier returns. |
+| Q5 | Round-off | Default ±৳1.00, configurable ৳0.00–৳10.00. |
+| Q6 | Walk-in Customer | Cash only, credit limit ৳0, paid in full at posting; cannot become a credit customer or be deactivated. |
+| Q7 | Receipt | 80 mm thermal receipt through browser print CSS (no 58 mm). |
+| Q8 | Discounts | `sales:CREATE`/`EDIT` may give item and invoice discounts; they count in the net price for the below-WAC check. |
+| Q9 | Walk-in returns | Always refunded through a money account under the overdraw policy; never credited to the customer; no walk-in collections. |
+| Q10 | Round-off setting | Changed only by Admin or Super Admin role holding `settings:APPROVE` (not custom roles); audited; 0–10, default 1.00. |

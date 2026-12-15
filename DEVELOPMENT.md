@@ -3,7 +3,7 @@
 Project: Distribution Management System (wholesale + retail, Bangladesh, BDT)
 
 ## Current status
-**Stage:** Phase 2 (Products, Inventory & Purchasing) — ✅ complete; review rounds 1–4 done, all of the owner's decisions of 15-12-2026 implemented, plus the migration-order guard. Pull request open as a **draft**, not merged. **Waiting for the owner's final approval before merging or starting Phase 3.**
+**Stage:** Phase 2 merged into `main` (merge commit `babd16f`, 15-12-2026). **Phase 3 (Sales, Customers & Orders) in progress** on branch `phase-3` under the approved plan docs/PHASE3_PLAN.md (decisions Q1–Q10). Delivered through a draft pull request; not to be merged without the owner's approval. Phase 4 not started.
 
 ## Phases
 | Phase | Scope | Status |
@@ -406,6 +406,9 @@ Unit tests: `tests/unit/migration-order.test.ts`.
 - Purchases posted before 15-12-2026 (second review) have no recorded landed-cost basis; they show "not recorded".
 - Phase 4: the voucher screens must not offer the Inventory account (already refused by the engine and the database), plus the other controls in WORKFLOWS §2.6.
 - The E2E suite must run as a whole (Phase 2 tests use users and passwords created by Phase 1 tests).
+
+## Phase 3 — in progress (started 15-12-2026)
+Scope and decisions: docs/PHASE3_PLAN.md. Progress is recorded here step by step.
 
 ## Decisions log
 | Date | Decision |
