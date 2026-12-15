@@ -12,7 +12,8 @@ import { SearchBox, FilterSelect } from "@/components/ui/filters";
 import { Badge } from "@/components/ui/badge";
 import { ConfirmAction } from "@/components/forms/confirm-action";
 import { formatBDT } from "@/lib/money";
-import { CustomerDialog, toFormValues } from "./customer-dialog";
+import { CustomerDialog } from "./customer-dialog";
+import { toFormValues } from "./form-values";
 
 export const metadata = { title: "Customers" };
 

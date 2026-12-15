@@ -7,7 +7,8 @@ import type { AuthContext } from "../../auth/session";
 import type { ListQuery } from "../../http/handler";
 import { customerSchema, specialPriceSchema, walkInSchema } from "@/lib/validation/customers";
 import { nextCode } from "../catalog/service";
-import { saleDues, ageBucket } from "../sales/dues";
+import { saleDues } from "../sales/dues";
+import { ageBucket } from "@/lib/sales-calc";
 import { dec, moneyStr, sum } from "@/lib/money";
 import { todayISO } from "@/lib/dates";
 

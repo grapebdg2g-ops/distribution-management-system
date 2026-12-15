@@ -82,3 +82,29 @@ export async function fundAccount(moneyAccountId: string, amount: string, date =
     lines: [{ account: { id: acc.coaId }, debit: amount }, { account: { key: "OPENING_EQUITY" }, credit: amount }],
   }));
 }
+
+/** Receive stock through a posted purchase (so it carries a real WAC and journal). */
+export async function receiveStock(productId: string, qty: string, rate: string, date = "2026-12-01") {
+  const { createPurchase, postPurchase } = await import("@/server/modules/purchases/service");
+  const supplier = (await prisma.supplier.findFirst({ where: { code: "TSUP" } }))
+    ?? (await prisma.supplier.create({ data: { code: "TSUP", companyName: "Test Supplier", mobile: "01700000000" } }));
+  const { auth } = await superAdmin();
+  const p = await createPurchase(auth, { date, supplierId: supplier.id, items: [{ productId, qty, rate }], costs: [] }, meta);
+  await postPurchase(auth, p.id, {}, meta);
+}
+
+/** Product with selling prices. */
+export async function makeSellable(opts: { name?: string; wholesale: string; retail: string; minStock?: string; kg?: boolean }) {
+  const p = await makeProduct({ name: opts.name, minStock: opts.minStock, kg: opts.kg });
+  return prisma.product.update({ where: { id: p.id }, data: { wholesalePrice: opts.wholesale, retailPrice: opts.retail } });
+}
+
+/** A custom (non-system) role holding the given permissions, and a user in it. */
+export async function userWithCustomRole(code: string, perms: [string, string][]) {
+  const role = await prisma.role.create({ data: { code, name: code } });
+  for (const [module, action] of perms) {
+    const p = await prisma.permission.findFirstOrThrow({ where: { module, action: action as never } });
+    await prisma.rolePermission.create({ data: { roleId: role.id, permissionId: p.id } });
+  }
+  return userWithRole(code);
+}

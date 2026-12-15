@@ -2,6 +2,8 @@
  * Typed registry of configurable settings stored in `system_settings`.
  * Values are validated with Zod on write; defaults apply when no row exists.
  * `sensitive` settings additionally require the settings:APPROVE permission.
+ * `adminOnly` settings also require the user's role to be Admin or Super Admin (owner's decision Q10):
+ * a custom role holding settings:APPROVE cannot change them.
  */
 import { z } from "zod";
 
@@ -24,6 +26,7 @@ interface SettingDef<T extends z.ZodTypeAny = z.ZodTypeAny> {
   schema: T;
   default: z.infer<T>;
   sensitive?: boolean;
+  adminOnly?: boolean;
   input: "boolean" | "text" | "number" | "select";
   options?: { value: string; label: string }[];
 }
@@ -51,10 +54,8 @@ export const SETTINGS = {
     group: "BUSINESS", section: "Wholesale & Retail Pricing", label: "Allow editing the selling price on invoices", input: "boolean",
     schema: z.boolean(), default: true,
   }),
-  "pricing.belowCostRequiresApproval": def({
-    group: "BUSINESS", section: "Wholesale & Retail Pricing", label: "Selling below cost requires approval", input: "boolean",
-    schema: z.boolean(), default: true, sensitive: true,
-  }),
+  // "pricing.belowCostRequiresApproval" was removed on 15-12-2026: selling below current WAC always needs an
+  // independent PRICE_BELOW_COST approval, for every user (owner's decision Q1). A stored value is ignored.
   "pricing.specialDealerPricing": def({
     group: "BUSINESS", section: "Wholesale & Retail Pricing", label: "Enable special per-dealer prices", input: "boolean",
     schema: z.boolean(), default: true,
@@ -105,6 +106,15 @@ export const SETTINGS = {
   "discount.maxInvoiceDiscountPercent": def({
     group: "BUSINESS", section: "Discounts", label: "Maximum invoice discount (%)", input: "number",
     schema: decimalStr(100), default: "100",
+  }),
+
+  // ---------------- Sales ----------------
+  "sales.roundOffLimit": def({
+    group: "BUSINESS", section: "Sales", label: "Maximum invoice round-off (৳, plus or minus)", input: "number",
+    help: "Between ৳0.00 and ৳10.00. Only an Admin or Super Admin can change it; every change is audited.",
+    schema: z.string().trim().regex(/^\d{1,2}(\.\d{1,2})?$/, "Enter an amount with up to 2 decimals").refine((v) => Number(v) <= 10, "Must be between 0.00 and 10.00")
+      .transform((v) => { const [i, f = ""] = v.split("."); return `${Number(i)}.${(f + "00").slice(0, 2)}`; }),
+    default: "1.00", sensitive: true, adminOnly: true,
   }),
 
   // ---------------- Stock ----------------

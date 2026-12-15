@@ -79,6 +79,29 @@ async function productInfo(db: Db, ids: string[]): Promise<Map<string, ProductIn
 }
 
 /** Lock (creating if needed) the inventory rows of these products, in id order to avoid deadlocks. */
+/**
+ * Value and unit cost of taking `out` units out of stock at WAC, exactly as posting does it: qty × avg
+ * rounded to paisa, or everything that is left when the stock goes to zero (no rounding residue).
+ * Used by posting and by previews (e.g. the below-cost check on a draft) so both give the same figure.
+ */
+export function outCost(out: Dec, s: { qty: Dec; avg: Dec; value: Dec }) {
+  const value = s.qty.minus(out).isZero() ? s.value : money(out.times(s.avg));
+  return { value, unitCost: out.gt(0) ? cost(value.div(out)) : s.avg };
+}
+
+/** Quantity, WAC and movement value per product (no locks): for previews of a stock-out. */
+export async function stockState(db: Db, warehouseId: string, productIds: string[]) {
+  const ids = [...new Set(productIds)];
+  const [rows, values] = await Promise.all([
+    db.inventory.findMany({ where: { warehouseId, productId: { in: ids } } }),
+    db.$queryRaw<{ productId: string; value: string }[]>`
+      SELECT "productId", COALESCE(SUM("totalCost"), 0)::text AS value FROM "stock_movements"
+      WHERE "warehouseId" = ${warehouseId} AND "productId" = ANY(${ids}::text[]) GROUP BY "productId"`,
+  ]);
+  const valueBy = new Map(values.map((v) => [v.productId, dec(v.value)]));
+  return new Map(rows.map((r) => [r.productId, { qty: dec(r.qtyOnHand.toString()), avg: dec(r.avgCost.toString()), value: valueBy.get(r.productId) ?? new D(0) }]));
+}
+
 async function lockInventory(tx: Tx, warehouseId: string, productIds: string[]) {
   const ids = [...new Set(productIds)].sort();
   for (const id of ids) {
@@ -138,13 +161,11 @@ export async function planStock(tx: Tx, input: StockInput): Promise<StockPlan> {
         });
       }
       let outValue: Dec;
-      if (newQty.isZero()) {
-        outValue = s.value; // take everything that is left: no rounding residue
-      } else if (l.value !== undefined && l.value !== null) {
+      if (l.value !== undefined && l.value !== null && !newQty.isZero()) {
         outValue = money(dec(l.value));
-        if (newQty.gt(0) && s.value.minus(outValue).lt(0)) outValue = money(out.times(s.avg));
+        if (newQty.gt(0) && s.value.minus(outValue).lt(0)) outValue = outCost(out, s).value;
       } else {
-        outValue = money(out.times(s.avg));
+        outValue = outCost(out, s).value;
       }
       if (outValue.lt(0)) outValue = new D(0);
       unitCost = cost(outValue.div(out));

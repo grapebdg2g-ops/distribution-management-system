@@ -5,6 +5,7 @@ import type { AuthContext } from "../../auth/session";
 import { decideApproval } from "./service";
 import { decideAdjustment } from "../stock/service";
 import { decideImport } from "../imports/service";
+import { decideSaleApproval } from "../sales/service";
 
 type Meta = { ip?: string | null; requestId?: string | null };
 
@@ -18,5 +19,6 @@ export async function decide(actor: AuthContext, id: string, decision: "APPROVED
   if (!r) throw notFound("Approval request");
   if (r.type === "STOCK_ADJUSTMENT" && r.entity === "StockAdjustment") return decideAdjustment(actor, r.entityId, decision, note, meta);
   if (r.type === "OPENING_BALANCE_IMPORT" && r.entity === "ImportJob") return decideImport(actor, r.entityId, decision, note, meta);
+  if (r.entity === "Sale") return decideSaleApproval(actor, id, decision, note, meta);
   return decideApproval(actor, id, decision, note ?? undefined, meta);
 }

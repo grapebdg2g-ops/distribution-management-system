@@ -13,7 +13,8 @@ import { Badge } from "@/components/ui/badge";
 import { formatBDT } from "@/lib/money";
 import { dbDateToISO, formatDate, isValidISODate } from "@/lib/dates";
 import { PrintButton } from "../../purchases/purchase-actions";
-import { CustomerDialog, toFormValues } from "../customer-dialog";
+import { CustomerDialog } from "../customer-dialog";
+import { toFormValues } from "../form-values";
 import { RemoveSpecialPrice, SpecialPriceDialog } from "./special-prices";
 
 export const metadata = { title: "Customer" };

@@ -53,6 +53,11 @@ export async function getSettings(db: Db = prisma): Promise<SettingsMap> {
   return values as SettingsMap;
 }
 
+/** Admin-only settings (decision Q10): role Admin or Super Admin, holding settings:APPROVE. */
+export function isAdminRole(actor: AuthContext) {
+  return (actor.user.roleCode === "ADMIN" || actor.user.roleCode === "SUPER_ADMIN") && can(actor, "settings", "APPROVE");
+}
+
 export async function getSetting<K extends SettingKey>(key: K, db: Db = prisma): Promise<SettingsMap[K]> {
   return (await getSettings(db))[key];
 }
@@ -70,6 +75,9 @@ export async function updateSettings(actor: AuthContext, values: Record<string, 
     const def = SETTINGS[key];
     if ("sensitive" in def && def.sensitive && !can(actor, "settings", "APPROVE")) {
       throw forbidden(`"${def.label}" is a sensitive setting and requires Admin approval rights`);
+    }
+    if ("adminOnly" in def && def.adminOnly && !isAdminRole(actor)) {
+      throw forbidden(`"${def.label}" can be changed only by an Admin or Super Admin`);
     }
     const r = def.schema.safeParse(raw);
     if (!r.success) fieldErrors[key] = r.error.issues.map((i) => i.message);

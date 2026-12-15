@@ -2,7 +2,10 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { prisma, withTx } from "@/server/db";
 import { postJournal, reverseJournal } from "@/server/posting/journal";
 import { getDashboard } from "@/server/modules/dashboard/queries";
-import { freshDb, superAdmin, TODAY } from "../helpers";
+import { createCustomer } from "@/server/modules/customers/service";
+import { createSale, postSale } from "@/server/modules/sales/service";
+import { createSalesPayment } from "@/server/modules/sales/payments";
+import { freshDb, fundAccount, makeSellable, meta, receiveStock, superAdmin, TODAY } from "../helpers";
 
 let userId: string;
 
@@ -29,55 +32,44 @@ describe("dashboard on an empty database", () => {
 describe("dashboard with posted records", () => {
   beforeAll(async () => {
     await freshDb();
-    userId = (await superAdmin()).user.id;
-    const wh = await prisma.warehouse.findFirstOrThrow({ where: { isDefault: true } });
+    const admin = (await superAdmin()).auth;
+    userId = admin.user.id;
     const walkIn = await prisma.customer.findFirstOrThrow({ where: { isWalkIn: true } });
-    const c1 = await prisma.customer.create({ data: { code: "C1", name: "Rahim Store", mobile: "01711111111", type: "RETAIL", defaultTier: "RETAIL" } });
-    const c2 = await prisma.customer.create({ data: { code: "C2", name: "Dhaka Dealers", mobile: "01722222222", type: "WHOLESALE", defaultTier: "WHOLESALE" } });
-    const s1 = await prisma.supplier.create({ data: { code: "S1", companyName: "Karim Traders", mobile: "01811111111" } });
+    const c1 = await createCustomer(admin, { name: "Rahim Store", mobile: "01711111111", type: "RETAIL", defaultTier: "RETAIL", creditLimit: "50000" }, meta);
+    const c2 = await createCustomer(admin, { name: "Dhaka Dealers", mobile: "01722222222", type: "WHOLESALE", defaultTier: "WHOLESALE", creditLimit: "50000" }, meta);
     await prisma.employee.create({ data: { code: "E1", name: "Delivery Staff" } });
+    const cash = await prisma.moneyAccount.findFirstOrThrow({ where: { kind: "CASH" } });
+    await fundAccount(cash.id, "10000", "2026-11-01");
 
     // Bank money account
     const bankGroup = await prisma.chartOfAccount.findUniqueOrThrow({ where: { code: "1120" } });
     const bankCoa = await prisma.chartOfAccount.create({ data: { code: "1121", name: "DBBL Current", type: "ASSET", normalBalance: "DEBIT", parentId: bankGroup.id } });
     await prisma.moneyAccount.create({ data: { name: "DBBL Current A/C", kind: "BANK", coaId: bankCoa.id } });
 
-    // Products: one low on stock
-    const cat = await prisma.productCategory.create({ data: { name: "Lights" } });
-    const unit = await prisma.unit.findUniqueOrThrow({ where: { name: "Piece" } });
-    const p1 = await prisma.product.create({ data: { code: "P1", name: "LED Bulb 12W", categoryId: cat.id, unitId: unit.id, purchasePrice: "100", wholesalePrice: "120", retailPrice: "130", minStock: "50" } });
-    const p2 = await prisma.product.create({ data: { code: "P2", name: "Tube Light", categoryId: cat.id, unitId: unit.id, purchasePrice: "200", wholesalePrice: "230", retailPrice: "250", minStock: "5" } });
-    await prisma.inventory.create({ data: { warehouseId: wh.id, productId: p1.id, qtyOnHand: "10", avgCost: "100" } });
-    await prisma.inventory.create({ data: { warehouseId: wh.id, productId: p2.id, qtyOnHand: "40", avgCost: "200" } });
+    // Products bought on credit from one supplier (AP 3,200 + 10,000); the bulb ends low on stock
+    const p1 = await makeSellable({ name: "LED Bulb 12W", wholesale: "120", retail: "130", minStock: "50" });
+    const p2 = await makeSellable({ name: "Tube Light", wholesale: "240", retail: "250", minStock: "5" });
+    await receiveStock(p1.id, "32", "100", "2026-11-01");
+    await receiveStock(p2.id, "50", "200", "2026-11-01");
 
-    // Posted sales today (simulating the Phase 3 sales engine): cash 1,300 / credit 2,400 / partial 1,000 (paid 400)
-    const sale = (no: string, customerId: string, channel: "RETAIL" | "WHOLESALE", total: string, paid: string, productId: string, q: string, date = TODAY) =>
-      prisma.sale.create({
-        data: {
-          invoiceNo: no, date: new Date(`${date}T00:00:00Z`), channel, customerId, warehouseId: wh.id, subtotal: total, grandTotal: total, paidAtSale: paid,
-          status: "POSTED", createdById: userId, postedAt: new Date(),
-          paymentStatus: paid === "0" ? "UNPAID" : paid === total ? "PAID" : "PARTIAL",
-          items: { create: [{ productId, qty: q, rate: "100", listRate: "100", lineTotal: total }] },
-        },
-      });
-    await sale("INV-1", walkIn.id, "RETAIL", "1300.00", "1300.00", p1.id, "10");
-    await sale("INV-2", c2.id, "WHOLESALE", "2400.00", "0", p2.id, "10");
-    await sale("INV-3", c1.id, "RETAIL", "1000.00", "400.00", p1.id, "8");
-    await sale("INV-OLD", c1.id, "RETAIL", "500.00", "500.00", p1.id, "4", "2026-11-20");
-    await prisma.sale.create({ data: { invoiceNo: "DRAFT-1", date: new Date(`${TODAY}T00:00:00Z`), channel: "RETAIL", customerId: c1.id, warehouseId: wh.id, subtotal: "999", grandTotal: "999", status: "DRAFT", createdById: userId } });
+    // Invoices posted through the sales engine
+    const sell = async (customerId: string, channel: "RETAIL" | "WHOLESALE", productId: string, qty: string, paid: string, date = TODAY, invoiceDiscount = "0") => {
+      const s = await createSale(admin, { date, customerId, channel, items: [{ productId, qty }], invoiceDiscount }, meta);
+      await postSale(admin, s.id, paid === "0" ? {} : { paidAmount: paid, moneyAccountId: cash.id }, meta);
+    };
+    await sell(c1.id, "RETAIL", p1.id, "4", "500", "2026-11-20", "20"); // 520 − 20 = 500, paid
+    await sell(walkIn.id, "RETAIL", p1.id, "10", "1300"); // cash 1,300
+    await sell(c2.id, "WHOLESALE", p2.id, "10", "0"); // credit 2,400
+    await sell(c1.id, "RETAIL", p1.id, "8", "400", TODAY, "40"); // 1,040 − 40 = 1,000, paid 400
+    await createSale(admin, { date: TODAY, customerId: c1.id, channel: "RETAIL", items: [{ productId: p1.id, qty: "1" }] }, meta); // draft: excluded
 
+    // c1 then pays 1,000: 600 settles its invoice, 400 stays as an advance
+    await withTx((tx) => createSalesPayment(tx, admin, { customerId: c1.id, date: TODAY, moneyAccountId: cash.id, amount: "1000" }, meta));
+
+    const supplier = await prisma.supplier.findFirstOrThrow({ where: { code: "TSUP" } });
     await withTx(async (tx) => {
-      // Opening cash (yesterday)
-      await postJournal(tx, { date: "2026-12-14", source: "OPENING_BALANCE", narration: "Opening cash", userId, lines: [{ account: { key: "CASH" }, debit: "10000" }, { account: { key: "OPENING_EQUITY" }, credit: "10000" }] });
-      // Supplier payable 5,000; customer opening due for c1
-      await postJournal(tx, { date: "2026-12-14", source: "OPENING_BALANCE", sourceId: "s1", narration: "Supplier opening", userId, lines: [{ account: { key: "OPENING_EQUITY" }, debit: "5000" }, { account: { key: "AP" }, credit: "5000", supplierId: s1.id }] });
-      // Today: receipts 1,700 (cash sale + partial), customer c2 owes 2,400, c1 owes 600; c1 then overpays → advance
-      await postJournal(tx, { date: TODAY, source: "SALE", sourceId: "INV-2", narration: "Credit sale", userId, lines: [{ account: { key: "AR" }, debit: "2400", customerId: c2.id }, { account: { key: "SALES_WHOLESALE" }, credit: "2400" }] });
-      await postJournal(tx, { date: TODAY, source: "SALE", sourceId: "INV-3", narration: "Partial sale", userId, lines: [{ account: { key: "AR" }, debit: "1000", customerId: c1.id }, { account: { key: "SALES_RETAIL" }, credit: "1000" }] });
-      await postJournal(tx, { date: TODAY, source: "CUSTOMER_COLLECTION", sourceId: "MR-1", narration: "Paid at sale", userId, lines: [{ account: { key: "CASH" }, debit: "1700" }, { account: { key: "AR" }, credit: "400", customerId: c1.id }, { account: { key: "SALES_RETAIL" }, credit: "1300" }] });
-      await postJournal(tx, { date: TODAY, source: "CUSTOMER_COLLECTION", sourceId: "MR-2", narration: "Overpayment", userId, lines: [{ account: { key: "CASH" }, debit: "1000" }, { account: { key: "AR" }, credit: "1000", customerId: c1.id }] });
       // Payment to supplier 2,000; expense 300
-      await postJournal(tx, { date: TODAY, source: "SUPPLIER_PAYMENT", sourceId: "SP-1", narration: "Supplier paid", userId, lines: [{ account: { key: "AP" }, debit: "2000", supplierId: s1.id }, { account: { key: "CASH" }, credit: "2000" }] });
+      await postJournal(tx, { date: TODAY, source: "SUPPLIER_PAYMENT", sourceId: "SP-1", narration: "Supplier paid", userId, lines: [{ account: { key: "AP" }, debit: "2000", supplierId: supplier.id }, { account: { key: "CASH" }, credit: "2000" }] });
       await postJournal(tx, { date: TODAY, source: "EXPENSE", sourceId: "EXP-1", narration: "Tea", userId, lines: [{ account: { id: (await tx.chartOfAccount.findUniqueOrThrow({ where: { code: "6700" } })).id }, debit: "300" }, { account: { key: "CASH" }, credit: "300" }] });
       // Contra: deposit 4,000 cash to bank (must NOT count as received/paid)
       await postJournal(tx, { date: TODAY, source: "VOUCHER", sourceId: "CV-1", narration: "Bank deposit", userId, lines: [{ account: { id: bankCoa.id }, debit: "4000" }, { account: { key: "CASH" }, credit: "4000" }] });
@@ -101,19 +93,19 @@ describe("dashboard with posted records", () => {
     const d = await getDashboard(TODAY);
     expect(d.cashToday.received).toBe("2700.00"); // 1,700 + 1,000
     expect(d.cashToday.paid).toBe("2300.00"); // 2,000 + 300
-    // Balance across all money accounts: 10,000 + 2,700 − 2,300 (contra and reversal net to zero)
-    expect(d.cashToday.balance).toBe("10400.00");
+    // Balance across all money accounts: 10,000 + 500 (November) + 2,700 − 2,300 (contra and reversal net to zero)
+    expect(d.cashToday.balance).toBe("10900.00");
     const cash = d.accountBalances.find((a) => a.kind === "CASH")!;
     const bank = d.accountBalances.find((a) => a.kind === "BANK")!;
-    expect(cash.balance).toBe("6400.00");
+    expect(cash.balance).toBe("6900.00");
     expect(bank.balance).toBe("4000.00");
   });
 
   it("derives dues and advances from the ledger", async () => {
     const d = await getDashboard(TODAY);
-    expect(d.overall.supplierDues).toBe("3000.00");
+    expect(d.overall.supplierDues).toBe("11200.00"); // 13,200 bought − 2,000 paid
     expect(d.overall.customerDues).toBe("2400.00"); // c2
-    expect(d.overall.customerAdvances).toBe("400.00"); // c1: 1,000 − 400 − 1,000 = −400
+    expect(d.overall.customerAdvances).toBe("400.00"); // c1: 1,000 − 400 − 1,000 = −400 (November invoice paid)
     expect(d.overall.srBalance).toBe("0");
   });
 
@@ -132,7 +124,7 @@ describe("dashboard with posted records", () => {
   it("lists low stock items", async () => {
     const d = await getDashboard(TODAY);
     expect(d.lowStock.total).toBe(1);
-    expect(d.lowStock.rows[0]).toMatchObject({ code: "P1", qty: "10.000", minStock: "50.000", unit: "pcs" });
+    expect(d.lowStock.rows[0]).toMatchObject({ name: "LED Bulb 12W", qty: "10.000", minStock: "50.000", unit: "pcs" });
   });
 
   it("shows recent journal entries including the reversal", async () => {

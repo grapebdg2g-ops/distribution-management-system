@@ -63,7 +63,3 @@ export function CustomerDialog({ customer, isWalkIn, label, onSaved }: { custome
     </>
   );
 }
-
-export function toFormValues(c: { id: string; code: string; name: string; businessName: string | null; mobile: string; email: string | null; address: string | null; area: string | null; type: string; defaultTier: string; creditLimit: { toString(): string } | string }) {
-  return { id: c.id, code: c.code, name: c.name, businessName: c.businessName ?? "", mobile: c.mobile, email: c.email ?? "", address: c.address ?? "", area: c.area ?? "", type: c.type, defaultTier: c.defaultTier, creditLimit: c.creditLimit.toString() };
-}

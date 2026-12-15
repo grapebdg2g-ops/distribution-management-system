@@ -53,12 +53,4 @@ export async function refreshPaymentStatus(db: Db, saleIds: string[]) {
   }
 }
 
-/** Ageing buckets by invoice date (0–30, 31–60, 61–90, 90+ days). */
-export function ageBucket(invoiceDate: Date | string, asOf: string): "d0_30" | "d31_60" | "d61_90" | "d90p" {
-  const d = typeof invoiceDate === "string" ? invoiceDate.slice(0, 10) : invoiceDate.toISOString().slice(0, 10);
-  const days = Math.round((Date.parse(`${asOf}T00:00:00Z`) - Date.parse(`${d}T00:00:00Z`)) / 86_400_000);
-  if (days <= 30) return "d0_30";
-  if (days <= 60) return "d31_60";
-  if (days <= 90) return "d61_90";
-  return "d90p";
-}
+export { ageBucket } from "@/lib/sales-calc";
