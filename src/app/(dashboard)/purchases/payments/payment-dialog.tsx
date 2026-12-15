@@ -1,4 +1,5 @@
 "use client";
+import { DateInput } from "@/components/ui/date-input";
 import { useState } from "react";
 import { Banknote } from "lucide-react";
 import { api } from "@/lib/api-client";
@@ -41,7 +42,7 @@ export function SupplierPaymentDialog({ suppliers, accounts, supplierId, purchas
               {suppliers.map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}
             </Select>
           </Field>
-          <Field label="Date" htmlFor="sp-date" error={s.fieldErrors.date} required><Input id="sp-date" type="date" max={todayISO()} value={v.date} onChange={set("date")} /></Field>
+          <Field label="Date" htmlFor="sp-date" error={s.fieldErrors.date} required><DateInput id="sp-date" max={todayISO()} value={v.date} onChange={(d) => setV({ ...v, date: d })} /></Field>
           <Field label="Amount (৳)" htmlFor="sp-amt" error={s.fieldErrors.amount} required hint={due ? `Due on this purchase: ৳ ${due}` : undefined}><Input id="sp-amt" inputMode="decimal" value={v.amount} onChange={set("amount")} /></Field>
           <Field label="Paid from" htmlFor="sp-acc" error={s.fieldErrors.moneyAccountId} required>
             <Select id="sp-acc" value={v.moneyAccountId} onChange={set("moneyAccountId")}>

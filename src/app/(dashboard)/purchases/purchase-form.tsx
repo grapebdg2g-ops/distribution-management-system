@@ -1,4 +1,5 @@
 "use client";
+import { DateInput } from "@/components/ui/date-input";
 import { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Plus, Trash2 } from "lucide-react";
@@ -60,7 +61,7 @@ export function PurchaseForm({ id, initial, suppliers, accounts, basis }: {
             </Select>
           </Field>
           <Field label="Date" htmlFor="pf-date" error={err("date")} required hint="Earlier than existing stock movements needs Admin approval">
-            <Input id="pf-date" type="date" max={todayISO()} value={v.date} onChange={(e) => setV({ ...v, date: e.target.value })} />
+            <DateInput id="pf-date" max={todayISO()} value={v.date} onChange={(d) => setV({ ...v, date: d })} />
           </Field>
           <Field label="Supplier invoice no." htmlFor="pf-inv" error={err("supplierInvoiceNo")}><Input id="pf-inv" value={v.supplierInvoiceNo} onChange={(e) => setV({ ...v, supplierInvoiceNo: e.target.value })} /></Field>
         </CardBody>

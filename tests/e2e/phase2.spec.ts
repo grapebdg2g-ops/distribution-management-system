@@ -156,3 +156,39 @@ test.describe.serial("Phase 2 inventory & purchasing", () => {
     await page.screenshot({ path: "test-results/stock.png", fullPage: true });
   });
 });
+
+test.describe("date fields", () => {
+  // A native date input would follow this locale and show MM/DD/YYYY.
+  test.use({ locale: "en-US", timezoneId: "America/New_York" });
+
+  test("show and accept DD-MM-YYYY whatever the browser locale", async ({ page }) => {
+    await signIn(page, ADMIN);
+
+    // Typing digits fills in the dashes; the URL keeps the wire format.
+    await page.goto("/stock");
+    const asOf = page.getByLabel("Value stock as of date", { exact: true });
+    await asOf.pressSequentially("01012026");
+    await expect(asOf).toHaveValue("01-01-2026");
+    await expect(page).toHaveURL(/asOf=2026-01-01/);
+    await page.reload();
+    await expect(page.getByLabel("Value stock as of date", { exact: true })).toHaveValue("01-01-2026");
+
+    // A form field defaults to today in DD-MM-YYYY, rejects impossible dates, and the calendar picks one.
+    await page.goto("/purchases/new");
+    const date = page.getByLabel(/^Date/);
+    await expect(date).toHaveValue(/^\d{2}-\d{2}-\d{4}$/);
+    await date.fill("");
+    await date.pressSequentially("31022026");
+    await expect(date).toHaveAttribute("aria-invalid", "true");
+    await page.getByLabel(/^Supplier invoice/).click();
+    await expect(date).toHaveValue(""); // half-typed or impossible dates are not kept
+    await page.getByRole("button", { name: "Choose date from calendar" }).click();
+    const cal = page.getByRole("dialog", { name: "Calendar" });
+    await cal.getByRole("button", { name: "Previous month" }).click();
+    const first = cal.getByRole("button", { name: /^01-\d{2}-\d{4}$/ });
+    const label = await first.getAttribute("aria-label");
+    await first.click();
+    await expect(cal).toBeHidden();
+    await expect(date).toHaveValue(label!);
+  });
+});

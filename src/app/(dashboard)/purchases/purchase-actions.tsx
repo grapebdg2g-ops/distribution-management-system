@@ -1,4 +1,5 @@
 "use client";
+import { DateInput } from "@/components/ui/date-input";
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { CheckCircle2, Printer, Undo2 } from "lucide-react";
@@ -61,7 +62,7 @@ export function ReverseDialog({ path, what, note }: { path: string; what: string
         <form id={`rev-${path}`} noValidate className="space-y-4" onSubmit={(e) => { e.preventDefault(); void s.run(() => api(path, { body: v, idempotent: true }), close); }}>
           {s.error && <Alert tone="error">{s.error}</Alert>}
           <p className="text-sm text-zinc-600">An equal and opposite entry is posted on the reversal date. The original stays on record. {note}</p>
-          <Field label="Reversal date" htmlFor={`rev-d-${path}`} error={s.fieldErrors.date} required><Input id={`rev-d-${path}`} type="date" max={todayISO()} value={v.date} onChange={(e) => setV({ ...v, date: e.target.value })} /></Field>
+          <Field label="Reversal date" htmlFor={`rev-d-${path}`} error={s.fieldErrors.date} required><DateInput id={`rev-d-${path}`} max={todayISO()} value={v.date} onChange={(d) => setV({ ...v, date: d })} /></Field>
           <Field label="Reason" htmlFor={`rev-r-${path}`} error={s.fieldErrors.reason} required><Textarea id={`rev-r-${path}`} rows={2} value={v.reason} onChange={(e) => setV({ ...v, reason: e.target.value })} /></Field>
         </form>
       </Dialog>

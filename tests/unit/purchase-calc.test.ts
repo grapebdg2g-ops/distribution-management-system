@@ -45,6 +45,45 @@ describe("landed cost allocation", () => {
     const a = proportional("100", "3", "0", "0", "1");
     const b = proportional("100", "3", "1", a, "1");
     const c = proportional("100", "3", "2", a.plus(b), "1");
-    expect([a, b, c].map((x) => x.toFixed(2))).toEqual(["33.33", "33.33", "33.34"]);
+    expect([a, b, c].map((x) => x.toFixed(2))).toEqual(["33.33", "33.34", "33.33"]); // rounded on the running total: 33.33, 66.67, 100.00
+  });
+});
+
+describe("rounding edge cases", () => {
+  const f = (xs: InstanceType<typeof D>[]) => xs.map((x) => x.toFixed(2));
+
+  it("never gives a negative share to a zero-weight line (free goods last)", () => {
+    // Half-up rounding per line would give 0.01 + 0.01 and leave −0.01 for the free line.
+    expect(f(allocate(new D("0.01"), [new D("1"), new D("1"), new D("0")]))).toEqual(["0.00", "0.01", "0.00"]);
+    const r = calcPurchase([{ qty: "1", rate: "1" }, { qty: "1", rate: "1" }, { qty: "5", rate: "0" }], "0", [{ amount: "0.01" }]);
+    expect(r.errors).toEqual([]);
+    expect(r.lines.every((l) => l.landedValue.gte(0))).toBe(true);
+    expect(r.inventoryValue.toFixed(2)).toBe("2.01");
+  });
+
+  it("shares always add up exactly and are never negative", () => {
+    for (let n = 1; n <= 7; n++) for (const amt of ["0.01", "0.02", "0.05", "1.00", "99.99", "1234.57"]) {
+      const weights = Array.from({ length: n }, (_, i) => new D(i % 3 === 2 ? 0 : (i * 37) % 11 + 1));
+      const s = allocate(new D(amt), weights);
+      expect(s.reduce((a, x) => a.plus(x), new D(0)).toFixed(2)).toBe(amt);
+      expect(s.every((x) => x.gte(0) && x.decimalPlaces() <= 2)).toBe(true);
+    }
+  });
+
+  it("successive partial returns never exceed the line value or go negative", () => {
+    // 0.02 over 4 units: rounding each single unit half-up (0.005 → 0.01) would hand out 0.03.
+    let qty = new D(0), value = new D(0);
+    const parts: string[] = [];
+    for (let i = 0; i < 4; i++) {
+      const v = proportional("0.02", "4", qty, value, "1");
+      parts.push(v.toFixed(2));
+      qty = qty.plus(1); value = value.plus(v);
+    }
+    expect(parts.every((p) => Number(p) >= 0)).toBe(true);
+    expect(value.toFixed(2)).toBe("0.02");
+    // Uneven parts of a larger line still add up to the paisa.
+    let q2 = new D(0), v2 = new D(0);
+    for (const part of ["3", "1", "2", "1"]) { const v = proportional("100.00", "7", q2, v2, part); q2 = q2.plus(part); v2 = v2.plus(v); }
+    expect(v2.toFixed(2)).toBe("100.00");
   });
 });

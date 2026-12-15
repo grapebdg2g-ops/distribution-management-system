@@ -132,7 +132,7 @@ test.describe.serial("Phase 1 foundation", () => {
     await page.goto("/settings/financial-years");
     await expect(page.getByRole("cell", { name: "FY 2026-27", exact: true })).toBeVisible();
     await page.getByRole("button", { name: "New financial year" }).click();
-    await page.getByLabel("Start date").fill("2027-07-01");
+    await page.getByLabel("Start date").fill("01-07-2027");
     await expect(page.getByLabel("Name")).toHaveValue("FY 2027-28");
     await page.getByRole("dialog").getByRole("button", { name: "Create" }).click();
     await expect(page.getByRole("cell", { name: "FY 2027-28", exact: true })).toBeVisible();

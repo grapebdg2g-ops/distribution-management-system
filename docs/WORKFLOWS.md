@@ -37,7 +37,7 @@ inserts header + lines; the deferred DB trigger re-checks balance at commit.
 | **Purchase** (on credit) | Inventory (net goods + capitalised costs) · VAT Input (if claimable) | AP *(supplier)* = invoice total payable to supplier; Cash/Bank for additional costs paid to third parties |
 | Purchase paid at time of purchase | AP *(supplier)* | Cash/Bank/bKash *(separate payment record, same tx)* |
 | **Supplier payment** | AP *(supplier)* | Money account |
-| **Purchase return** | AP *(supplier)* or Money account (refund) | Inventory (at return cost) ; difference vs. current WAC → Inventory Adjustment |
+| **Purchase return** | AP *(supplier)* or Money account (refund) | Inventory (at the line's landed cost) ; difference between credit and stock value → Stock Loss (Dr) or Other Income (Cr) — as built, see §4 |
 | **Sale** (wholesale or retail) | AR *(customer)* = grand total · Sales Discount (invoice discount, if shown gross) | Sales–Wholesale / Sales–Retail (net of item discounts) · VAT Output · Delivery Charge Income |
 |  | COGS = Σ qty × WAC | Inventory |
 | Cash paid at sale | Money account | AR *(customer)* *(collection record, same tx — so even cash sales appear in the customer ledger and the cashbook)* |
@@ -119,7 +119,8 @@ New Purchase (DRAFT, temporary number)
         │ Post (purchases:POST) ── back-dated? → Admin approval first (decision 7)
         ▼   one transaction
   1. calcPurchase: invoice discount shared by value → netValue; extra costs shared by value or qty
-     (setting) → landedValue; paisa rounding, last line takes the remainder
+     (setting) → landedValue; whole paisa by largest remainder: shares add up exactly, none negative,
+     a zero-weight (free) line gets no share of a by-value split
   2. gap-free number PUR-<FY>-000001
   3. journal: Dr Inventory (Σ landed) / Cr AP (payable: lines − discount + supplier-billed costs)
               / Cr money account (costs paid directly)
@@ -134,6 +135,10 @@ Supplier Payment (purchases:POST): Dr AP / Cr money account; applied to the chos
 
 Purchase Return (DRAFT → Post): lines from the purchase, qty ≤ purchased − already returned,
   stock must be on hand. credit = share of the line's net value; stock out = share of landed value.
+  Shares are rounded on the running total (units returned so far), so partial returns never add up
+  to more than the line and the last units take exactly what is left. If the remaining stock value
+  could not cover the landed share, stock leaves at average cost instead (engine guard).
+  The basis setting (by value / by quantity) is read when the purchase is posted.
   Journal: Dr AP (or Dr refund money account) credit · Cr Inventory stock value
            · difference → Dr Stock Loss (unrecoverable capitalised cost) or Cr Other Income.
 

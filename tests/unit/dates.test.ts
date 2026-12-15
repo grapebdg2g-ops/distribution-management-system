@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { dmyToISO, isoToDMY, todayISO, isValidISODate, addDaysISO, monthStartISO, formatDate, formatDateTime } from "@/lib/dates";
+import { dmyToISO, isoToDMY, todayISO, isValidISODate, addDaysISO, monthStartISO, formatDate, formatDateTime, maskDMY, parseDateInput } from "@/lib/dates";
 
 describe("date helpers", () => {
   it("converts DD-MM-YYYY <-> ISO", () => {
@@ -29,5 +29,27 @@ describe("date helpers", () => {
   it("formats for display", () => {
     expect(formatDate(new Date("2026-07-01T00:00:00Z"))).toBe("01-07-2026");
     expect(formatDateTime(new Date("2026-12-15T06:30:00Z"))).toBe("15-12-2026 12:30 PM");
+  });
+});
+
+describe("date field input", () => {
+  it("masks typed digits as DD-MM-YYYY", () => {
+    expect(maskDMY("0")).toBe("0");
+    expect(maskDMY("010")).toBe("01-0");
+    expect(maskDMY("0107")).toBe("01-07");
+    expect(maskDMY("01072027")).toBe("01-07-2027");
+    expect(maskDMY("01/07/2027 extra 99")).toBe("01-07-2027");
+  });
+
+  it("parses complete real dates only", () => {
+    expect(parseDateInput("01-07-2027")).toBe("2027-07-01");
+    expect(parseDateInput("1/7/2027")).toBe("2027-07-01");
+    expect(parseDateInput("2027-07-01")).toBe("2027-07-01");
+    expect(parseDateInput("29-02-2028")).toBe("2028-02-29");
+    expect(parseDateInput("29-02-2027")).toBeNull();
+    expect(parseDateInput("31-04-2027")).toBeNull();
+    expect(parseDateInput("01-07-27")).toBeNull();
+    expect(parseDateInput("07-2027")).toBeNull();
+    expect(parseDateInput("")).toBeNull();
   });
 });

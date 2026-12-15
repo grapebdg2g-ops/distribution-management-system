@@ -46,6 +46,17 @@ Currency is BDT (৳), dates are DD-MM-YYYY, and the time zone is Asia/Dhaka.
 
    For a production-like local run, use `npm run build && npm start`.
 
+### Updating an existing installation
+
+After pulling a new phase, apply its migrations and run the seed again. The seed is idempotent: it only adds what is missing, such as the main warehouse and the standard units that came with Phase 2.
+
+```bash
+npm ci
+npm run db:migrate
+npm run db:seed
+npm run db:verify
+```
+
 ## Tests
 
 ```bash
@@ -53,6 +64,17 @@ npm run check          # typecheck + lint + unit & integration tests (uses TEST_
 npx next build && npm run test:e2e   # browser tests (Playwright) run against the production build
 ```
 The browser tests start the app on port 3100 against a fresh `dms_e2e` database. The Phase 2 browser tests continue from the state the Phase 1 tests leave behind, so always run the whole e2e suite together.
+### Continuous integration
+
+GitHub Actions (`.github/workflows/ci.yml`) runs on every pull request and every push to `main`. It needs no repository secrets.
+- **verify** job:
+  - typecheck and lint;
+  - unit and integration tests on PostgreSQL 16;
+  - migrations on an empty database, with a check that they produce exactly `prisma/schema.prisma`;
+  - seed twice, then the ledger checks;
+  - production build.
+- **e2e** job: the Playwright suite on the production build.
+
 If Playwright cannot find its browser, install it with `npx playwright install chromium`. If a Chromium binary is already installed, point to it with `PW_CHROMIUM_PATH=/path/to/chromium`.
 
 ## Backup & restore

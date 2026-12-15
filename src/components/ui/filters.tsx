@@ -1,4 +1,5 @@
 "use client";
+import { DateInput } from "@/components/ui/date-input";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useState, useTransition } from "react";
 import { Search } from "lucide-react";
@@ -49,14 +50,14 @@ export function FilterSelect({ name, label, options }: { name: string; label: st
   );
 }
 
-/** Date range bound to ?from=&to= (native date inputs use YYYY-MM-DD; display stays DD-MM-YYYY elsewhere). */
+/** Date range bound to ?from=&to= (shown as DD-MM-YYYY, kept in the URL as YYYY-MM-DD). */
 export function DateRange() {
   const { sp, set } = useSetParam();
   return (
     <div className="flex items-center gap-2">
-      <Input type="date" aria-label="From date" value={sp.get("from") ?? ""} onChange={(e) => set({ from: e.target.value || undefined })} className="w-40" />
+      <DateInput aria-label="From date" value={sp.get("from") ?? ""} onChange={(d) => set({ from: d || undefined })} className="w-40" />
       <span className="text-zinc-400">–</span>
-      <Input type="date" aria-label="To date" value={sp.get("to") ?? ""} onChange={(e) => set({ to: e.target.value || undefined })} className="w-40" />
+      <DateInput aria-label="To date" value={sp.get("to") ?? ""} onChange={(d) => set({ to: d || undefined })} className="w-40" />
     </div>
   );
 }

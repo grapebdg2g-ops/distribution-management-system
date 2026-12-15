@@ -74,3 +74,27 @@ export function addDaysISO(iso: string, days: number): string {
 export function monthStartISO(iso: string): string {
   return `${iso.slice(0, 7)}-01`;
 }
+
+/**
+ * Typed text → "DD-MM-YYYY" mask: keeps digits only (max 8) and inserts the dashes.
+ * "01072027" → "01-07-2027", "0107" → "01-07".
+ */
+export function maskDMY(text: string): string {
+  const d = text.replace(/\D/g, "").slice(0, 8);
+  if (d.length <= 2) return d;
+  if (d.length <= 4) return `${d.slice(0, 2)}-${d.slice(2)}`;
+  return `${d.slice(0, 2)}-${d.slice(2, 4)}-${d.slice(4)}`;
+}
+
+/**
+ * What the user typed into a date field → "YYYY-MM-DD", or null when it is not a
+ * complete, real calendar date. Accepts DD-MM-YYYY (also with / or .) and a pasted ISO date.
+ */
+export function parseDateInput(text: string): string | null {
+  const t = text.trim();
+  if (isValidISODate(t)) return t;
+  const m = /^(\d{1,2})[-/.](\d{1,2})[-/.](\d{4})$/.exec(t);
+  if (!m) return null;
+  const iso = `${m[3]}-${m[2].padStart(2, "0")}-${m[1].padStart(2, "0")}`;
+  return isValidISODate(iso) ? iso : null;
+}

@@ -1,4 +1,5 @@
 "use client";
+import { DateInput } from "@/components/ui/date-input";
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { Download, Upload } from "lucide-react";
@@ -39,7 +40,7 @@ export function UploadForm({ defaultDate }: { defaultDate: string }) {
             </Field>
             {spec.needsDate && (
               <Field label="Opening date" htmlFor="imp-date" error={s.fieldErrors.date} required hint="Balances are posted to the books on this date (your go-live date)">
-                <Input id="imp-date" type="date" max={todayISO()} value={date} onChange={(e) => setDate(e.target.value)} />
+                <DateInput id="imp-date" max={todayISO()} value={date} onChange={(d) => setDate(d)} />
               </Field>
             )}
             <Field label="File (.xlsx or .csv, max 5 MB, 5,000 rows)" htmlFor="imp-file" error={s.fieldErrors.file} required>

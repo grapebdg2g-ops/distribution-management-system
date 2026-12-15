@@ -1,4 +1,5 @@
 "use client";
+import { DateInput } from "@/components/ui/date-input";
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { Plus } from "lucide-react";
@@ -37,8 +38,8 @@ export function CreateFinancialYear() {
       <Dialog open={open} onClose={close} title="New financial year" size="sm" footer={<><Button variant="outline" onClick={close}>Cancel</Button><Button form="fy-form" type="submit" loading={busy}>Create</Button></>}>
         <form id="fy-form" onSubmit={submit} className="space-y-4" noValidate>
           {error && <Alert tone="error">{error}</Alert>}
-          <Field label="Start date" htmlFor="fy-start" error={fe.startDate} required><Input id="fy-start" type="date" value={v.startDate} onChange={(e) => onStart(e.target.value)} /></Field>
-          <Field label="End date" htmlFor="fy-end" error={fe.endDate} required><Input id="fy-end" type="date" value={v.endDate} onChange={(e) => setV({ ...v, endDate: e.target.value })} /></Field>
+          <Field label="Start date" htmlFor="fy-start" error={fe.startDate} required><DateInput id="fy-start" value={v.startDate} onChange={(d) => onStart(d)} /></Field>
+          <Field label="End date" htmlFor="fy-end" error={fe.endDate} required><DateInput id="fy-end" value={v.endDate} onChange={(d) => setV({ ...v, endDate: d })} /></Field>
           <Field label="Name" htmlFor="fy-name" error={fe.name} required><Input id="fy-name" value={v.name} onChange={(e) => setV({ ...v, name: e.target.value })} /></Field>
           <p className="text-xs text-zinc-500">Document number sequences (INV, PUR, MR …) are created automatically for the new year.</p>
         </form>

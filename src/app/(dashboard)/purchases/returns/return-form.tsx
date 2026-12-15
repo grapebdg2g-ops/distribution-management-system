@@ -1,4 +1,5 @@
 "use client";
+import { DateInput } from "@/components/ui/date-input";
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { api } from "@/lib/api-client";
@@ -47,7 +48,7 @@ export function ReturnForm({ purchaseId, purchaseDate, lines, accounts }: { purc
       </Card>
       <Card>
         <CardBody className="grid gap-4 sm:grid-cols-3">
-          <Field label="Return date" htmlFor="rf-date" error={s.fieldErrors.date} required><Input id="rf-date" type="date" min={purchaseDate} max={todayISO()} value={v.date} onChange={(e) => setV({ ...v, date: e.target.value })} /></Field>
+          <Field label="Return date" htmlFor="rf-date" error={s.fieldErrors.date} required><DateInput id="rf-date" min={purchaseDate} max={todayISO()} value={v.date} onChange={(d) => setV({ ...v, date: d })} /></Field>
           <Field label="Settlement" htmlFor="rf-acc" error={s.fieldErrors.refundAccountId} hint="Credit reduces what you owe this supplier">
             <Select id="rf-acc" value={v.refundAccountId} onChange={(e) => setV({ ...v, refundAccountId: e.target.value })}>
               <option value="">Credit on supplier account</option>

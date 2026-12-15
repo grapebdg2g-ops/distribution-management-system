@@ -7,8 +7,7 @@
  *   landedValue = netValue + share of the extra costs             (inventory value received)
  *
  * The invoice discount is always shared by line value. Extra costs (transport, labour …) are shared
- * by value or by quantity (setting). Each share is rounded to paisa and the last line takes the
- * remainder, so the shares add up exactly.
+ * by value or by quantity (setting). Shares are whole paisa and add up exactly (see allocate).
  */
 import { D, cost, dec, money, type Dec, type DecimalInput } from "./money";
 
@@ -30,19 +29,26 @@ export interface CalcResult {
   errors: string[];
 }
 
-/** Split `amount` over `weights` in proportion, rounded to paisa; the last share takes the remainder. */
+/**
+ * Split `amount` over `weights` in proportion, to the paisa, so the shares add up exactly.
+ * Largest-remainder method: every share is first rounded down, then the leftover paisa go one each
+ * to the lines with the largest fractions (ties: the later line). No share is ever negative, and a
+ * line of zero weight (e.g. free goods when splitting by value) gets nothing while others have weight.
+ */
 export function allocate(amount: Dec, weights: Dec[]): Dec[] {
-  const total = weights.reduce((a, w) => a.plus(w), new D(0));
   if (amount.isZero() || !weights.length) return weights.map(() => new D(0));
-  const w = total.isZero() ? weights.map(() => new D(1)) : weights;
-  const t = total.isZero() ? new D(weights.length) : total;
-  let used = new D(0);
-  return w.map((wi, i) => {
-    if (i === w.length - 1) return amount.minus(used);
-    const share = money(amount.times(wi).div(t));
-    used = used.plus(share);
-    return share;
-  });
+  if (amount.lt(0)) return allocate(amount.negated(), weights).map((s) => s.negated());
+  const total = weights.reduce((a, w) => a.plus(w), new D(0));
+  const w = total.gt(0) ? weights.map((x) => (x.gt(0) ? x : new D(0))) : weights.map(() => new D(1));
+  const t = w.reduce((a, x) => a.plus(x), new D(0));
+  const paisa = amount.times(100);
+  const exact = w.map((x) => paisa.times(x).div(t));
+  const shares = exact.map((e) => e.floor());
+  let left = paisa.minus(shares.reduce((a, x) => a.plus(x), new D(0))).toNumber(); // < number of lines
+  const order = exact.map((e, i) => ({ i, frac: e.minus(e.floor()) })).filter((o) => w[o.i].gt(0))
+    .sort((a, b) => b.frac.comparedTo(a.frac) || b.i - a.i);
+  for (const o of order) { if (left <= 0) break; shares[o.i] = shares[o.i].plus(1); left--; }
+  return shares.map((s) => s.div(100));
 }
 
 export function calcPurchase(items: CalcItem[], invoiceDiscount: DecimalInput, costs: CalcCost[], basis: AllocationBasis = "BY_VALUE"): CalcResult {
@@ -85,10 +91,19 @@ export function calcPurchase(items: CalcItem[], invoiceDiscount: DecimalInput, c
   return { lines, subtotal, discount, additionalCost, supplierCosts, directCosts, grandTotal, inventoryValue, errors };
 }
 
-/** Value of `part` units out of `whole`, where the last units take whatever value remains (no residue). */
+/**
+ * Value of `part` units of a line worth `totalValue` for `wholeQty` units, when `alreadyQty` units
+ * (worth `alreadyValue`) were taken before. Rounded on the running total, so successive partial
+ * returns never add up to more than the line, never go negative, and the last units take exactly
+ * what is left.
+ */
 export function proportional(totalValue: DecimalInput, wholeQty: DecimalInput, alreadyQty: DecimalInput, alreadyValue: DecimalInput, partQty: DecimalInput): Dec {
   const whole = dec(wholeQty);
+  const total = dec(totalValue);
+  const before = dec(alreadyValue);
+  const remaining = D.max(money(total.minus(before)), 0);
   const after = dec(alreadyQty).plus(dec(partQty));
-  if (after.gte(whole)) return money(dec(totalValue).minus(dec(alreadyValue)));
-  return money(dec(totalValue).times(dec(partQty)).div(whole));
+  if (after.gte(whole)) return remaining;
+  const share = money(total.times(after).div(whole)).minus(before);
+  return D.min(D.max(share, 0), remaining);
 }

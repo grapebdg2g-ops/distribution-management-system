@@ -3,14 +3,14 @@
 Project: Distribution Management System (wholesale + retail, Bangladesh, BDT)
 
 ## Current status
-**Stage:** Phase 2 (Products, Inventory & Purchasing) — ✅ complete (15-12-2026). **Waiting for review and approval to start Phase 3.**
+**Stage:** Phase 2 (Products, Inventory & Purchasing) — ✅ complete, final-review items done (15-12-2026). Pull request open as a **draft**, not merged. **Waiting for the owner's final review and approval. Phase 3 not started.**
 
 ## Phases
 | Phase | Scope | Status |
 |---|---|---|
 | 0 | Design documents | ✅ Approved 15-12-2026 |
 | 1 | Foundation: setup, DB, auth, RBAC, layout, settings, tests | ✅ Complete (pushed, commit 74a19b5) |
-| 2 | Products & Inventory, Purchase (landed cost), imports | ✅ Complete — awaiting review |
+| 2 | Products & Inventory, Purchase (landed cost), imports | ✅ Complete — final review (draft PR, branch `phase-2`) |
 | 3 | Sales & Customers (wholesale/retail, delivery, returns, collections) | Pending |
 | 4 | Accounting (vouchers, expenses/income, statements, opening balances) | Pending |
 | 5 | Business operations (SR/DSR, commission, SMS/email, reports) | Pending |
@@ -99,7 +99,7 @@ Project: Distribution Management System (wholesale + retail, Bangladesh, BDT)
 
 ### Purchasing (menu: Products Receive)
 - Purchase drafts with live totals. The form and the server share `src/lib/purchase-calc.ts`, so they agree to the paisa.
-- **Landed cost:** the invoice discount is shared by value; extra costs are shared by value or quantity (setting). A cost is either billed by the supplier (added to the payable) or paid directly from a money account. The last line takes the rounding remainder.
+- **Landed cost:** the invoice discount is shared by value; extra costs are shared by value or quantity (setting). A cost is either billed by the supplier (added to the payable) or paid directly from a money account. Shares are whole paisa by the largest-remainder method: they add up exactly and are never negative.
 - Posting: gap-free number (PUR-2627-000001), Dr Inventory (landed value) / Cr AP / Cr money account for directly paid costs, stock IN. An optional payment can be made at posting. The list purchase price is updated to the latest rate (a back-dated purchase does not overwrite a later one).
 - Supplier invoice numbers are unique per supplier among live purchases; a reversed purchase frees its number.
 - **Reversal** (needs `purchases:APPROVE`) is allowed only while nothing depends on the purchase: no returns, no payments, and no later stock movement of its products. Otherwise you record a return.
@@ -167,6 +167,47 @@ Project: Distribution Management System (wholesale + retail, Bangladesh, BDT)
 - Approval requests were being marked CANCELLED when used; they now stay APPROVED, for the audit trail.
 - Imports matched existing codes case-sensitively; matching is now case-insensitive.
 - Posting a purchase did not update the product's list purchase price, as the workflow design requires. Added, with a test.
+- Final review: landed-cost / discount split rounded each share half-up and gave the remainder to the last line, which could hand a free-goods line (zero weight) a **negative** share of a paisa and block the purchase. Now the largest-remainder method: whole paisa, exact total, never negative.
+- Final review: each partial purchase return was rounded on its own, so several small returns could total a paisa more than the line and leave the last return negative. Returns are now rounded on the running total.
+- Final review: date fields followed the browser locale (see above).
+
+## Phase 2 final review (15-12-2026)
+Requested by the owner before merging. Everything below is on branch `phase-2`.
+
+1. **Date fields are DD-MM-YYYY in every browser.** The 11 native `<input type="date">` fields (which follow the browser locale) are replaced by one component, `src/components/ui/date-input.tsx`: typed DD-MM-YYYY with automatic dashes, a Saturday-first calendar popup, min/max honoured, impossible dates (31-02) flagged and never sent. Forms, URLs and the API still exchange YYYY-MM-DD. Covered by unit tests (`maskDMY`, `parseDateInput`) and an E2E test run with an **en-US browser locale and New York time zone**.
+2. **GitHub Actions CI** (`.github/workflows/ci.yml`) on every pull request and push to `main`. Job *verify*: typecheck, lint, unit tests, integration tests on PostgreSQL 16, migrations on an empty database (deploy → status → `migrate diff --exit-code` against `schema.prisma` → seed twice → `db:verify`), production build. Job *e2e*: Playwright on the production build. Uses no secrets: the database is a throwaway service container with local trust auth, and the seed admin password is random per run. Every step was rehearsed locally on a clean copy of the repository (only git-tracked files, `npm ci`, no `.env`).
+3. **Migrations verified.**
+   - Fresh database: all 3 migrations apply. `prisma migrate diff` reports **no difference** from `schema.prisma`. All 8 integrity triggers, the CHECK constraints and the partial unique indexes are present.
+   - Upgrade path: a database built from `main` (Phase 1 migrations + seed) upgrades with the Phase 2 migration, matches the schema, and passes `db:verify`. **After upgrading an existing database run `npm run db:seed` again** (idempotent): it adds the main warehouse and the standard units.
+4. **Costing re-audit** (WAC, landed cost, returns, movements, Inventory ↔ GL).
+   - New randomised test `tests/integration/costing-reconciliation.test.ts` builds a long mixed sequence of documents:
+     - purchases with discounts, supplier-billed and cash-paid costs split by value and by quantity, free goods and fractional kg;
+     - partial and full returns, some refunded in cash;
+     - maker-checker adjustments, payments and reversals.
+   - It then replays every stock movement independently and checks:
+     - the average cost and running quantity after each movement;
+     - that issues are valued at average cost, and that emptying stock leaves zero value;
+     - that landed shares add up to payable + direct costs;
+     - that returns never exceed their line and a full return clears it exactly;
+     - that Inventory GL = stock ledger, and each supplier's AP = purchases − returns − payments;
+     - all 8 ledger checks.
+   - It passed with the default seed and 10 other seeds (`COSTING_SEED=…`), each run 60–80 documents.
+   - Two rounding edge cases were found and fixed (see *Fixes found during Phase 2 verification*).
+5. **Secrets audit.** Full git history, working tree and the pushed branch:
+   - The only `.env*` file ever committed is `.env.example`, which holds placeholders only.
+   - No tokens, API keys, private keys or connection strings with passwords. The local database password appears in no tracked file.
+   - The only literal passwords are test-user passwords inside automated tests. They exist only in throwaway test databases.
+
+| Suite (final) | Result |
+|---|---|
+| `tsc --noEmit`, `eslint .` | ✅ clean |
+| Unit | ✅ 35 / 35 |
+| Integration (incl. costing reconciliation) | ✅ 126 / 126 |
+| **Total `npm run check`** | ✅ **161 / 161** |
+| E2E on the production build (incl. en-US locale date test) | ✅ 19 / 19 |
+| Fresh-database migration + schema diff + seed ×2 + `db:verify` | ✅ |
+| Phase 1 → Phase 2 upgrade + `db:verify` | ✅ |
+| `next build` | ✅ no warnings |
 
 ## Fixes found during Phase 1 verification
 - Backup list crashed once a backup existed (Node 22 `fs.Stats` dates are getters and are lost when spread). Fixed; covered by `tests/integration/backup.test.ts` and the E2E backup test.
@@ -179,11 +220,14 @@ Project: Distribution Management System (wholesale + retail, Bangladesh, BDT)
 - Physical stock count sheets (count → variance → adjustment): Phase 3, when stock moves daily through sales. Count differences can already be posted as "Physical count" adjustments.
 - Low-stock notifications: Phase 3, with sales. Low stock is already shown on the Products and Stock screens.
 - Customer screens: Phase 3. Customers and their opening balances can already be imported and are stored.
-- Native date pickers show the browser's own format (for example mm/dd/yyyy on an English-US browser); every date the app displays is DD-MM-YYYY. A custom DD-MM-YYYY picker is planned for Phase 6 polish.
 - Approval screens for credit override (Phase 3) and reversals and journal vouchers (Phase 4).
 - A Sales Representative's dashboard limited to their own customers: Phase 5, when SR/DSR records exist.
 - Content-Security-Policy with nonces and HSTS: Phase 6 (HSTS belongs on the HTTPS reverse proxy).
 - Dark mode: not planned unless requested.
+- Weighted average cost is calculated in posting order. An Admin-approved back-dated document does not re-cost issues that were already posted after its date (standard perpetual WAC; the approval exists for this reason).
+- The landed-cost basis (by value / by quantity) is read from the setting at posting time and not stored on each purchase; the resulting line values are stored.
+- Phase 4 manual journals must refuse the Inventory account (and other control accounts), so the Inventory GL keeps equalling the stock ledger.
+- The E2E suite must run as a whole (Phase 2 tests use users and passwords created by Phase 1 tests).
 
 ## Decisions log
 | Date | Decision |
@@ -203,6 +247,9 @@ Project: Distribution Management System (wholesale + retail, Bangladesh, BDT)
 | 15-12-2026 | Phase 2: purchase reversal is allowed only when nothing depends on the purchase; otherwise corrections go through a return, which keeps the WAC history consistent |
 | 15-12-2026 | Phase 2: purchase-return credit = supplier's net price, stock removed = landed value; the difference (unrecoverable capitalised costs) goes to Stock Loss |
 | 15-12-2026 | Phase 2: imports re-validate inside the commit transaction and refuse if anything changed since the preview ("what you previewed is what is saved") |
+| 15-12-2026 | Final review: own DD-MM-YYYY date field instead of the native date input or a date-picker library (no new dependency; the wire format stays YYYY-MM-DD) |
+| 15-12-2026 | Final review: paisa allocation by largest remainder; partial returns rounded on the running total |
+| 15-12-2026 | Final review: CI on GitHub Actions without any repository secrets |
 | 15-12-2026 | Phase 2: spreadsheet libraries `read-excel-file` (read .xlsx) and `papaparse` (CSV) chosen; `exceljs` and `write-excel-file` rejected because of audit advisories. Templates and reports are CSV, which Excel opens directly |
 
 ## Known environment notes

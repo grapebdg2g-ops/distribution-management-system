@@ -1,4 +1,5 @@
 "use client";
+import { DateInput } from "@/components/ui/date-input";
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { Trash2 } from "lucide-react";
@@ -40,7 +41,7 @@ export function AdjustmentForm({ id, initial }: { id?: string; initial?: AdjValu
               {Object.entries(ADJUSTMENT_REASONS).map(([k, l]) => <option key={k} value={k}>{l}</option>)}
             </Select>
           </Field>
-          <Field label="Date" htmlFor="af-date" error={err("date")} required><Input id="af-date" type="date" max={todayISO()} value={v.date} onChange={(e) => setV({ ...v, date: e.target.value })} /></Field>
+          <Field label="Date" htmlFor="af-date" error={err("date")} required><DateInput id="af-date" max={todayISO()} value={v.date} onChange={(d) => setV({ ...v, date: d })} /></Field>
           <Field label="Note" htmlFor="af-note" error={err("note")}><Input id="af-note" value={v.note} onChange={(e) => setV({ ...v, note: e.target.value })} /></Field>
         </CardBody>
       </Card>
