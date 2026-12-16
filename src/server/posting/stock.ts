@@ -5,6 +5,7 @@ import { D, cost, costStr, dec, money, moneyStr, qty as roundQty, qtyStr, type D
 import { isValidISODate, isoToDbDate } from "@/lib/dates";
 import type { StockMovementType } from "@/generated/prisma/enums";
 import { assertNotBackdated } from "./backdating";
+import { assertPeriodOpen } from "./period";
 
 /**
  * Perpetual inventory with Weighted Average Cost (WAC).
@@ -128,6 +129,8 @@ export async function planStock(tx: Tx, input: StockInput): Promise<StockPlan> {
   const ids = input.lines.map((l) => l.productId);
   const products = await productInfo(tx, ids);
   const state = await lockInventory(tx, input.warehouseId, ids);
+  // Period lock (D2): a stock document can never be dated on or before the lock date (the database refuses it too).
+  await assertPeriodOpen(tx, input.date);
   // Checked under the inventory row locks, so no later-dated movement can slip in concurrently.
   await assertNotBackdated(tx, { warehouseId: input.warehouseId, productIds: ids, date: input.date, label: input.label });
 

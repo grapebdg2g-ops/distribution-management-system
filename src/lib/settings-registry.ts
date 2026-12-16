@@ -146,8 +146,9 @@ export const SETTINGS = {
 
   // ---------------- Posting ----------------
   "posting.journalApprovalThreshold": def({
-    group: "BUSINESS", section: "Posting & Approvals", label: "Journal vouchers above this amount need approval (৳)", input: "number",
-    schema: moneyStr, default: "50000", sensitive: true,
+    group: "BUSINESS", section: "Posting & Approvals", label: "Journal vouchers and reversals above this amount need approval (৳)", input: "number",
+    schema: moneyStr, default: "50000", sensitive: true, adminOnly: true,
+    help: "Journal vouchers and reversals of vouchers, expenses and income above this amount need a second person's approval. Only an Admin or Super Admin may change it.",
   }),
 
   // ---------------- Notifications ----------------

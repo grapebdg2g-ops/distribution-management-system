@@ -18,7 +18,18 @@ export const APPROVAL_LABELS: Record<ApprovalType, string> = {
   JOURNAL_VOUCHER: "Journal voucher",
   PRICE_BELOW_COST: "Price below cost",
   OPENING_BALANCE_IMPORT: "Opening balance import",
+  PERIOD_UNLOCK: "Unlock period",
+  YEAR_END_CLOSE: "Year-end close",
 };
+
+/**
+ * Owner decision D13: unlocking a period and closing a year are asked and approved only by users of the
+ * system Admin or Super Admin roles (a custom role never qualifies: role codes are fixed and those two
+ * codes belong only to the system roles, enforced by the database).
+ */
+export function isSystemAdmin(auth: AuthContext) {
+  return auth.user.roleCode === "ADMIN" || auth.user.roleCode === "SUPER_ADMIN";
+}
 
 /** Where the approver can open the document. */
 export function approvalLink(entity: string, entityId: string) {
@@ -28,6 +39,11 @@ export function approvalLink(entity: string, entityId: string) {
     case "StockAdjustment": return `/stock/adjustments/${entityId}`;
     case "ImportJob": return `/products/import/${entityId}`;
     case "Sale": return `/sales/${entityId}`;
+    case "Voucher": return `/accounting/vouchers/${entityId}`;
+    case "Expense": return `/accounting/expenses/${entityId}`;
+    case "Income": return `/accounting/income/${entityId}`;
+    case "JournalEntry": return `/accounting/opening-balances`;
+    case "FinancialYear": return `/settings/financial-years`;
     default: return "/stock/approvals";
   }
 }
@@ -41,6 +57,10 @@ export function canDecide(auth: AuthContext, type: ApprovalType) {
   if (!can(auth, "approvals", "APPROVE")) return false;
   if (type === "BACKDATED_STOCK") return can(auth, "settings", "APPROVE");
   if (type === "OPENING_BALANCE_IMPORT") return can(auth, "accounting", "APPROVE");
+  // Phase 4: journal vouchers and reversals need accounting approval rights (D1, D7); unlock and
+  // year-end close also need a system Admin / Super Admin role (D13).
+  if (type === "JOURNAL_VOUCHER" || type === "REVERSAL") return can(auth, "accounting", "APPROVE");
+  if (type === "PERIOD_UNLOCK" || type === "YEAR_END_CLOSE") return isSystemAdmin(auth) && can(auth, "accounting", "APPROVE");
   // Below-cost and credit-override requests also need sales:APPROVE (PHASE3_PLAN §1.7).
   if (type === "PRICE_BELOW_COST" || type === "CREDIT_LIMIT_OVERRIDE") return can(auth, "sales", "APPROVE");
   return true;

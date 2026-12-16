@@ -81,6 +81,7 @@ enum JournalSource {
   COMMISSION
   SR_SETTLEMENT
   REVERSAL
+  YEAR_END_CLOSE // Phase 4: income/expense (and Drawings) closed at year end; posts only with an approved close
 }
 
 /// Landed-cost allocation basis (setting purchase.landedCostAllocation), stored on each posted purchase.
@@ -94,6 +95,14 @@ enum VoucherType {
   PAYMENT // cash/bank payment
   CONTRA // transfer between money accounts
   JOURNAL // free-form
+}
+
+/// Phase 4 voucher lifecycle: DRAFT → (PENDING_APPROVAL) → POSTED → REVERSED.
+enum VoucherStatus {
+  DRAFT
+  PENDING_APPROVAL
+  POSTED
+  REVERSED
 }
 
 enum JournalStatus {
@@ -189,6 +198,8 @@ enum ApprovalType {
   JOURNAL_VOUCHER
   PRICE_BELOW_COST
   OPENING_BALANCE_IMPORT // cash & bank opening balances: posted only when a second person approves
+  PERIOD_UNLOCK // Phase 4: move a financial year's lock date back (two system Admin/Super Admin users)
+  YEAR_END_CLOSE // Phase 4: close a financial year for good (two system Admin/Super Admin users)
 }
 
 enum ApprovalStatus {
@@ -280,6 +291,16 @@ model FinancialYear {
   isClosed  Boolean   @default(false)
   closedAt  DateTime?
   createdAt DateTime  @default(now())
+
+  /// Phase 4 period lock (decision D2): nothing may be posted on or before this date.
+  lockedThrough        DateTime? @db.Date
+  lockedAt             DateTime?
+  lockedById           String?
+  /// Approved PERIOD_UNLOCK request that last moved the lock back (each approval is used once).
+  lastUnlockApprovalId String?   @unique
+  /// Approved YEAR_END_CLOSE request that closed the year.
+  closeApprovalId      String?   @unique
+  closedById           String?
 
   journalEntries JournalEntry[]
   sequences      DocumentSequence[]
@@ -711,6 +732,7 @@ model Supplier {
   purchaseReturns PurchaseReturn[]
   payments        PurchasePayment[]
   journalLines    JournalLine[]
+  voucherLines    VoucherLine[]
 
   @@index([companyName])
   @@map("suppliers")
@@ -742,6 +764,7 @@ model Customer {
   specialPrices  CustomerProductPrice[]
   repAssignments RepCustomerAssignment[]
   journalLines   JournalLine[]
+  voucherLines   VoucherLine[]
 
   @@index([name])
   @@index([mobile])
@@ -1127,6 +1150,7 @@ model ChartOfAccount {
   moneyAccount      MoneyAccount?
   expenseCategories ExpenseCategory[]
   incomeCategories  IncomeCategory[]
+  voucherLines      VoucherLine[]
 
   @@map("chart_of_accounts")
 }
@@ -1154,22 +1178,24 @@ model MoneyAccount {
 }
 
 model JournalEntry {
-  id              String        @id @default(cuid())
-  entryNo         String        @unique // JV-2627-000123
-  date            DateTime      @db.Date
-  financialYearId String
-  financialYear   FinancialYear @relation(fields: [financialYearId], references: [id])
-  source          JournalSource
-  sourceId        String? // id of originating document
-  narration       String
-  totalDebit      Decimal       @db.Decimal(18, 2)
-  totalCredit     Decimal       @db.Decimal(18, 2)
-  status          JournalStatus @default(POSTED)
-  reversalOfId    String?       @unique
-  reversalOf      JournalEntry? @relation("JournalReversal", fields: [reversalOfId], references: [id])
-  reversedBy      JournalEntry? @relation("JournalReversal")
-  createdById     String
-  createdAt       DateTime      @default(now())
+  id                String        @id @default(cuid())
+  entryNo           String        @unique // JV-2627-000123
+  date              DateTime      @db.Date
+  financialYearId   String
+  financialYear     FinancialYear @relation(fields: [financialYearId], references: [id])
+  source            JournalSource
+  sourceId          String? // id of originating document
+  narration         String
+  totalDebit        Decimal       @db.Decimal(18, 2)
+  totalCredit       Decimal       @db.Decimal(18, 2)
+  status            JournalStatus @default(POSTED)
+  reversalOfId      String?       @unique
+  reversalOf        JournalEntry? @relation("JournalReversal", fields: [reversalOfId], references: [id])
+  reversedBy        JournalEntry? @relation("JournalReversal")
+  createdById       String
+  createdAt         DateTime      @default(now())
+  /// Phase 4: the approval that allowed this entry (large or Opening-Equity JV, large reversal, year-end close).
+  approvalRequestId String?       @unique
 
   lines           JournalLine[]
   stockMovements  StockMovement[]
@@ -1223,21 +1249,61 @@ model JournalLine {
 
 /// Manual vouchers (receipt/payment/contra/journal) — the "transactions" table
 model Voucher {
-  id             String       @id @default(cuid())
-  voucherNo      String       @unique
+  id             String        @id @default(cuid())
+  /// Gap-free RV/PV/CV/JV number, given at posting (drafts have none).
+  voucherNo      String?       @unique
   type           VoucherType
-  date           DateTime     @db.Date
+  date           DateTime      @db.Date
   narration      String
   reference      String?
-  amount         Decimal      @db.Decimal(18, 2)
-  journalEntryId String       @unique
-  journalEntry   JournalEntry @relation(fields: [journalEntryId], references: [id])
+  /// Total debits (= total credits).
+  amount         Decimal       @db.Decimal(18, 2)
+  status         VoucherStatus @default(DRAFT)
+  journalEntryId String?       @unique
+  journalEntry   JournalEntry? @relation(fields: [journalEntryId], references: [id], onDelete: Restrict)
   createdById    String
   approvedById   String?
-  createdAt      DateTime     @default(now())
+  createdAt      DateTime      @default(now())
+  updatedAt      DateTime      @default(now()) @updatedAt
+
+  submittedById      String?
+  submittedAt        DateTime?
+  postedById         String?
+  postedAt           DateTime?
+  /// JOURNAL_VOUCHER approval (JV above the threshold, or touching Opening Balance Equity).
+  approvalRequestId  String?   @unique
+  reversalEntryId    String?   @unique
+  reversedAt         DateTime?
+  reversedById       String?
+  reversalReason     String?
+  reversalApprovalId String?   @unique
+
+  lines VoucherLine[]
 
   @@index([date, type])
+  @@index([status])
   @@map("transactions")
+}
+
+/// Lines of a voucher as entered; editable only while the voucher is a draft. The posted journal is the truth.
+model VoucherLine {
+  id         String         @id @default(cuid())
+  voucherId  String
+  voucher    Voucher        @relation(fields: [voucherId], references: [id], onDelete: Cascade)
+  lineNo     Int
+  accountId  String
+  account    ChartOfAccount @relation(fields: [accountId], references: [id])
+  debit      Decimal        @default(0) @db.Decimal(18, 2)
+  credit     Decimal        @default(0) @db.Decimal(18, 2)
+  customerId String?
+  customer   Customer?      @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  supplierId String?
+  supplier   Supplier?      @relation(fields: [supplierId], references: [id], onDelete: Restrict)
+  memo       String?
+
+  @@unique([voucherId, lineNo])
+  @@index([accountId])
+  @@map("voucher_lines")
 }
 
 model ExpenseCategory {
@@ -1268,6 +1334,12 @@ model Expense {
   journalEntry   JournalEntry    @relation(fields: [journalEntryId], references: [id])
   createdById    String
   createdAt      DateTime        @default(now())
+
+  reversalEntryId    String?   @unique
+  reversedAt         DateTime?
+  reversedById       String?
+  reversalReason     String?
+  reversalApprovalId String?   @unique
 
   @@index([date])
   @@map("expenses")
@@ -1300,6 +1372,12 @@ model Income {
   journalEntry   JournalEntry   @relation(fields: [journalEntryId], references: [id])
   createdById    String
   createdAt      DateTime       @default(now())
+
+  reversalEntryId    String?   @unique
+  reversedAt         DateTime?
+  reversedById       String?
+  reversalReason     String?
+  reversalApprovalId String?   @unique
 
   @@index([date])
   @@map("incomes")
