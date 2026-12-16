@@ -27,14 +27,14 @@ Currency is BDT (৳), dates are DD-MM-YYYY, and the time zone is Asia/Dhaka.
    ```bash
    cp .env.example .env
    ```
-   Edit `.env`: set `DATABASE_URL` and `TEST_DATABASE_URL`, then choose `SEED_ADMIN_PASSWORD` (at least 10 characters), `SEED_COMPANY_NAME` and `SEED_FY_START`.
+   Edit `.env`: set `DATABASE_URL` and `TEST_DATABASE_URL`, then choose `SEED_ADMIN_PASSWORD` (at least 10 characters), `SEED_COMPANY_NAME` and `SEED_FY_START`, and set `DMS_DB_WRITE_KEY` to a new random value (`openssl rand -hex 32`). The database accepts approval requests and audit entries only from the application's transactions, which carry this key; without it the application cannot save anything that is audited.
    **Never commit `.env`.** The SMS and SMTP gateway credentials also live only in `.env`; they are used from Phase 5.
 
 3. **Install, migrate and seed:**
    ```bash
    npm ci
    npx prisma migrate deploy   # creates tables, constraints and integrity triggers
-   npm run db:seed             # roles, permissions, chart of accounts, company, financial year, Super Admin
+   npm run db:seed             # roles, permissions, chart of accounts, company, financial year, Super Admin; registers DMS_DB_WRITE_KEY
    ```
    The seed is idempotent: running it again changes nothing that already exists. It creates **configuration only**, never sample business data.
 
@@ -48,7 +48,7 @@ Currency is BDT (৳), dates are DD-MM-YYYY, and the time zone is Asia/Dhaka.
 
 ### Updating an existing installation
 
-After pulling a new phase, apply its migrations and run the seed again. The seed is idempotent: it only adds what is missing, such as the main warehouse and the standard units that came with Phase 2.
+After pulling a new phase, apply its migrations and run the seed again. The seed is idempotent: it only adds what is missing, such as the main warehouse and the standard units that came with Phase 2. From Phase 4 on, set `DMS_DB_WRITE_KEY` in `.env` first (`openssl rand -hex 32`); the seed registers it. Start the application only after these steps.
 
 ```bash
 npm ci
@@ -126,6 +126,7 @@ This rebuilds every control figure from the immutable journal and stock ledgers:
 | `npm run db:migrate` | Apply pending migrations (`prisma migrate deploy`) |
 | `npm run db:seed` | Seed configuration (idempotent) |
 | `npm run db:verify` | Ledger integrity check |
+| `npm run db:register-write-key` | Record `DMS_DB_WRITE_KEY` in the database (the seed does it too); to rotate, put the old key in `DMS_DB_WRITE_KEY_PREVIOUS` |
 | `npm run db:check-migrations` | Check that new migrations sort after the existing ones and that existing migrations are unchanged |
 
 ## Security notes for going live
@@ -133,6 +134,7 @@ This rebuilds every control figure from the immutable journal and stock ledgers:
 - Serve over **HTTPS** only, behind a reverse proxy (Nginx or Caddy). The session and CSRF cookies are marked `Secure` when `NODE_ENV=production`, so plain HTTP logins will not work.
 - Set `APP_URL` to the public URL. State-changing requests from any other origin are rejected.
 - Use a strong, unique database password and do not expose PostgreSQL to the internet.
+- Keep `DMS_DB_WRITE_KEY` only in the server's environment, separate from anyone who has database access; rotate it if it may have leaked.
 - Keep `.env`, `storage/` and `backups/` out of version control and readable only by the app user.
 - Posted financial records cannot be edited or deleted, even directly in SQL: database triggers refuse it. Corrections are made by reversal entries.
 

@@ -157,8 +157,9 @@ describe("db:verify Phase 4 checks catch direct database edits", () => {
          VALUES ('v-jv2','JV-T-2','JOURNAL','2026-12-03','t',30000,'POSTED','jv2','${user}',now(),now())`,
     ]);
     expect((await failures()).has(CHECK.jv)).toBe(false);
-    await prisma.auditLog.create({ data: { userId: user, action: "UPDATE_SETTINGS", entity: "SystemSetting",
-      before: { "posting.journalApprovalThreshold": "50000" }, after: { "posting.journalApprovalThreshold": "20000" }, createdAt: new Date(Date.now() + 1000) } });
+    // The settings change is audited by the application; the database stamps its time (migration 20261219001100).
+    await withTx((tx) => tx.auditLog.create({ data: { userId: user, action: "UPDATE_SETTINGS", entity: "SystemSetting",
+      before: { "posting.journalApprovalThreshold": "50000" }, after: { "posting.journalApprovalThreshold": "20000" } } }));
     await prisma.systemSetting.upsert({ where: { key: "posting.journalApprovalThreshold" }, update: { value: "20000" }, create: { key: "posting.journalApprovalThreshold", value: "20000", group: "BUSINESS" } });
     expect((await failures()).has(CHECK.jv)).toBe(false);
   });

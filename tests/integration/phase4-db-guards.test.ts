@@ -20,14 +20,15 @@ const fy = () => prisma.financialYear.findUniqueOrThrow({ where: { id: fyId } })
 
 /** A request raised and then decided, as the application does (unlock and close requests must start PENDING). */
 async function approval(type: string, entity: string, entityId: string, requestedById: string, decidedById: string, payload?: object) {
-  const r = await prisma.approvalRequest.create({
+  // Approval rows are written through the application's (attested) transactions (migration 20261219001100).
+  const r = await withTx((tx) => tx.approvalRequest.create({
     data: { type: type as never, entity, entityId, reason: "test", requestedById, payload: payload ?? undefined },
-  }); // a non-Admin requester is refused here for unlock / close (migration 000700)
+  })); // a non-Admin requester is refused here for unlock / close (migration 000700)
   try {
-    return await prisma.approvalRequest.update({ where: { id: r.id }, data: { status: "APPROVED", decidedById, decidedAt: new Date() } });
+    return await withTx((tx) => tx.approvalRequest.update({ where: { id: r.id }, data: { status: "APPROVED", decidedById, decidedAt: new Date() } }));
   } catch (e) {
     // A refused decision leaves the request pending (one pending request per document): withdraw it.
-    await prisma.approvalRequest.update({ where: { id: r.id }, data: { status: "CANCELLED" } });
+    await withTx((tx) => tx.approvalRequest.update({ where: { id: r.id }, data: { status: "CANCELLED" } }));
     throw e;
   }
 }
@@ -87,7 +88,8 @@ describe("accounting documents: restricted accounts and approvals (D1, D9, D10, 
     await expect(approval("JOURNAL_VOUCHER", "Voucher", "x", adminA, adminA)).rejects.toThrow(/approval_not_self/);
     const posted = await withTx(async (tx) => {
       const v = await tx.voucher.create({ data: { type: "JOURNAL", date: new Date("2026-12-15T00:00:00Z"), narration: "large", amount: "0", createdById: adminA } });
-      const a = await tx.approvalRequest.create({ data: { type: "JOURNAL_VOUCHER", entity: "Voucher", entityId: v.id, reason: "t", status: "APPROVED", requestedById: adminA, decidedById: accountant, decidedAt: new Date() } });
+      const p = await tx.approvalRequest.create({ data: { type: "JOURNAL_VOUCHER", entity: "Voucher", entityId: v.id, reason: "t", requestedById: adminA } });
+      const a = await tx.approvalRequest.update({ where: { id: p.id }, data: { status: "APPROVED", decidedById: accountant, decidedAt: new Date() } });
       const je = await postJournal(tx, { date: "2026-12-15", source: "VOUCHER", sourceId: v.id, narration: "large", userId: adminA, approvalRequestId: a.id,
         lines: [{ account: { key: "DRAWINGS" }, debit: "60000" }, { account: { key: "CASH" }, credit: "60000" }] });
       return tx.voucher.update({ where: { id: v.id }, data: { status: "POSTED", journalEntryId: je.id, voucherNo: "T-LARGE", amount: je.totalDebit, postedAt: new Date(), postedById: adminA, approvalRequestId: a.id } });

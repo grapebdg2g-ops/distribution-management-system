@@ -1,6 +1,7 @@
 import { execSync } from "node:child_process";
 import { config } from "dotenv";
 import pg from "pg";
+import { testWriteKey } from "../test-write-key";
 
 /** Fresh e2e database: create if missing, rebuild schema from migrations, seed configuration. */
 async function prepare() {
@@ -18,7 +19,7 @@ async function prepare() {
   await c.connect();
   await c.query("DROP SCHEMA IF EXISTS public CASCADE; CREATE SCHEMA public;");
   await c.end();
-  const env = { ...process.env, DATABASE_URL: url, SEED_ADMIN_PASSWORD: "TestOnly-Seed-2026", SEED_COMPANY_NAME: "E2E Distribution Ltd" };
+  const env = { ...process.env, DATABASE_URL: url, SEED_ADMIN_PASSWORD: "TestOnly-Seed-2026", SEED_COMPANY_NAME: "E2E Distribution Ltd", DMS_DB_WRITE_KEY: testWriteKey(url) };
   execSync("npx prisma migrate deploy", { env, stdio: "pipe" });
   execSync("npx prisma db seed", { env, stdio: "pipe" });
 }

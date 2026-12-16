@@ -18,6 +18,7 @@
     "db:reset": "prisma migrate reset --force",
     "db:verify": "tsx scripts/verify-ledgers.ts",
     "db:check-migrations": "tsx scripts/check-migration-order.ts",
+    "db:register-write-key": "tsx scripts/register-write-key.ts",
     "test": "vitest run",
     "test:unit": "vitest run tests/unit",
     "test:integration": "vitest run tests/integration",

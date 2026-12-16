@@ -3,7 +3,7 @@
  * permission rules, and the protected tables refuse TRUNCATE (migration 20261219000900).
  */
 import { beforeAll, describe, expect, it } from "vitest";
-import { prisma } from "@/server/db";
+import { prisma, withTx } from "@/server/db";
 import { POST as lockRoute } from "@/app/api/v1/financial-years/[id]/lock/route";
 import { POST as unlockRoute } from "@/app/api/v1/financial-years/[id]/unlock-requests/route";
 import { POST as closeRoute } from "@/app/api/v1/financial-years/[id]/close-requests/route";
@@ -72,7 +72,7 @@ describe("protected tables refuse TRUNCATE", () => {
   );
 
   it("the audit log stays complete", async () => {
-    await prisma.auditLog.create({ data: { userId: accountant.user.id, action: "PERIOD_LOCK", entity: "FinancialYear", entityId: fyId } });
+    await withTx((tx) => tx.auditLog.create({ data: { userId: accountant.user.id, action: "PERIOD_LOCK", entity: "FinancialYear", entityId: fyId } }));
     const n = await prisma.auditLog.count();
     expect(n).toBeGreaterThan(0);
     await expect(prisma.$executeRawUnsafe(`DELETE FROM "audit_logs"`)).rejects.toThrow(/DMS_IMMUTABLE/);

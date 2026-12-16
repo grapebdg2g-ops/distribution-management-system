@@ -5,7 +5,7 @@
  * (drafts, posting, approvals, reversals) must keep working.
  */
 import { beforeAll, describe, expect, it } from "vitest";
-import { prisma } from "@/server/db";
+import { prisma, withTx } from "@/server/db";
 import { createPurchase, postPurchase, recordSupplierPayment, reversePurchase, reverseSupplierPayment, updatePurchase, deletePurchase } from "@/server/modules/purchases/service";
 import { createPurchaseReturn, postPurchaseReturn } from "@/server/modules/purchases/returns";
 import { createAdjustment, decideAdjustment, submitAdjustment, updateAdjustment, deleteAdjustment } from "@/server/modules/stock/service";
@@ -158,7 +158,17 @@ describe("stock adjustments", () => {
       prisma.$executeRawUnsafe(`INSERT INTO "approval_requests" ("id","type","entity","entityId","reason","status","requestedById","decidedById","decidedAt")
         VALUES ('forged', 'STOCK_ADJUSTMENT', 'StockAdjustment', $1, 'x', 'APPROVED', $2, $2, now())`, ids.draftAdj, adminId),
       prisma.$executeRawUnsafe(`UPDATE "stock_adjustments" SET "status" = 'POSTED', "approvedById" = $2, "approvedAt" = now() WHERE "id" = $1`, ids.draftAdj, adminId),
-    ])).rejects.toThrow(/approval_not_self|DMS_APPROVAL_REQUIRED/);
+    ])).rejects.toThrow(/approval_not_self|DMS_APPROVAL_REQUIRED|DMS_APPROVAL_INTEGRITY/);
+    // Also inside the application's own (attested) transaction: the forged row is refused, and a
+    // self-decided one cannot be made either (migration 20261219001100).
+    await expect(withTx(async (tx) => {
+      await tx.$executeRawUnsafe(`INSERT INTO "approval_requests" ("id","type","entity","entityId","reason","status","requestedById","decidedById","decidedAt")
+        VALUES ('forged2', 'STOCK_ADJUSTMENT', 'StockAdjustment', $1, 'x', 'APPROVED', $2, $2, now())`, ids.draftAdj, adminId);
+    })).rejects.toThrow(/must be PENDING and undecided/);
+    await expect(withTx(async (tx) => {
+      const r = await tx.approvalRequest.create({ data: { type: "STOCK_ADJUSTMENT", entity: "StockAdjustment", entityId: ids.draftAdj, reason: "x", requestedById: adminId } });
+      await tx.approvalRequest.update({ where: { id: r.id }, data: { status: "APPROVED", decidedById: adminId, decidedAt: new Date() } });
+    })).rejects.toThrow(/approval_not_self/);
     expect((await prisma.stockAdjustment.findUniqueOrThrow({ where: { id: ids.draftAdj } })).status).toBe("DRAFT");
   });
 });

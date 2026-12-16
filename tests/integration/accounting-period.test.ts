@@ -394,7 +394,7 @@ describe("15. concurrency", () => {
 
 describe("decideClose guards", () => {
   it("refuses a decision by a non-Admin even through the module", async () => {
-    const r = await prisma.approvalRequest.create({ data: { type: "YEAR_END_CLOSE", entity: "FinancialYear", entityId: curId, reason: "t", requestedById: admin1.user.id } });
+    const r = await withTx((tx) => tx.approvalRequest.create({ data: { type: "YEAR_END_CLOSE", entity: "FinancialYear", entityId: curId, reason: "t", requestedById: admin1.user.id } }));
     await expect(decideClose(accountant.auth, r.id, "APPROVED", null, meta)).rejects.toThrow(/Only an Admin or Super Admin/);
     await decide(admin2.auth, r.id, "REJECTED", "Not now", meta);
     expect((await fy(curId)).isClosed).toBe(false);

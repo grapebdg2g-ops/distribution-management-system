@@ -85,9 +85,20 @@ export async function requestApproval(
   req: { type: ApprovalType; entity: string; entityId: string; reason: string; payload?: Prisma.InputJsonValue },
   meta: Meta,
 ) {
-  const existing = await prisma.approvalRequest.findFirst({ where: { type: req.type, entity: req.entity, entityId: req.entityId, status: "PENDING" } });
+  const pending = () => prisma.approvalRequest.findFirst({ where: { type: req.type, entity: req.entity, entityId: req.entityId, status: "PENDING" } });
+  const existing = await pending();
   if (existing) return existing;
-  return withTx((tx) => requestApprovalIn(tx, actor, req, meta));
+  try {
+    return await withTx((tx) => requestApprovalIn(tx, actor, req, meta));
+  } catch (e) {
+    // Two requests at the same moment: the unique index approval_one_pending lets one through; the
+    // other gets that same pending request back.
+    if ((e as { code?: string }).code === "P2002") {
+      const winner = await pending();
+      if (winner) return winner;
+    }
+    throw e;
+  }
 }
 
 /** Create the request inside the caller's transaction (the document's status changes with it). */
