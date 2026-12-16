@@ -78,7 +78,6 @@ async function productInfo(db: Db, ids: string[]): Promise<Map<string, ProductIn
   return new Map(rows.map((p) => [p.id, { id: p.id, name: p.name, status: p.status, allowDecimal: p.unit.allowDecimal }]));
 }
 
-/** Lock (creating if needed) the inventory rows of these products, in id order to avoid deadlocks. */
 /**
  * Value and unit cost of taking `out` units out of stock at WAC, exactly as posting does it: qty × avg
  * rounded to paisa, or everything that is left when the stock goes to zero (no rounding residue).
@@ -102,6 +101,7 @@ export async function stockState(db: Db, warehouseId: string, productIds: string
   return new Map(rows.map((r) => [r.productId, { qty: dec(r.qtyOnHand.toString()), avg: dec(r.avgCost.toString()), value: valueBy.get(r.productId) ?? new D(0) }]));
 }
 
+/** Lock (creating if needed) the inventory rows of these products, in id order to avoid deadlocks. */
 async function lockInventory(tx: Tx, warehouseId: string, productIds: string[]) {
   const ids = [...new Set(productIds)].sort();
   for (const id of ids) {

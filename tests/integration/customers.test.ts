@@ -107,24 +107,24 @@ describe("Walk-in Customer (decision Q6)", () => {
 
 describe("SR/DSR list (decision Q2)", () => {
   it("creates SR and DSR records with codes and a linked staff record", async () => {
-    const sr = await createRep(admin, { name: "Sabbir", type: "SR", mobile: "01711111111" }, meta);
+    const sr = await createRep(admin, { name: "Test Rep", type: "SR", mobile: "01711111111" }, meta);
     const dsr = await createRep(admin, { name: "Jamal", type: "DSR", mobile: "01722222222" }, meta);
     expect(sr.code).toBe("SR00001");
     expect(dsr.code).toBe("DSR00002");
     const rep = await prisma.salesRepresentative.findUniqueOrThrow({ where: { id: sr.id }, include: { employee: true } });
-    expect(rep.employee).toMatchObject({ name: "Sabbir", mobile: "01711111111", designation: "Sales Representative", code: "EMP00001" });
+    expect(rep.employee).toMatchObject({ name: "Test Rep", mobile: "01711111111", designation: "Sales Representative", code: "EMP00001" });
     await expect(createRep(admin, { name: "Other", type: "SR", mobile: "01711111111" }, meta)).rejects.toThrow(/already uses this mobile/);
     await expect(createRep(admin, { name: "Other", type: "XX", mobile: "01733333333" }, meta)).rejects.toThrow();
   });
 
   it("deactivates and reactivates (audited); inactive SR/DSRs cannot be picked on new documents", async () => {
-    const sr = await createRep(admin, { name: "Sabbir", type: "SR", mobile: "01711111111" }, meta);
-    await updateRep(admin, sr.id, { name: "Sabbir", type: "SR", mobile: "01711111111", status: "INACTIVE" }, meta);
+    const sr = await createRep(admin, { name: "Test Rep", type: "SR", mobile: "01711111111" }, meta);
+    await updateRep(admin, sr.id, { name: "Test Rep", type: "SR", mobile: "01711111111", status: "INACTIVE" }, meta);
     expect((await repOptions()).map((r) => r.id)).not.toContain(sr.id);
     expect((await repOptions([sr.id])).map((r) => r.id)).toContain(sr.id); // kept on old documents
     await expect(assertRepUsable(prisma, sr.id)).rejects.toThrow(/inactive/);
     await expect(assertRepUsable(prisma, sr.id, sr.id)).resolves.toBeUndefined();
-    await updateRep(admin, sr.id, { name: "Sabbir Ahmed", type: "DSR", mobile: "01711111111", status: "ACTIVE" }, meta);
+    await updateRep(admin, sr.id, { name: "Test Rep Renamed", type: "DSR", mobile: "01711111111", status: "ACTIVE" }, meta);
     const acts = (await prisma.auditLog.findMany({ where: { entity: "SalesRepresentative", entityId: sr.id }, orderBy: { createdAt: "asc" } })).map((l) => l.action);
     expect(acts).toEqual(["CREATE", "DEACTIVATE", "ACTIVATE"]);
   });
