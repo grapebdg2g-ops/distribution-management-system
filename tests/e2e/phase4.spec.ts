@@ -163,4 +163,29 @@ test.describe.serial("Phase 4 accounting", () => {
     await expect(page.getByRole("heading", { name: /^Journal voucher JV-\d{4}-\d{6}$/ })).toBeVisible();
     await expect(page.getByText("Approval trail")).toBeVisible();
   });
+  test("statements: trial balance agrees, ledger drills down, CSV exports", async ({ page }) => {
+    await signIn(page, ADMIN);
+    await page.goto("/accounting/statements");
+    await page.getByRole("link", { name: /Trial Balance/ }).first().click();
+    await expect(page.getByRole("heading", { name: "Trial Balance", exact: true })).toBeVisible();
+    const total = page.getByRole("row", { name: /^Total/ });
+    const cells = total.getByRole("cell");
+    await expect(cells.nth(1)).toHaveText(await cells.nth(2).innerText());
+    await expect(page.getByText("Debits and credits do not agree")).toHaveCount(0);
+
+    await page.getByRole("link", { name: "Cash in Hand", exact: true }).click();
+    await expect(page.getByRole("heading", { name: "General Ledger", exact: true })).toBeVisible();
+    await expect(page.getByText("Closing balance")).toBeVisible();
+
+    await page.goto("/accounting/statements/profit-loss");
+    await expect(page.getByRole("cell", { name: /^Net (profit|loss)$/ })).toBeVisible();
+    await page.goto("/accounting/statements/balance-sheet");
+    await expect(page.getByText("Assets do not equal")).toHaveCount(0);
+    await page.goto("/accounting/statements/cash-flow");
+    await expect(page.getByText("does not reconcile")).toHaveCount(0);
+
+    const download = page.waitForEvent("download");
+    await page.getByRole("link", { name: "Export CSV" }).click();
+    expect((await download).suggestedFilename()).toMatch(/\.csv$/);
+  });
 });

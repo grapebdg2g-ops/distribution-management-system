@@ -61,3 +61,14 @@ export function DateRange() {
     </div>
   );
 }
+
+/** Single "as at" date bound to ?asOf= (statements such as the trial balance and balance sheet). */
+export function AsOfDate({ label = "As at" }: { label?: string }) {
+  const { sp, set } = useSetParam();
+  return (
+    <label className="flex items-center gap-2 text-sm text-zinc-600">
+      {label}
+      <DateInput aria-label={label} value={sp.get("asOf") ?? ""} onChange={(d) => set({ asOf: d || undefined })} className="w-40" />
+    </label>
+  );
+}

@@ -82,6 +82,7 @@ export const NAV: NavItem[] = [
       { label: "Expense Categories", href: "/accounting/expense-categories", module: "accounting" },
       { label: "Income Categories", href: "/accounting/income-categories", module: "accounting" },
       { label: "Approvals", href: "/accounting/approvals", module: "approvals" },
+      { label: "Statements", href: "/accounting/statements", module: "reports" },
     ],
   },
   { label: "Staff", href: "/staff", icon: "Users", module: "staff", phase: 5 },

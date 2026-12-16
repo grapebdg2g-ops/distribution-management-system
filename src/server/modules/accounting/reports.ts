@@ -1,0 +1,156 @@
+import "server-only";
+import { prisma } from "../../db";
+import { AppError, forbidden } from "../../errors";
+import { audit } from "../../audit";
+import { can, type AuthContext } from "../../auth/session";
+import { balanceSheet, cashbook, cashFlow, cashPosition, generalLedger, profitLoss, supplierStatement, trialBalance, assertRange } from "./statements";
+import { VOUCHER_LABEL } from "./vouchers";
+import { dbDateToISO, formatDate, monthStartISO, todayISO } from "@/lib/dates";
+import { moneyStr } from "@/lib/money";
+
+type Meta = { ip?: string | null; requestId?: string | null };
+
+/** Statements served by GET /api/v1/accounting/reports/:report (plan §M8, D17). */
+export const REPORTS = {
+  "trial-balance": "Trial Balance",
+  "general-ledger": "General Ledger",
+  "profit-loss": "Profit & Loss",
+  "balance-sheet": "Balance Sheet",
+  "cash-flow": "Cash Flow",
+  cashbook: "Cashbook",
+  "cash-position": "Cash & Bank Position",
+  "supplier-statement": "Supplier Statement",
+  "voucher-register": "Voucher Register",
+  "expense-register": "Expense Register",
+  "income-register": "Income Register",
+} as const;
+export type ReportKey = keyof typeof REPORTS;
+export const isReport = (k: string): k is ReportKey => k in REPORTS;
+
+export type ReportParams = { asOf?: string; from?: string; to?: string; accountId?: string; moneyAccountId?: string; supplierId?: string };
+
+/** reports:VIEW for everything; the General Ledger and Cashbook also need accounting:VIEW (plan §8). */
+export function assertReportAccess(auth: AuthContext, report: ReportKey, csv: boolean) {
+  if (!can(auth, "reports", "VIEW")) throw forbidden("You do not have permission to view financial statements");
+  if ((report === "general-ledger" || report === "cashbook") && !can(auth, "accounting", "VIEW")) throw forbidden("The ledger needs the accounting view permission");
+  if (csv && !can(auth, "reports", "EXPORT")) throw forbidden("You do not have permission to export statements");
+}
+
+export function defaults(p: ReportParams) {
+  const to = p.to || todayISO();
+  return { asOf: p.asOf || todayISO(), to, from: p.from || monthStartISO(to) };
+}
+
+function need(v: string | undefined, field: string, what: string) {
+  if (!v) throw new AppError("VALIDATION_ERROR", `Choose ${what}`, { fieldErrors: { [field]: [`Choose ${what}`] } });
+  return v;
+}
+
+async function register(kind: "voucher" | "expense" | "income", from: string, to: string) {
+  assertRange(from, to);
+  const date = { gte: new Date(`${from}T00:00:00Z`), lte: new Date(`${to}T00:00:00Z`) };
+  if (kind === "voucher") {
+    const rows = await prisma.voucher.findMany({ where: { date, status: { in: ["POSTED", "REVERSED"] } }, orderBy: [{ date: "asc" }, { voucherNo: "asc" }] });
+    return rows.map((r) => ({ id: r.id, date: dbDateToISO(r.date), no: r.voucherNo ?? "", type: VOUCHER_LABEL[r.type], detail: r.narration, reference: r.reference ?? "", amount: moneyStr(r.amount.toString()), status: r.status }));
+  }
+  const include = { category: { select: { name: true } }, moneyAccount: { select: { name: true } } } as const;
+  const rows = kind === "expense"
+    ? (await prisma.expense.findMany({ where: { date }, include, orderBy: [{ date: "asc" }, { expenseNo: "asc" }] })).map((r) => ({ ...r, no: r.expenseNo }))
+    : (await prisma.income.findMany({ where: { date }, include, orderBy: [{ date: "asc" }, { incomeNo: "asc" }] })).map((r) => ({ ...r, no: r.incomeNo }));
+  return rows.map((r) => ({ id: r.id, date: dbDateToISO(r.date), no: r.no, type: r.category.name, detail: [r.moneyAccount.name, r.description].filter(Boolean).join(" · "), reference: r.reference ?? "", amount: moneyStr(r.amount.toString()), status: r.status }));
+}
+
+export async function runReport(report: ReportKey, p: ReportParams) {
+  const d = defaults(p);
+  switch (report) {
+    case "trial-balance": return trialBalance(d.asOf);
+    case "general-ledger": return generalLedger(need(p.accountId, "accountId", "an account"), d.from, d.to);
+    case "profit-loss": return profitLoss(d.from, d.to);
+    case "balance-sheet": return balanceSheet(d.asOf);
+    case "cash-flow": return cashFlow(d.from, d.to);
+    case "cashbook": return cashbook(need(p.moneyAccountId, "moneyAccountId", "a cash, bank or mobile account"), d.from, d.to);
+    case "cash-position": return cashPosition(d.asOf);
+    case "supplier-statement": return supplierStatement(need(p.supplierId, "supplierId", "a supplier"), d.from, d.to);
+    case "voucher-register": return { from: d.from, to: d.to, rows: await register("voucher", d.from, d.to) };
+    case "expense-register": return { from: d.from, to: d.to, rows: await register("expense", d.from, d.to) };
+    case "income-register": return { from: d.from, to: d.to, rows: await register("income", d.from, d.to) };
+  }
+}
+
+type Cell = string | number | null | undefined;
+
+/** The same figures as rows for CSV (cells are escaped against formula injection by csvResponse). */
+export async function reportCsv(auth: AuthContext, report: ReportKey, p: ReportParams, meta: Meta): Promise<{ name: string; rows: Cell[][] }> {
+  const r = await runReport(report, p);
+  const d = defaults(p);
+  const f = (iso: Date | string) => formatDate(iso);
+  let rows: Cell[][];
+  let name: string;
+  switch (report) {
+    case "trial-balance": {
+      const t = r as Awaited<ReturnType<typeof trialBalance>>;
+      rows = [["Trial Balance as at", f(t.asOf)], [], ["Code", "Account", "Type", "Debit", "Credit"], ...t.lines.map((l) => [l.code, l.name, l.type, l.debit, l.credit]), ["", "Total", "", t.totalDebit, t.totalCredit]];
+      name = `trial-balance-${t.asOf}`; break;
+    }
+    case "general-ledger": case "cashbook": {
+      const g = r as Awaited<ReturnType<typeof generalLedger>>;
+      rows = [[`${g.account.code} ${g.account.name}`, `${f(g.from)} to ${f(g.to)}`], [], ["Date", "Entry", "Narration", "Party", "Debit", "Credit", "Balance"],
+        ["", "", "Opening balance", "", "", "", g.opening], ...g.rows.map((l) => [f(l.date), l.entryNo, l.memo ? `${l.narration} (${l.memo})` : l.narration, l.party, l.debit, l.credit, l.balance]),
+        ["", "", "Closing balance", "", g.totalDebit, g.totalCredit, g.closing]];
+      name = `${report}-${g.account.code}-${g.from}-to-${g.to}`; break;
+    }
+    case "profit-loss": {
+      const pl = r as Awaited<ReturnType<typeof profitLoss>>;
+      rows = [["Profit & Loss", `${f(pl.from)} to ${f(pl.to)}`], []];
+      for (const s of pl.sections) {
+        rows.push([s.title], ...s.lines.map((l) => [l.code, l.name, l.amount]), ["", `Total ${s.title.toLowerCase()}`, s.total], []);
+        if (s.key === "costOfSales") rows.push(["", "Gross profit", pl.grossProfit], []);
+      }
+      rows.push(["", "Net profit", pl.netProfit]);
+      name = `profit-loss-${pl.from}-to-${pl.to}`; break;
+    }
+    case "balance-sheet": {
+      const b = r as Awaited<ReturnType<typeof balanceSheet>>;
+      rows = [["Balance Sheet as at", f(b.asOf)], []];
+      const block = (title: string, groups: typeof b.assets.groups, total: string, extra?: Cell[]) => {
+        rows.push([title]);
+        for (const g of groups) rows.push([g.code, g.name, ""], ...g.lines.map((l) => [l.code, `  ${l.name}`, l.amount]), ["", `Total ${g.name}`, g.total]);
+        if (extra) rows.push(extra);
+        rows.push(["", `Total ${title.toLowerCase()}`, total], []);
+      };
+      block("Assets", b.assets.groups, b.assets.total);
+      block("Liabilities", b.liabilities.groups, b.liabilities.total);
+      block("Equity", b.equity.groups, b.equity.total, ["", "Profit not yet closed", b.equity.profitNotClosed]);
+      rows.push(["", "Total liabilities and equity", b.totalLiabilitiesAndEquity]);
+      name = `balance-sheet-${b.asOf}`; break;
+    }
+    case "cash-flow": {
+      const c = r as Awaited<ReturnType<typeof cashFlow>>;
+      rows = [["Cash Flow", `${f(c.from)} to ${f(c.to)}`], [], ["", "Opening cash, bank and mobile balance", c.opening], []];
+      for (const [k, title] of [["operating", "Operating activities"], ["investing", "Investing activities"], ["financing", "Financing activities"], ["unclassified", "Unclassified"]] as const) {
+        rows.push([title], ...c[k].items.map((i) => ["", i.label, i.amount]), ["", `Net cash from ${title.toLowerCase()}`, c[k].total], []);
+      }
+      rows.push(["", "Net change", c.netChange], ["", "Closing cash, bank and mobile balance", c.closing]);
+      name = `cash-flow-${c.from}-to-${c.to}`; break;
+    }
+    case "cash-position": {
+      const c = r as Awaited<ReturnType<typeof cashPosition>>;
+      rows = [["Cash & bank position as at", f(c.asOf)], [], ["Code", "Account", "Kind", "Balance"], ...c.rows.map((a) => [a.code, a.name, a.kind, a.balance]), ["", "Total", "", c.total]];
+      name = `cash-position-${c.asOf}`; break;
+    }
+    case "supplier-statement": {
+      const s = r as Awaited<ReturnType<typeof supplierStatement>>;
+      rows = [[`${s.supplier.companyName} (${s.supplier.code})`, `${f(s.from)} to ${f(s.to)}`], [], ["Date", "Entry", "Narration", "Debit", "Credit", "Balance (we owe)"],
+        ["", "", "Opening balance", "", "", s.opening], ...s.rows.map((l) => [f(l.date), l.entryNo, l.narration, l.debit, l.credit, l.balance]), ["", "", "Closing balance", "", "", s.closing]];
+      name = `supplier-statement-${s.supplier.code}-${s.from}-to-${s.to}`; break;
+    }
+    default: {
+      const g = r as { from: string; to: string; rows: Awaited<ReturnType<typeof register>> };
+      rows = [[REPORTS[report], `${f(g.from)} to ${f(g.to)}`], [], ["Date", "Number", report === "voucher-register" ? "Type" : "Category", "Details", "Reference", "Amount", "Status"],
+        ...g.rows.map((x) => [f(x.date), x.no, x.type, x.detail, x.reference, x.amount, x.status])];
+      name = `${report}-${g.from}-to-${g.to}`;
+    }
+  }
+  await audit(prisma, { userId: auth.user.id, action: "EXPORT", entity: "Report", entityId: report, after: { report, ...p, from: d.from, to: d.to, asOf: d.asOf }, ...meta });
+  return { name: `${name}.csv`, rows };
+}
