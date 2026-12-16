@@ -3,7 +3,7 @@
 Project: Distribution Management System (wholesale + retail, Bangladesh, BDT)
 
 ## Current status
-**Stage:** Phase 2 merged into `main` (merge commit `babd16f`, 15-12-2026). **Phase 3 (Sales, Customers & Orders) implemented** on branch `phase-3` under the approved plan docs/PHASE3_PLAN.md (decisions Q1–Q10), delivered through a draft pull request and **waiting for the owner's review**. Not to be merged without the owner's approval. Phase 4 not started.
+**Stage:** Phase 3 (Sales, Customers & Orders) **completed and merged into `main`** (merge commit `7626619`, approved commit `debb4d1`, 16-12-2026; both CI jobs passed). **Phase 4 (Accounting) in progress** on branch `phase-4` under the approved plan docs/PHASE4_PLAN.md (decisions D1–D20, requirements M1–M7, interpretation points C1–C6), delivered through a draft pull request. Not to be merged without the owner's approval.
 
 ## Phases
 | Phase | Scope | Status |
@@ -11,8 +11,8 @@ Project: Distribution Management System (wholesale + retail, Bangladesh, BDT)
 | 0 | Design documents | ✅ Approved 15-12-2026 |
 | 1 | Foundation: setup, DB, auth, RBAC, layout, settings, tests | ✅ Complete (pushed, commit 74a19b5) |
 | 2 | Products & Inventory, Purchase (landed cost), imports | ✅ Merged into `main` 15-12-2026 |
-| 3 | Sales & Customers (wholesale/retail, delivery, returns, collections, orders, counts) | ✅ Implemented — awaiting owner review (draft PR, branch `phase-3`) |
-| 4 | Accounting (vouchers, expenses/income, statements, opening balances) | Pending |
+| 3 | Sales & Customers (wholesale/retail, delivery, returns, collections, orders, counts) | ✅ Merged into `main` 16-12-2026 (merge commit `7626619`) |
+| 4 | Accounting (vouchers, expenses/income, statements, opening balances, period lock, year-end close) | 🚧 In progress — approved plan docs/PHASE4_PLAN.md, branch `phase-4` |
 | 5 | Business operations (SR/DSR, commission, SMS/email, reports) | Pending |
 | 6 | Hardening, performance, deployment | Pending |
 
@@ -405,7 +405,9 @@ Unit tests: `tests/unit/migration-order.test.ts`.
 - Phase 4: the voucher screens must not offer the Inventory account (already refused by the engine and the database), plus the other controls in WORKFLOWS §2.6.
 - The E2E suite must run as a whole (Phase 2 tests use users and passwords created by Phase 1 tests).
 
-## Phase 3 — implemented (15-12-2026), awaiting owner review
+## Phase 3 — completed and merged (16-12-2026)
+Approved by the owner and merged into `main` with merge commit `7626619` (tree identical to the approved commit `debb4d1`); both CI jobs passed on `main`.
+
 Scope and decisions: docs/PHASE3_PLAN.md (Q1–Q10). Built in seven steps on branch `phase-3`, each tested and pushed:
 
 | Step | Commit | What |
@@ -514,6 +516,7 @@ Invoice AR = grand total less payment at sale · allocations within receipt and 
 | 15-12-2026 | Phase 3: return credit and cost are shared by quantity on the running total, and the DB backstop checks the same per-unit limit (second migration) |
 | 16-12-2026 | Owner: a sales return first reduces the invoice's outstanding amount; only the rest may be refunded in money, never more than was collected on the invoice (Walk-in rule Q9 kept). Enforced in the service and recomputed by the database at posting; a collection that funded a refund cannot be reversed |
 | 15-12-2026 | Phase 3: stock counts reuse the Phase 2 adjustment approval (posting in the same transaction as the decision) instead of a second posting path |
+| 16-12-2026 | Owner approved Phase 3 and it was merged (`7626619`). Owner approved the Phase 4 plan (docs/PHASE4_PLAN.md: D1–D20, M1–M7, C1–C6 as recommended) and authorized implementation on branch `phase-4` |
 | 15-12-2026 | Phase 2: spreadsheet libraries `read-excel-file` (read .xlsx) and `papaparse` (CSV) chosen; `exceljs` and `write-excel-file` rejected because of audit advisories. Templates and reports are CSV, which Excel opens directly |
 
 ## Known environment notes
