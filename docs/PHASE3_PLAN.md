@@ -118,7 +118,14 @@ The scope follows the agreed phase list ("3 · Sales, Customers, Orders, Invoice
   - the credited price is the net rate actually charged on that line, after item discount and its share of the invoice discount, recomputed from the invoice and not typed in;
   - the original cost is the line's stored unit cost (WAC at the sale).
 - **Restocked returns** go back in at the original unit cost (Dr Inventory / Cr COGS). **Damaged returns** do not go into stock (Dr Damaged Stock / Cr COGS).
-- **Registered customers:** the return is settled to the customer's account (Cr AR) by default, or **refunded** from a money account.
+- **Registered customers** (owner's rule, 16-12-2026, replacing "credited by default, or refunded"):
+  - the return first reduces what is still outstanding on the original invoice (Cr AR);
+  - a cash, bank or mobile-banking refund is allowed only for the credit left after the outstanding amount is fully adjusted;
+  - the refund never exceeds what was actually collected against that invoice (less earlier refunds);
+  - an unpaid or partly paid invoice whose return does not exceed its outstanding balance gets no money refund;
+  - without a refund account, the rest stays on the customer's account as an advance;
+  - credit beyond what the invoice charged (possible only after a negative round-off) reverses that round-off;
+  - enforced in the service and recomputed by the database at posting (migration `20261218000200`); a collection that funded a refund cannot be reversed.
 - **Walk-in Customer invoices (decision Q9):** the return is **always refunded through a money account**: cash, bank or mobile banking, chosen on the return.
   - The Walk-in Customer's account is never credited, so no advance or credit balance can arise.
   - "Credit to account" is not offered on screen, and the service, the API and the database refuse it (§3).
@@ -203,7 +210,7 @@ The resolved price is stored on each line as `listRate`, and the price charged a
 | Cost of the sale | COGS = Σ qty × WAC | Inventory |
 | Paid at sale | Money account | AR (customer) — so cash sales also appear in the customer ledger and cashbook |
 | Collection | Money account | AR (customer) |
-| Sales return, registered customer | Sales Returns | AR (customer) or money account (refund) |
+| Sales return, registered customer | Sales Returns | AR (customer) up to the invoice's outstanding amount; the rest to a money account (refund, ≤ collected on the invoice) or AR as an advance |
 | Sales return, Walk-in Customer | Sales Returns | Money account (refund) only, never AR (decision Q9) |
 | Return of stock | Inventory at original unit cost (or Damaged Stock if not restockable) | COGS |
 

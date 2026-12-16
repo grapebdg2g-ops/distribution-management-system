@@ -28,7 +28,7 @@ export default async function NewSalesReturnPage({ searchParams }: { searchParam
       <PageHeader title={`Return goods from ${sale.invoiceNo}`} description={`${sale.customer.name} · sold ${formatDate(sale.date)}. The credit is the price the customer paid after discounts, including the line's share of any invoice discount.`} />
       {sale.hasVat
         ? <Alert tone="error">This invoice carries VAT. Returns of VAT invoices need a VAT credit note, which is not available yet.</Alert>
-        : <SalesReturnForm saleId={sale.id} saleDate={sale.date} walkIn={sale.customer.isWalkIn} accounts={accounts} lines={data.lines} />}
+        : <SalesReturnForm saleId={sale.id} saleDate={sale.date} walkIn={sale.customer.isWalkIn} accounts={accounts} lines={data.lines} settlement={data.settlement} />}
     </>
   );
 }

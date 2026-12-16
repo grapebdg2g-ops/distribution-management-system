@@ -95,20 +95,16 @@ export const CHECKS: Check[] = [
     describe: (r) => `${r.invoiceNo}: AR ${r.ar} ≠ total ${r.gt} − paid at sale (${r.paid})`,
   },
   {
-    name: "Allocations never exceed the receipt, nor the invoice (with credited returns)",
+    // Returns are checked separately (settlement check below): a return credit beyond what was still due
+    // is a customer advance, not a payment of the invoice.
+    name: "Allocations never exceed the receipt, nor the invoice total",
     sql: `SELECT 'receipt ' || p."receiptNo" doc, p."amount"::text lim, SUM(a."amount")::text used
           FROM "sales_payments" p JOIN "sales_payment_allocations" a ON a."paymentId" = p."id"
           WHERE p."status" = 'POSTED' GROUP BY p."id" HAVING SUM(a."amount") > p."amount"
           UNION ALL
-          SELECT 'invoice ' || s."invoiceNo", s."grandTotal"::text,
-            (COALESCE((SELECT SUM(a."amount") FROM "sales_payment_allocations" a JOIN "sales_payments" p ON p."id" = a."paymentId"
-                       WHERE a."saleId" = s."id" AND p."status" = 'POSTED'), 0)
-             + COALESCE((SELECT SUM(r."total") FROM "sales_returns" r WHERE r."saleId" = s."id" AND r."status" = 'POSTED' AND r."refundAccountId" IS NULL), 0))::text
-          FROM "sales" s WHERE s."status" = 'POSTED'
-            AND COALESCE((SELECT SUM(a."amount") FROM "sales_payment_allocations" a JOIN "sales_payments" p ON p."id" = a."paymentId"
-                          WHERE a."saleId" = s."id" AND p."status" = 'POSTED'), 0)
-              + COALESCE((SELECT SUM(r."total") FROM "sales_returns" r WHERE r."saleId" = s."id" AND r."status" = 'POSTED' AND r."refundAccountId" IS NULL), 0)
-              > s."grandTotal"`,
+          SELECT 'invoice ' || s."invoiceNo", s."grandTotal"::text, SUM(a."amount")::text
+          FROM "sales" s JOIN "sales_payment_allocations" a ON a."saleId" = s."id" JOIN "sales_payments" p ON p."id" = a."paymentId"
+          WHERE s."status" = 'POSTED' AND p."status" = 'POSTED' GROUP BY s."id" HAVING SUM(a."amount") > s."grandTotal"`,
     describe: (r) => `${r.doc}: ${r.used} applied, more than ${r.lim}`,
   },
   {
@@ -158,6 +154,26 @@ export const CHECKS: Check[] = [
           JOIN "sale_items" si ON si."id" = ri."saleItemId" JOIN "sales" s ON s."id" = si."saleId" JOIN "products" p ON p."id" = si."productId"
           GROUP BY s."invoiceNo", p."name", si."id" HAVING SUM(ri."qty") > si."qty"`,
     describe: (r) => `${r.invoiceNo} ${r.name}: ${r.ret} returned of ${r.sold} sold`,
+  },
+  {
+    name: "Return refunds never exceed what was collected on the invoice; each return's journal matches its settlement",
+    sql: `SELECT s."invoiceNo" doc, 'refunded ' || SUM(r."refundAmount")::text || ' of ' || COALESCE((SELECT SUM(a."amount") FROM "sales_payment_allocations" a
+              JOIN "sales_payments" p ON p."id" = a."paymentId" WHERE a."saleId" = s."id" AND p."status" = 'POSTED'), 0)::text || ' collected' what
+          FROM "sales_returns" r JOIN "sales" s ON s."id" = r."saleId" WHERE r."status" = 'POSTED'
+          GROUP BY s."id", s."invoiceNo"
+          HAVING SUM(r."refundAmount") > COALESCE((SELECT SUM(a."amount") FROM "sales_payment_allocations" a
+              JOIN "sales_payments" p ON p."id" = a."paymentId" WHERE a."saleId" = s."id" AND p."status" = 'POSTED'), 0)
+          UNION ALL
+          SELECT r."returnNo", 'AR credit ' || COALESCE(SUM(l."credit") FILTER (WHERE c."systemKey" = 'AR'), 0)::text
+                 || ', expected ' || (r."total" - r."refundAmount" - r."roundOffAmount")::text
+          FROM "sales_returns" r JOIN "customers" cu ON cu."id" = r."customerId"
+          LEFT JOIN "journal_entry_lines" l ON l."journalEntryId" = r."journalEntryId"
+          LEFT JOIN "chart_of_accounts" c ON c."id" = l."accountId"
+          WHERE r."status" = 'POSTED'
+          GROUP BY r."id", r."returnNo", r."total", r."refundAmount", r."roundOffAmount", cu."isWalkIn"
+          HAVING COALESCE(SUM(l."credit") FILTER (WHERE c."systemKey" = 'AR'), 0) <> r."total" - r."refundAmount" - r."roundOffAmount"
+              OR (cu."isWalkIn" AND r."total" - r."refundAmount" - r."roundOffAmount" <> 0)`,
+    describe: (r) => `${r.doc}: ${r.what}`,
   },
   {
     name: "Posted stock counts match their posted physical-count adjustment",

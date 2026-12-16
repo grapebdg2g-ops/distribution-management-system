@@ -2,7 +2,7 @@ import Link from "next/link";
 import { Download } from "lucide-react";
 import { pageAccess } from "@/server/auth/current";
 import { can } from "@/server/auth/session";
-import { collectionsRegister, grossProfitRegister, REGISTER_TABS, returnsRegister, salesRegister, type RegisterTab } from "@/server/modules/sales/registers";
+import { collectionsRegister, grossProfitRegister, REGISTER_TABS, returnsRegister, salesRegister, settlementText, type RegisterTab } from "@/server/modules/sales/registers";
 import { allReps } from "@/server/modules/sr/service";
 import { getCompany } from "@/server/modules/settings/service";
 import { registerQuery } from "@/server/http/register-query";
@@ -128,11 +128,11 @@ async function ReturnsTable({ f }: { f: F }) {
           <tr key={r.id}>
             <Td>{d(r.date)}</Td><Td><Link href={`/sales/returns/${r.id}`} className="text-brand-700 hover:underline">{r.returnNo}</Link></Td>
             <Td className="text-xs">{r.saleId ? <Link href={`/sales/${r.saleId}`} className="hover:underline">{r.invoiceNo}</Link> : "—"}</Td><Td>{r.customer}</Td>
-            <Td className="text-xs">{r.restock ? "Back to stock" : "Damaged"}</Td><Td className="text-xs">{r.refund ? `Refund from ${r.refund}` : "Account credit"}</Td>
+            <Td className="text-xs">{r.restock ? "Back to stock" : "Damaged"}</Td><Td className="text-xs">{settlementText(r, m)}</Td>
             <Td align="right">{m(r.credit)}</Td><Td align="right">{m(r.cost)}</Td>
           </tr>
         ))}
-        {rows.length > 0 && <tr className="bg-zinc-50 font-semibold"><Td colSpan={6}>Total ({totals.returns} returns: refunded ৳ {m(totals.refunded)}, credited ৳ {m(totals.credited)})</Td><Td align="right">{m(totals.credit)}</Td><Td align="right">{m(totals.cost)}</Td></tr>}
+        {rows.length > 0 && <tr className="bg-zinc-50 font-semibold"><Td colSpan={6}>Total ({totals.returns} returns: credited ৳ {m(totals.credited)}, refunded ৳ {m(totals.refunded)}{Number(totals.roundOff) > 0 ? `, round-off reversed ৳ ${m(totals.roundOff)}` : ""})</Td><Td align="right">{m(totals.credit)}</Td><Td align="right">{m(totals.cost)}</Td></tr>}
       </TBody>
     </Table>
   </>);

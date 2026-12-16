@@ -1,3 +1,4 @@
+import { settlementText } from "@/lib/sales-calc";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { pageAccess } from "@/server/auth/current";
@@ -54,7 +55,9 @@ export default async function SalesReturnPage({ params }: { params: Promise<{ id
         </Table>
       </Card>
       <Card><CardBody className="grid gap-2 text-sm sm:grid-cols-2">
-        <div><span className="text-zinc-500">Settlement: </span>{r.refundAccountName ? `Refund paid from ${r.refundAccountName}` : "Credit on customer account"}</div>
+        <div><span className="text-zinc-500">Settlement: </span>{r.status === "POSTED"
+          ? settlementText({ refund: r.refundAccountName, refunded: r.refundAmount.toString(), credited: r.total.minus(r.refundAmount).minus(r.roundOffAmount).toString(), roundOff: r.roundOffAmount.toString() }, (x) => formatBDT(x, { symbol: false }))
+          : r.refundAccountName ? `Clears what is due on the invoice first; any rest refunded from ${r.refundAccountName}` : "Credit on customer account"}</div>
         <div className="sm:text-right"><span className="text-zinc-500">Total credit: </span><span className="font-semibold">{formatBDT(r.total.toString())}</span></div>
         <div><span className="text-zinc-500">Goods: </span>{r.restock ? "Put back into stock" : "Damaged, written off"}</div>
         <div className="sm:text-right text-xs text-zinc-500">Entered by {r.createdByName}{r.journalEntry ? ` · Journal ${r.journalEntry.entryNo}` : ""}</div>

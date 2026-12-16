@@ -1,4 +1,5 @@
 import "server-only";
+import { settlementText } from "@/lib/sales-calc";
 import { prisma, Prisma } from "../../db";
 import { D, dec, moneyStr } from "@/lib/money";
 
@@ -63,8 +64,10 @@ export async function returnsRegister(f: RegisterFilter) {
   if (f.customerId) c.push(Prisma.sql`t."customerId" = ${f.customerId}`);
   if (f.salesRepId) c.push(Prisma.sql`s."salesRepId" = ${f.salesRepId}`);
   if (f.search) c.push(Prisma.sql`(t."returnNo" ILIKE ${`%${f.search}%`} OR s."invoiceNo" ILIKE ${`%${f.search}%`} OR cu."name" ILIKE ${`%${f.search}%`})`);
-  const rows = await prisma.$queryRaw<{ id: string; date: Date; returnNo: string; invoiceNo: string | null; saleId: string | null; customer: string; restock: boolean; refund: string | null; credit: string; cost: string; reason: string | null }[]>`
-    SELECT t."id", t."date", t."returnNo", s."invoiceNo", s."id" AS "saleId", cu."name" AS customer, t."restock", a."name" AS refund, t."total"::text AS credit,
+  const rows = await prisma.$queryRaw<{ id: string; date: Date; returnNo: string; invoiceNo: string | null; saleId: string | null; customer: string; restock: boolean; refund: string | null; credit: string; refunded: string; credited: string; roundOff: string; cost: string; reason: string | null }[]>`
+    SELECT t."id", t."date", t."returnNo", s."invoiceNo", s."id" AS "saleId", cu."name" AS customer, t."restock",
+      CASE WHEN t."refundAmount" > 0 THEN a."name" END AS refund, t."total"::text AS credit,
+      t."refundAmount"::text AS refunded, (t."total" - t."refundAmount" - t."roundOffAmount")::text AS credited, t."roundOffAmount"::text AS "roundOff",
       COALESCE((SELECT SUM(l."credit") FROM "journal_entry_lines" l JOIN "chart_of_accounts" ca ON ca."id" = l."accountId" WHERE l."journalEntryId" = t."journalEntryId" AND ca."systemKey" = 'COGS'), 0)::text AS cost,
       t."reason"
     FROM "sales_returns" t
@@ -73,7 +76,7 @@ export async function returnsRegister(f: RegisterFilter) {
     ORDER BY t."date", t."returnNo" LIMIT ${LIMIT + 1}`;
   return {
     rows: rows.slice(0, LIMIT), truncated: rows.length > LIMIT,
-    totals: { returns: rows.length, credit: sum(rows, "credit"), cost: sum(rows, "cost"), refunded: sum(rows.filter((r) => r.refund), "credit"), credited: sum(rows.filter((r) => !r.refund), "credit") },
+    totals: { returns: rows.length, credit: sum(rows, "credit"), cost: sum(rows, "cost"), refunded: sum(rows, "refunded"), credited: sum(rows, "credited"), roundOff: sum(rows, "roundOff") },
   };
 }
 
@@ -135,12 +138,14 @@ export async function registerCsv(tab: RegisterTab, f: RegisterFilter, fmt: (iso
   }
   if (tab === "returns") {
     const d = await returnsRegister(f);
-    return [["Date", "Return", "Invoice", "Customer", "Goods", "Settlement", "Credit", "Cost", "Reason"],
-      ...d.rows.map((r) => [fmt(iso(r.date)), r.returnNo, r.invoiceNo ?? "", r.customer, r.restock ? "Back to stock" : "Damaged", r.refund ? `Refund from ${r.refund}` : "Account credit", r.credit, r.cost, r.reason ?? ""]),
-      ["", "Total", "", "", "", "", d.totals.credit, d.totals.cost, ""]];
+    return [["Date", "Return", "Invoice", "Customer", "Goods", "Refund account", "Credit", "Credited to account", "Refunded", "Round-off reversed", "Cost", "Reason"],
+      ...d.rows.map((r) => [fmt(iso(r.date)), r.returnNo, r.invoiceNo ?? "", r.customer, r.restock ? "Back to stock" : "Damaged", r.refund ?? "", r.credit, r.credited, r.refunded, r.roundOff, r.cost, r.reason ?? ""]),
+      ["", "Total", "", "", "", "", d.totals.credit, d.totals.credited, d.totals.refunded, d.totals.roundOff, d.totals.cost, ""]];
   }
   const d = await grossProfitRegister(f);
   return [["Date", "Invoice", "Customer", "Net sales", "Cost of sale", "Returns", "Cost returned to stock", "Gross profit", "Margin %"],
     ...d.rows.map((r) => [fmt(iso(r.date)), r.invoiceNo, r.customer, r.netSales, r.cogs, r.returns, r.returnedCost, r.profit, r.margin ?? ""]),
     ["", "Total", "", d.totals.netSales, d.totals.cogs, d.totals.returns, d.totals.returnedCost, d.totals.profit, d.totals.margin ?? ""]];
 }
+
+export { settlementText };

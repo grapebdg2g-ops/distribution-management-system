@@ -223,11 +223,11 @@ test.describe.serial("Phase 3 sales", () => {
     await expect(page.getByRole("heading", { name: "Draft sales return" })).toBeVisible();
     await page.getByRole("button", { name: "Post return" }).click();
     await expect(page.getByRole("heading", { name: /Sales return SR-\d{4}-\d{6}/ })).toBeVisible();
-    await expect(page.getByText(/Refund paid from/)).toBeVisible();
+    await expect(page.getByText(/Refund ৳25\.00 from Cash/)).toBeVisible(); // Walk-in: the whole credit is refunded
     await expect(page.getByText("৳ 25.00")).toBeVisible();
 
     await page.goto("/sales/returns");
-    await expect(page.getByRole("row", { name: /SR-\d{4}-\d{6}/ })).toContainText("Cash refund");
+    await expect(page.getByRole("row", { name: /SR-\d{4}-\d{6}/ })).toContainText("Refund ৳25.00");
   });
   test("order: data-entry drafts, a manager confirms, part of it is invoiced; the rest stays pending", async ({ page }) => {
     await signIn(page, RINA);

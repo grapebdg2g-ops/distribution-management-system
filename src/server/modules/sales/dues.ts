@@ -15,8 +15,9 @@ export interface SaleDue {
 
 /**
  * Open amount of posted invoices, always derived (never stored):
- *   due = grand total − allocations of live collections − returns credited to the customer's account.
- * Refunded returns move money, not the invoice's due. A due never goes below zero; any excess credit
+ *   due = grand total − allocations of live collections − the part of returns credited to the customer's
+ *   account. The refunded part moves money, not the invoice's due (a refund is only possible once the
+ *   due is cleared: owner's rule, 16-12-2026). A due never goes below zero; any excess credit
  * stays on the customer's AR ledger as a credit balance (decision 4).
  */
 export async function saleDues(db: Db, f: { saleIds?: string[]; customerId?: string; onlyOpen?: boolean; asOf?: string }) {
@@ -35,8 +36,8 @@ export async function saleDues(db: Db, f: { saleIds?: string[]; customerId?: str
       FROM "sales" s
       LEFT JOIN (SELECT a."saleId", SUM(a."amount") AS paid FROM "sales_payment_allocations" a
                  JOIN "sales_payments" p ON p."id" = a."paymentId" WHERE p."status" = 'POSTED' GROUP BY a."saleId") pa ON pa."saleId" = s."id"
-      LEFT JOIN (SELECT r."saleId", SUM(r."total") AS ret FROM "sales_returns" r
-                 WHERE r."status" = 'POSTED' AND r."refundAccountId" IS NULL GROUP BY r."saleId") rt ON rt."saleId" = s."id"
+      LEFT JOIN (SELECT r."saleId", SUM(r."total" - r."refundAmount" - r."roundOffAmount") AS ret FROM "sales_returns" r
+                 WHERE r."status" = 'POSTED' GROUP BY r."saleId") rt ON rt."saleId" = s."id"
       WHERE ${Prisma.join(conds, " AND ")}
     ) d
     ${f.onlyOpen ? Prisma.sql`WHERE d.due::numeric > 0` : Prisma.empty}

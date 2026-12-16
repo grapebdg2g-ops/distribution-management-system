@@ -1,3 +1,4 @@
+import { settlementText } from "@/lib/sales-calc";
 import Link from "next/link";
 import { pageAccess } from "@/server/auth/current";
 import { listSalesReturns } from "@/server/modules/sales/returns";
@@ -39,7 +40,7 @@ export default async function SalesReturnsPage({ searchParams }: { searchParams:
                 <Td className="text-xs">{r.sale ? <Link href={`/sales/${r.sale.id}`} className="hover:underline">{r.sale.invoiceNo}</Link> : "—"}</Td>
                 <Td>{r.customer.name}</Td>
                 <Td className="text-xs">{r.restock ? "Back to stock" : "Damaged"}</Td>
-                <Td className="text-xs">{r.refundAccountId ? "Cash refund" : "Account credit"}</Td>
+                <Td className="text-xs">{r.status === "POSTED" ? settlementText({ refunded: r.refundAmount.toString(), credited: r.total.minus(r.refundAmount).minus(r.roundOffAmount).toString(), roundOff: r.roundOffAmount.toString() }, (x) => formatBDT(x, { symbol: false })) : r.refundAccountId ? "Refund of any rest" : "Account credit"}</Td>
                 <Td align="right">{formatBDT(r.total.toString(), { symbol: false })}</Td>
                 <Td><StatusBadge status={r.status} /></Td>
               </tr>

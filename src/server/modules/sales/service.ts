@@ -571,7 +571,7 @@ export async function getSale(id: string) {
       order: { select: { id: true, orderNo: true } },
       items: { orderBy: { id: "asc" }, include: { product: { select: { code: true, name: true, unit: { select: { shortName: true, allowDecimal: true } } } } } },
       allocations: { include: { payment: { select: { id: true, receiptNo: true, date: true, status: true, atSaleId: true, moneyAccount: { select: { name: true } } } } } },
-      returns: { select: { id: true, returnNo: true, date: true, total: true, status: true, refundAccountId: true } },
+      returns: { select: { id: true, returnNo: true, date: true, total: true, status: true, refundAccountId: true, refundAmount: true, roundOffAmount: true } },
     },
   });
   if (!s) throw notFound("Invoice");

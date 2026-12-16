@@ -353,7 +353,7 @@ Prisma applies migrations in the **lexicographic order of their folder names**. 
 - On an upgraded database the same migration runs last, so fresh and upgraded databases would follow different histories.
 
 **Rules:**
-1. Name every new migration `<YYYYMMDDHHMMSS>_<snake_case_description>`, with a timestamp **later than the latest existing migration**, currently `20261218000100` (Phase 3). Example: `20261219000000_vouchers`. After that, each new one must be later than the previous one.
+1. Name every new migration `<YYYYMMDDHHMMSS>_<snake_case_description>`, with a timestamp **later than the latest existing migration**, currently `20261218000200` (Phase 3). Example: `20261219000000_vouchers`. After that, each new one must be later than the previous one.
 2. If `prisma migrate dev` (or `migrate dev --create-only`) generates an earlier timestamp, **rename the new folder before committing it**. Pick the next free timestamp after the latest existing one, then run `npm run db:check-migrations`.
 3. Every migration needs its own timestamp. Two migrations in one change use consecutive values (`…000000`, `…000100`).
 4. **Never** rename, edit or delete a migration that has been committed. Applied migrations are history. A correction is a new migration.
@@ -432,7 +432,8 @@ Scope and decisions: docs/PHASE3_PLAN.md (Q1–Q10). Built in seven steps on bra
 
 ### Sales returns (menu: Sales → Sales Returns)
 - Only against a posted invoice of the same customer, line by line. Credit = the line's net value (line total less its share of the invoice discount) shared by quantity; cost = the line's cost of sale shared by quantity; the last units take the remainder, so a full return clears the line exactly (Q4).
-- Restocked: Dr Inventory / Cr COGS at the original cost; damaged: Dr Damaged Stock Write-off / Cr COGS. Credit: Dr Sales Returns / Cr AR (customer) or the refund account (overdraw policy).
+- **Settlement (owner's rule, 16-12-2026):** the credit first reduces what is still outstanding on the invoice (Cr AR). Only the rest may be refunded from a money account (overdraw policy), and never more than was collected on the invoice and not yet refunded. An unpaid or partly paid invoice whose return fits in its outstanding amount gets no money refund. Without a refund account the rest is a customer advance. Credit beyond what the invoice charged (possible only after a negative round-off) reverses that round-off (Cr Rounding) instead of being paid or credited. The Walk-in Customer always pays in full at the sale, so its whole credit is refunded (Q9 unchanged). Each posted return stores `refundAmount` and `roundOffAmount`; the database recomputes the split at posting. A collection that a refund relied on can no longer be reversed (`COLLECTION_FUNDS_REFUND`).
+- Journal: Dr Sales Returns / Cr AR (account credit) + Cr money account (refund) + Cr Rounding (round-off reversed); restocked: Dr Inventory / Cr COGS at the original cost; damaged: Dr Damaged Stock Write-off / Cr COGS.
 - Posted returns cannot be edited, deleted or reversed (a further correction is a new document).
 
 ### Sales orders (menu: Order Management)
@@ -450,31 +451,33 @@ Scope and decisions: docs/PHASE3_PLAN.md (Q1–Q10). Built in seven steps on bra
 - Dashboard "Sales Today", receivables and sales charts read posted invoices.
 - Registers (Sales → Registers): sales, collections, sales returns, gross profit by invoice, plus the customer due list. Filters: dates, search, channel, SR/DSR. Totals, CSV export, print / save as PDF (browser print layout; no PDF library was added). Gross profit shows costs, so it also needs `reports:VIEW` / `reports:EXPORT`.
 
-### Database (migrations `20261218000000_phase3_sales`, `20261218000100_phase3_return_unit_credit`)
-See docs/DATABASE.md §10. Six columns added: `sale_items.invoiceDiscountShare`, `sale_items.rateSetById`, `sales.belowCostApprovalId`, `sales_order_items.listRate`, `sales_order_items.rateSetById`, `sales_payments.atSaleId`; sequences `rep_code_seq`, `employee_code_seq`. Everything else is constraints and triggers. No table or column renamed or dropped; no earlier migration changed.
+### Database (migrations `20261218000000_phase3_sales`, `20261218000100_phase3_return_unit_credit`, `20261218000200_phase3_return_refund_limit`)
+See docs/DATABASE.md §10. Six columns added: `sale_items.invoiceDiscountShare`, `sale_items.rateSetById`, `sales.belowCostApprovalId`, `sales_order_items.listRate`, `sales_order_items.rateSetById`, `sales_payments.atSaleId`; sequences `rep_code_seq`, `employee_code_seq`. The third migration adds `sales_returns.refundAmount` and `sales_returns.roundOffAmount` (the return refund rule). Everything else is constraints and triggers. No table or column renamed or dropped; no earlier migration changed.
 
-### `db:verify` (16 checks; 8 new)
-Invoice AR = grand total less payment at sale · allocations within receipt and invoice · COGS account = stock ledger cost of sales (less damaged returns) · Walk-in Customer balance 0 · every below-cost line has an independent approval · order invoiced quantities = posted invoices · returns ≤ quantity sold · posted counts ⇔ posted physical-count adjustment.
+### `db:verify` (17 checks; 9 new)
+Invoice AR = grand total less payment at sale · allocations within receipt and invoice total · return refunds ≤ collected on the invoice, and each return's AR credit matches its stored split · COGS account = stock ledger cost of sales (less damaged returns) · Walk-in Customer balance 0 · every below-cost line has an independent approval · order invoiced quantities = posted invoices · returns ≤ quantity sold · posted counts ⇔ posted physical-count adjustment.
 
 ### Deviations from the plan and limitations (reported to the owner)
 - **Returns of VAT invoices are refused** (`RETURN_VAT_NOT_SUPPORTED`): a VAT credit note is not built. VAT is off by default, so no current invoice is affected.
 - **A second Phase 3 migration** (`20261218000100`) tightens the DB backstop for return credit to a per-unit limit; the first version only capped the whole line.
+- **A third Phase 3 migration** (`20261218000200`) implements the owner's return refund rule of 16-12-2026 (two columns, the posting check, and a guard on reversing a collection that funded a refund). It replaces two trigger functions; the earlier migrations are not changed.
 - Sales returns cannot be reversed (correction by a new document, per Q4's spirit).
-- Credit from a return to the customer's account reduces that invoice's due; any excess shows as customer advance and is not re-allocated by "apply credit".
+- A return's account credit beyond what was still due (only when no refund account is chosen, or the refund is capped) is a customer advance; it is not re-allocated by "apply credit".
+- The `db:verify` check "allocations within the invoice" no longer adds account-credited returns: such a credit beyond the due is a customer advance, not a payment of the invoice. The new settlement check covers returns.
 - Customers are never hard-deleted (deactivated instead).
 - An invoice from an order may inherit a rate a `sales:APPROVE` user set on the order (Q1 still holds: the setter is recorded and re-checked at posting).
 - Stock count approval also needs `stock:APPROVE` (plan §4) in addition to the Phase 2 `approvals:APPROVE`.
 - "PDF" for registers and documents is the browser's print-to-PDF of a print layout; no PDF library was added.
 - The E2E suite reuses one signed-in session per user, to stay under the production login rate limit (30 per IP per 15 minutes), which was not relaxed.
 
-## Phase 3 test results (15-12-2026)
+## Phase 3 test results (16-12-2026)
 | Suite | Result |
 |---|---|
 | `tsc --noEmit`, `eslint .` | ✅ clean |
-| Unit + integration on real PostgreSQL (`vitest run`): Phase 1–2 suites plus customers & SR/DSR (10), sales invoices incl. Q1/Q5/Q6/Q8/Q10 and API (28), collections (9), returns (10), orders (6), stock counts (6), registers (2), dashboard (8), `db:verify` Phase 3 checks; every financial scenario ends with the ledger verifier | ✅ **298 / 298** (36 files) |
+| Unit + integration on real PostgreSQL (`vitest run`): Phase 1–2 suites plus customers & SR/DSR (10), sales invoices incl. Q1/Q5/Q6/Q8/Q10 and API (28), collections (9), returns (10), return refund rule (16), orders (6), stock counts (6), registers (2), dashboard (8), `db:verify` Phase 3 checks; every financial scenario ends with the ledger verifier | ✅ **317 / 317** (38 files) |
 | E2E (Playwright, production build): Phase 1 (11) and Phase 2 (10) unchanged, Phase 3 (11): menus, customer, SR/DSR & statements, data-entry draft + accountant posts, below-cost approval by a third person, Walk-in, collection + duplicate + reversal, Walk-in return, order → partial invoice, stock count with two users, registers + CSV | ✅ **32 / 32** |
-| Migrations: fresh database (10 migrations) and upgrade from Phase 2 `main` (8 → 10), each with schema diff (no drift), seed twice, `db:verify` 16 / 16 | ✅ |
-| `npm run db:check-migrations` | ✅ existing 8 unchanged, 2 new in order |
+| Migrations: fresh database (11 migrations); upgrade from Phase 2 `main` (8 migrations + seed, `db:verify` 8 / 8, then 8 → 11, seed twice, `db:verify` 17 / 17); the third migration also applied on a database holding Phase 3 data (back-fill, `db:verify` 17 / 17); schema diff shows no drift | ✅ |
+| `npm run db:check-migrations` | ✅ existing 8 unchanged, 3 new in order |
 
 
 ## Decisions log
@@ -504,11 +507,12 @@ Invoice AR = grand total less payment at sale · allocations within receipt and 
 | 15-12-2026 | Third round (owner): repository stays public; future commits use the GitHub no-reply e-mail address; history is not rewritten |
 | 15-12-2026 | Fourth round (owner): negative stock impossible everywhere (no setting, no override, DB constraints); commit author is the GitHub username |
 | 15-12-2026 | Fourth round (owner): every opening import needs independent approval; committed imports and posted party opening balances are frozen by triggers |
-| 15-12-2026 | Migration names are fixed history: never renamed or edited; every new migration must sort after the latest one (at the time `20261217000400`; now `20261218000100`), enforced by a CI step |
+| 15-12-2026 | Migration names are fixed history: never renamed or edited; every new migration must sort after the latest one (at the time `20261217000400`; now `20261218000200`), enforced by a CI step |
 | 15-12-2026 | Second review: Inventory protected in two layers (engine allowlist + commit-time DB rule), not only detected by db:verify |
 | 15-12-2026 | Second review: purchases.costAllocation not back-filled for older purchases; recording a guessed basis would falsify the audit trail |
 | 15-12-2026 | Phase 3: below-cost check uses the same paisa-rounded cost as the stock engine (`outCost`), so an approval given on a draft matches the posting exactly |
 | 15-12-2026 | Phase 3: return credit and cost are shared by quantity on the running total, and the DB backstop checks the same per-unit limit (second migration) |
+| 16-12-2026 | Owner: a sales return first reduces the invoice's outstanding amount; only the rest may be refunded in money, never more than was collected on the invoice (Walk-in rule Q9 kept). Enforced in the service and recomputed by the database at posting; a collection that funded a refund cannot be reversed |
 | 15-12-2026 | Phase 3: stock counts reuse the Phase 2 adjustment approval (posting in the same transaction as the decision) instead of a second posting path |
 | 15-12-2026 | Phase 2: spreadsheet libraries `read-excel-file` (read .xlsx) and `papaparse` (CSV) chosen; `exceljs` and `write-excel-file` rejected because of audit advisories. Templates and reports are CSV, which Excel opens directly |
 

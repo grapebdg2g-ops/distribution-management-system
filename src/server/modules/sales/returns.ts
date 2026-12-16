@@ -17,6 +17,7 @@ import { D, costStr, dec, moneyStr, qtyStr, type Dec } from "@/lib/money";
 import { dbDateToISO, isoToDbDate, todayISO } from "@/lib/dates";
 import { postReturnSchema, salesReturnSchema } from "@/lib/validation/sales";
 import { refreshPaymentStatus } from "./dues";
+import { returnSettlement, type ReturnSettlementState } from "@/lib/sales-calc";
 
 type Meta = { ip?: string | null; requestId?: string | null };
 type ReturnInput = { date: string; saleId: string; restock: boolean; refundAccountId: string | null; reason: string | null; items: { saleItemId: string; qty: string }[] };
@@ -27,10 +28,27 @@ type ReturnInput = { date: string; saleId: string; restock: boolean; refundAccou
  *   credit = the line's net value (line total − its share of the invoice discount), shared by quantity;
  *   cost   = the line's cost of sale (COGS at the sale), shared by quantity.
  * The last units of a line take whatever remains, so a full return clears the line exactly.
- * Journal: Dr Sales Returns / Cr AR (customer) or the refund account; restocked: Dr Inventory / Cr COGS;
+ * Settlement (owner's rule, 16-12-2026; see returnSettlement): the credit first reduces what is still
+ * outstanding on the invoice (Cr AR); only the rest may be refunded from the chosen money account, never
+ * more than was collected on the invoice and not yet refunded; credit beyond what the invoice charged
+ * (after a negative round-off) reverses that round-off. Without a refund account everything goes to AR.
+ * Journal: Dr Sales Returns / Cr AR + Cr refund account + Cr Rounding; restocked: Dr Inventory / Cr COGS;
  * damaged: Dr Damaged Stock Write-off / Cr COGS (not put back into stock).
- * The Walk-in Customer is always refunded through a money account, never credited (decision Q9).
+ * The Walk-in Customer is always refunded through a money account, never credited (decision Q9): it
+ * always pays in full at the sale, so its whole credit is refundable.
  */
+
+/** What the invoice already has against it: live collections and earlier posted returns. */
+export async function settlementState(db: Db, s: { id: string; grandTotal: Prisma.Decimal | string }): Promise<ReturnSettlementState> {
+  const [col] = await db.$queryRaw<{ collected: string }[]>`
+    SELECT COALESCE(SUM(a."amount"), 0)::text AS collected FROM "sales_payment_allocations" a JOIN "sales_payments" p ON p."id" = a."paymentId"
+    WHERE a."saleId" = ${s.id} AND p."status" = 'POSTED'`;
+  const r = await db.salesReturn.aggregate({ where: { saleId: s.id, status: "POSTED" }, _sum: { total: true, refundAmount: true, roundOffAmount: true } });
+  const refunded = dec((r._sum.refundAmount ?? 0).toString());
+  const roundOff = dec((r._sum.roundOffAmount ?? 0).toString());
+  const credited = dec((r._sum.total ?? 0).toString()).minus(refunded).minus(roundOff);
+  return { grandTotal: s.grandTotal.toString(), collected: col.collected, refunded: refunded.toString(), credited: credited.toString(), roundOff: roundOff.toString() };
+}
 
 async function loadSale(db: Db, saleId: string) {
   const s = await db.sale.findUnique({ where: { id: saleId }, include: { customer: true, items: { orderBy: { id: "asc" }, include: { product: { select: { name: true, code: true, unit: { select: { shortName: true, allowDecimal: true } } } } } } } });
@@ -143,11 +161,16 @@ export async function postSalesReturn(actor: AuthContext, id: string, raw: unkno
     const { s, lines } = await priceLines(tx, v);
     const credit = lines.reduce((a, l) => a.plus(l.credit), new D(0));
     const cost = lines.reduce((a, l) => a.plus(l.cost), new D(0));
+    // Outstanding first, then a money refund of at most what was collected (owner's rule, 16-12-2026).
+    const split = returnSettlement(credit, await settlementState(tx, s), !!r.refundAccountId);
+    if (s.customer.isWalkIn && !split.accountCredit.isZero()) {
+      throw new AppError("BUSINESS_RULE", "A Walk-in Customer return must be refunded in full through a money account (decision Q9)", { code: "WALKIN_REFUND_ONLY" });
+    }
 
     let refundCoa: string | null = null;
-    if (r.refundAccountId && credit.gt(0)) {
+    if (r.refundAccountId && split.refund.gt(0)) {
       await assertFundsAvailable(tx, actor, {
-        date: dateISO, outflows: [{ moneyAccountId: r.refundAccountId, amount: credit }],
+        date: dateISO, outflows: [{ moneyAccountId: r.refundAccountId, amount: split.refund }],
         document: `Refund for a return against ${s.invoiceNo}`, entity: "SalesReturn", entityId: id, override: { reason: opts.overdrawReason }, meta,
       });
       refundCoa = (await tx.moneyAccount.findUniqueOrThrow({ where: { id: r.refundAccountId } })).coaId;
@@ -165,9 +188,9 @@ export async function postSalesReturn(actor: AuthContext, id: string, raw: unkno
     const jl: JournalLineInput[] = [];
     if (credit.gt(0)) {
       jl.push({ account: { key: "SALES_RETURNS" }, debit: credit, memo: `Return against ${s.invoiceNo}` });
-      jl.push(refundCoa
-        ? { account: { id: refundCoa }, credit, memo: "Refund to customer" }
-        : { account: { key: "AR" }, credit, customerId: s.customerId, memo: `Credit for return against ${s.invoiceNo}` });
+      if (split.accountCredit.gt(0)) jl.push({ account: { key: "AR" }, credit: split.accountCredit, customerId: s.customerId, memo: `Credit for return against ${s.invoiceNo}` });
+      if (split.refund.gt(0)) jl.push({ account: { id: refundCoa! }, credit: split.refund, memo: "Refund to customer" });
+      if (split.roundOff.gt(0)) jl.push({ account: { key: "ROUNDING" }, credit: split.roundOff, memo: `Round-off of ${s.invoiceNo} reversed` });
     }
     if (cost.gt(0)) {
       jl.push(r.restock ? { account: { key: "INVENTORY" }, debit: cost, memo: `Stock back ${returnNo}` } : { account: { key: "STOCK_DAMAGE" }, debit: cost, memo: `Damaged on return ${returnNo}` });
@@ -181,13 +204,13 @@ export async function postSalesReturn(actor: AuthContext, id: string, raw: unkno
     for (const l of lines) {
       await tx.salesReturnItem.update({ where: { id: byLine.get(l.si.id)!.id }, data: { qty: l.qty.toString(), rate: moneyStr(l.credit.div(l.qty)), unitCost: l.si.unitCost.toString(), lineTotal: moneyStr(l.credit) } });
     }
-    await tx.salesReturn.update({ where: { id }, data: { returnNo, status: "POSTED", total: moneyStr(credit), journalEntryId: je?.id ?? null } });
-    if (!r.refundAccountId) await refreshPaymentStatus(tx, [s.id]);
+    await tx.salesReturn.update({ where: { id }, data: { returnNo, status: "POSTED", total: moneyStr(credit), refundAmount: moneyStr(split.refund), roundOffAmount: moneyStr(split.roundOff), journalEntryId: je?.id ?? null } });
+    await refreshPaymentStatus(tx, [s.id]);
     await audit(tx, {
       userId: actor.user.id, action: "POST", entity: "SalesReturn", entityId: id,
       after: {
         returnNo, invoiceNo: s.invoiceNo, saleId: s.id, date: dateISO, ...(dateISO !== draftDate ? { dateChangedFrom: draftDate } : {}),
-        restock: r.restock, refundAccountId: r.refundAccountId, credit: moneyStr(credit), cost: moneyStr(cost),
+        restock: r.restock, refundAccountId: r.refundAccountId, credit: moneyStr(credit), cost: moneyStr(cost), settlement: split.asStrings(),
         lines: lines.map((l) => ({ saleItemId: l.si.id, product: l.si.product.name, qty: qtyStr(l.qty), credit: moneyStr(l.credit), unitCost: costStr(l.si.unitCost.toString()) })),
       },
       ...meta,
@@ -240,6 +263,7 @@ export async function returnableLines(saleId: string) {
   const done = await returnedSoFar(prisma, s.id);
   return {
     sale: { id: s.id, invoiceNo: s.invoiceNo, date: dbDateToISO(s.date), customer: { id: s.customer.id, name: s.customer.name, isWalkIn: s.customer.isWalkIn }, hasVat: !s.vatAmount.isZero() },
+    settlement: await settlementState(prisma, s),
     lines: s.items.map((i) => {
       const sold = dec(i.qty.toString());
       const prev = done.get(i.id) ?? { qty: new D(0), credit: new D(0) };

@@ -1074,7 +1074,9 @@ model SalesReturn {
   warehouseId     String
   warehouse       Warehouse     @relation(fields: [warehouseId], references: [id])
   total           Decimal       @db.Decimal(18, 2)
-  refundAccountId String? // null = credit customer's account
+  refundAccountId String? // money account a refund is paid from; null = everything credited to the customer's account
+  refundAmount    Decimal       @default(0) @db.Decimal(18, 2) // part of `total` refunded in money (≤ collected on the invoice)
+  roundOffAmount  Decimal       @default(0) @db.Decimal(18, 2) // part of `total` beyond what the invoice charged: reverses its round-off
   restock         Boolean       @default(true) // false = damaged on return
   reason          String?
   status          DocStatus     @default(DRAFT)

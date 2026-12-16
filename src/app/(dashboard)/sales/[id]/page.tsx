@@ -1,3 +1,4 @@
+import { settlementText } from "@/lib/sales-calc";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Pencil, Receipt, Undo2, Wallet } from "lucide-react";
@@ -133,7 +134,7 @@ export default async function SalePage({ params }: { params: Promise<{ id: strin
                   <tr key={r.id}>
                     <Td>{formatDate(r.date)}</Td>
                     <Td><Link href={`/sales/returns/${r.id}`} className="text-brand-700 hover:underline">{isDraftNo(r.returnNo) ? "Draft" : r.returnNo}</Link></Td>
-                    <Td className="text-xs">{r.refundAccountId ? "Refunded" : "Credit to customer"}</Td>
+                    <Td className="text-xs">{r.status === "POSTED" ? settlementText({ refunded: r.refundAmount.toString(), credited: r.total.minus(r.refundAmount).minus(r.roundOffAmount).toString(), roundOff: r.roundOffAmount.toString() }, (x) => formatBDT(x, { symbol: false })) : r.refundAccountId ? "Refund of any rest" : "Credit to customer"}</Td>
                     <Td align="right">{formatBDT(r.total.toString(), { symbol: false })}</Td>
                     <Td><StatusBadge status={r.status} /></Td>
                   </tr>

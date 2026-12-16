@@ -43,7 +43,7 @@ inserts header + lines; the deferred DB trigger re-checks balance at commit.
 | Cash paid at sale | Money account | AR *(customer)* *(collection record, same tx — so even cash sales appear in the customer ledger and the cashbook)* |
 | **Customer collection** | Money account (or SR Receivable *(rep)* if collected by SR/DSR in the field) | AR *(customer)* |
 | SR/DSR deposits field cash | Money account | SR Receivable *(rep)* |
-| **Sales return** | Sales Returns · VAT Output (reversed share) | AR *(customer)* or Money account (refund). **Walk-in Customer (Q9):** always refunded through a money account (cash, bank or mobile banking) under the overdraw policy; never credited to the walk-in AR, so it never holds an advance or credit balance |
+| **Sales return** | Sales Returns · VAT Output (reversed share) | AR *(customer)* for the part that clears what is still due on the invoice; only the rest may go to a Money account (refund), never more than was collected on the invoice and not yet refunded (owner's rule, 16-12-2026); credit beyond what the invoice charged (after a negative round-off) → Rounding. **Walk-in Customer (Q9):** always refunded through a money account (cash, bank or mobile banking) under the overdraw policy; never credited to the walk-in AR, so it never holds an advance or credit balance |
 |  | Inventory at original unit cost (or Damaged write-off if not restockable) | COGS |
 | **Stock adjustment / damage / count loss** | Stock Loss / Damaged Stock expense | Inventory (at WAC) |
 | Stock gain / found | Inventory | Stock Loss (gain reduces the loss account) |

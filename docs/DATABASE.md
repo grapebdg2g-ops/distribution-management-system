@@ -255,7 +255,7 @@ No new tables or columns. New money accounts created by the import get a `chart_
 
 Stored running state is still only `inventory` (qty + average cost). Supplier balances, dues, payment status inputs and stock value are always computed from journal lines and stock movements.
 
-## 10. Phase 3 changes (migrations `20261218000000_phase3_sales`, `20261218000100_phase3_return_unit_credit`)
+## 10. Phase 3 changes (migrations `20261218000000_phase3_sales`, `20261218000100_phase3_return_unit_credit`, `20261218000200_phase3_return_refund_limit`)
 The sales tables already existed from the first migration. Phase 3 adds six columns, two sequences and the guards below. Nothing is renamed or dropped, and no earlier migration is changed.
 
 | Change | Why |
@@ -281,5 +281,17 @@ Second migration (`20261218000100`): replaces `dms_check_sales_return_posting()`
 
 Stored running state is still only `inventory` (qty + average cost) and the derived `sales.paymentStatus` (recomputed from allocations and returns). Customer balances, dues, ageing and credit exposure are always computed from journal lines.
 
-`db:verify` now runs 16 checks (8 new for Phase 3); see DEVELOPMENT.md.
+Third migration (`20261218000200`, owner's return refund rule of 16-12-2026): adds two columns to `sales_returns` and replaces two trigger functions (`dms_check_sales_return_posting()`, `dms_check_sales_payment()`); the earlier migrations are not changed.
+
+| Change | Why |
+|---|---|
+| `sales_returns.refundAmount` | The part of the return's credit paid back through `refundAccountId`. Back-filled as the whole total for returns posted earlier with a refund account |
+| `sales_returns.roundOffAmount` | The part of the credit beyond what the invoice charged (only after a negative round-off); it reverses the round-off (Cr Rounding) instead of being paid or credited |
+| CHECK `sr_settlement_parts` | Both parts ≥ 0 and within the total; a refund needs a refund account |
+| `sales_returns_check_posting` (function replaced) | Every earlier check, plus the split recomputed from posted documents: outstanding = grand total − live collections − earlier account credits; refund = what is left after the outstanding amount, capped at collected − already refunded (0 without a refund account); round-off part = credit beyond grand total − earlier customer credits. The Walk-in Customer's account credit must be 0 (Q9) |
+| `sales_payments_check` (function replaced) | Every earlier check, plus: a collection cannot be reversed while refunds on one of its invoices would exceed what is still collected on it |
+
+The account-credited part of a return is `total − refundAmount − roundOffAmount`; dues and payment status subtract only that part.
+
+`db:verify` now runs 17 checks (9 new for Phase 3); see DEVELOPMENT.md.
 

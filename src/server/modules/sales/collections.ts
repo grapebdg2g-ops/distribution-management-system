@@ -105,6 +105,19 @@ export async function reverseCollection(actor: AuthContext, id: string, raw: unk
     if (p.status !== "POSTED") throw rule("This collection is already reversed");
     if (p.atSaleId) throw rule("This is an invoice's payment at sale. It is refunded by reversing the invoice or by a sales return.");
     if (v.date < dbDateToISO(p.date)) throw new AppError("VALIDATION_ERROR", "The reversal date cannot be before the collection date", { fieldErrors: { date: ["Before the collection date"] } });
+    // A return refund paid out of this collection would be left uncovered (refunds never exceed what
+    // was collected on an invoice: owner's rule, 16-12-2026).
+    for (const a of p.allocations) {
+      const [x] = await tx.$queryRaw<{ collected: string; refunded: string; invoiceNo: string }[]>`
+        SELECT s."invoiceNo",
+          (SELECT COALESCE(SUM(al."amount"), 0) FROM "sales_payment_allocations" al JOIN "sales_payments" q ON q."id" = al."paymentId"
+            WHERE al."saleId" = s."id" AND q."status" = 'POSTED' AND q."id" <> ${id})::text AS collected,
+          (SELECT COALESCE(SUM(r."refundAmount"), 0) FROM "sales_returns" r WHERE r."saleId" = s."id" AND r."status" = 'POSTED')::text AS refunded
+        FROM "sales" s WHERE s."id" = ${a.saleId} FOR UPDATE OF s`;
+      if (dec(x.refunded).gt(dec(x.collected))) {
+        throw rule(`A return of invoice ${x.invoiceNo} was refunded in money from this collection (৳${moneyStr(dec(x.refunded))} refunded), so the collection cannot be reversed.`, { code: "COLLECTION_FUNDS_REFUND" });
+      }
+    }
     await assertFundsAvailable(tx, actor, {
       date: v.date, outflows: [{ moneyAccountId: p.moneyAccountId, amount: dec(p.amount.toString()) }],
       document: `Reversal of collection ${p.receiptNo}`, entity: "SalesPayment", entityId: id, override: { reason: v.overdrawReason }, meta,

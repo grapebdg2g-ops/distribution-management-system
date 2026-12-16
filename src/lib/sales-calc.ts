@@ -77,3 +77,52 @@ export function ageBucket(invoiceDate: Date | string, asOf: string): "d0_30" | "
   if (days <= 90) return "d61_90";
   return "d90p";
 }
+
+/** What an invoice already has against it, for settling a new return (posted documents only). */
+export type ReturnSettlementState = {
+  /** The invoice's grand total. */
+  grandTotal: DecimalInput;
+  /** Allocations of live (not reversed) collections to the invoice, the payment at sale included. */
+  collected: DecimalInput;
+  /** Earlier returns of the invoice: money refunded, credited to the customer's account, and round-off reversed. */
+  refunded: DecimalInput;
+  credited: DecimalInput;
+  roundOff: DecimalInput;
+};
+
+/**
+ * Split a return's credit (owner's rule, 16-12-2026; Walk-in rule Q9 kept):
+ *  1. the customer is never credited more than the invoice charged: any excess (only possible when the
+ *     invoice had a negative round-off) reverses that round-off instead;
+ *  2. the credit first reduces what is still outstanding on the invoice (Cr customer account);
+ *  3. only the rest may be refunded in money, and never more than was collected against the invoice and
+ *     not yet refunded;
+ *  4. without a refund account (registered customers only), the rest also goes to the customer's account.
+ * The database recomputes the same split when the return is posted.
+ */
+export function returnSettlement(total: DecimalInput, st: ReturnSettlementState, withRefund: boolean) {
+  const t = money(dec(total));
+  const g = dec(st.grandTotal);
+  const collected = dec(st.collected);
+  const refunded = dec(st.refunded);
+  const credited = dec(st.credited);
+  const outstanding = D.max(g.minus(collected).minus(credited), 0);
+  const room = D.max(g.minus(refunded).minus(credited), 0);
+  const customerCredit = D.min(t, room);
+  const roundOff = t.minus(customerCredit);
+  const refundable = D.max(collected.minus(refunded), 0);
+  const refund = withRefund ? D.min(D.max(customerCredit.minus(outstanding), 0), refundable) : new D(0);
+  return {
+    total: t, outstanding, refundable, roundOff, refund, accountCredit: customerCredit.minus(refund),
+    asStrings: () => ({ outstanding: moneyStr(outstanding), refundable: moneyStr(refundable), roundOff: moneyStr(roundOff), refund: moneyStr(refund), accountCredit: moneyStr(customerCredit.minus(refund)) }),
+  };
+}
+
+/** How a return was settled, in words: account credit, money refund, round-off reversed. */
+export function settlementText(r: { refund?: string | null; refunded: string; credited: string; roundOff: string }, fmt: (v: string) => string = (v) => v) {
+  const parts: string[] = [];
+  if (Number(r.credited) > 0) parts.push(`Account credit ৳${fmt(r.credited)}`);
+  if (Number(r.refunded) > 0) parts.push(`Refund ৳${fmt(r.refunded)}${r.refund ? ` from ${r.refund}` : ""}`);
+  if (Number(r.roundOff) > 0) parts.push(`Round-off reversed ৳${fmt(r.roundOff)}`);
+  return parts.join(" + ") || "—";
+}
