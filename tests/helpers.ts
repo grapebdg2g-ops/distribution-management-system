@@ -11,7 +11,7 @@ export async function freshDb() {
   const tables = await prisma.$queryRaw<{ tablename: string }[]>`
     SELECT tablename FROM pg_tables WHERE schemaname = 'public' AND tablename <> '_prisma_migrations'`;
   await prisma.$executeRawUnsafe(`TRUNCATE ${tables.map((t) => `"${t.tablename}"`).join(", ")} RESTART IDENTITY CASCADE`);
-  for (const seq of ["product_code_seq", "supplier_code_seq", "customer_code_seq"]) await prisma.$executeRawUnsafe(`ALTER SEQUENCE "${seq}" RESTART WITH 1`);
+  for (const seq of ["product_code_seq", "supplier_code_seq", "customer_code_seq", "rep_code_seq", "employee_code_seq"]) await prisma.$executeRawUnsafe(`ALTER SEQUENCE "${seq}" RESTART WITH 1`);
   await runSeed(prisma, {
     adminUsername: "superadmin",
     adminPassword: ADMIN_PASSWORD,
@@ -81,4 +81,30 @@ export async function fundAccount(moneyAccountId: string, amount: string, date =
     date, source: "OPENING_BALANCE", sourceId: `test-fund-${moneyAccountId}-${Date.now()}`, narration: `Opening balance ${acc.name}`, userId: admin.id,
     lines: [{ account: { id: acc.coaId }, debit: amount }, { account: { key: "OPENING_EQUITY" }, credit: amount }],
   }));
+}
+
+/** Receive stock through a posted purchase (so it carries a real WAC and journal). */
+export async function receiveStock(productId: string, qty: string, rate: string, date = "2026-12-01") {
+  const { createPurchase, postPurchase } = await import("@/server/modules/purchases/service");
+  const supplier = (await prisma.supplier.findFirst({ where: { code: "TSUP" } }))
+    ?? (await prisma.supplier.create({ data: { code: "TSUP", companyName: "Test Supplier", mobile: "01700000000" } }));
+  const { auth } = await superAdmin();
+  const p = await createPurchase(auth, { date, supplierId: supplier.id, items: [{ productId, qty, rate }], costs: [] }, meta);
+  await postPurchase(auth, p.id, {}, meta);
+}
+
+/** Product with selling prices. */
+export async function makeSellable(opts: { name?: string; wholesale: string; retail: string; minStock?: string; kg?: boolean }) {
+  const p = await makeProduct({ name: opts.name, minStock: opts.minStock, kg: opts.kg });
+  return prisma.product.update({ where: { id: p.id }, data: { wholesalePrice: opts.wholesale, retailPrice: opts.retail } });
+}
+
+/** A custom (non-system) role holding the given permissions, and a user in it. */
+export async function userWithCustomRole(code: string, perms: [string, string][]) {
+  const role = await prisma.role.create({ data: { code, name: code } });
+  for (const [module, action] of perms) {
+    const p = await prisma.permission.findFirstOrThrow({ where: { module, action: action as never } });
+    await prisma.rolePermission.create({ data: { roleId: role.id, permissionId: p.id } });
+  }
+  return userWithRole(code);
 }

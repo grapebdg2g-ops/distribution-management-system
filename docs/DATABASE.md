@@ -255,3 +255,43 @@ No new tables or columns. New money accounts created by the import get a `chart_
 
 Stored running state is still only `inventory` (qty + average cost). Supplier balances, dues, payment status inputs and stock value are always computed from journal lines and stock movements.
 
+## 10. Phase 3 changes (migrations `20261218000000_phase3_sales`, `20261218000100_phase3_return_unit_credit`, `20261218000200_phase3_return_refund_limit`)
+The sales tables already existed from the first migration. Phase 3 adds six columns, two sequences and the guards below. Nothing is renamed or dropped, and no earlier migration is changed.
+
+| Change | Why |
+|---|---|
+| `sale_items.invoiceDiscountShare` | Each line's share of the invoice discount: the below-cost rule (Q1, Q8) and return credits (Q4) use the line's true net value |
+| `sale_items.rateSetById` (nullable user id, no FK) | Who set a rate that differs from the resolved list or special price (`listRate`), so a changed rate is never anonymous (Q1). The service lets only a user holding `sales:APPROVE` (with `pricing.allowPriceEdit` on) change a rate, records them here and audits `RATE_CHANGE`; at posting it checks again that this user still holds `sales:APPROVE`. CHECK `si_rate_set_by` requires it whenever `rate ≠ listRate`. It is null when the rate equals `listRate` |
+| `sales.belowCostApprovalId` | The approved `PRICE_BELOW_COST` request a posting relied on (checked by `db:verify`) |
+| `sales_order_items.listRate` | Orders keep the resolved price beside the rate, as invoices do (Q1) |
+| `sales_order_items.rateSetById` (nullable user id, no FK) | The same record for order lines (Q1): who set a rate other than `listRate`, required by CHECK `soi_rate_set_by`. An invoice made from the order may keep that rate and its setter; the setter is checked again when the invoice is posted |
+| `sales_payments.atSaleId` (unique, FK) | Marks an invoice's payment at sale, reversed only with the invoice; the Walk-in Customer pays only this way (Q6, Q9) |
+| Sequences `rep_code_seq`, `employee_code_seq` | Automatic SR/DSR and staff codes (Q2) |
+| CHECKs `si_line_total`, `si_share_nonneg`, `si_rate_set_by`, `soi_rate_set_by`, `soi_amounts_nonneg`, `s_amounts_nonneg` | Line arithmetic; a rate other than the list price names who set it (Q1) |
+| CHECK `s_round_off_backstop` (`ABS(roundOff) ≤ 10`) | Hard limit behind the configurable round-off (Q5) |
+| CHECK `s_credit_override_independent` | A credit override names an approver who is neither the creator nor the poster |
+| CHECKs `sr_needs_invoice`, `sri_needs_invoice_line`, `sci_nonneg` | Every return names its invoice and line; counts are never negative |
+| CHECK `cust_walkin_cash_only` + trigger `customers_walkin_guard` | Walk-in Customer: credit limit 0, always active, flag cannot change, cannot be deleted (Q6) |
+| Triggers `sale_items_draft_only`, `sales_return_items_draft_only` | Lines change only while their document is a draft |
+| Triggers `sales_guard`, `sales_check_posting` | Invoices: created as drafts; posted ones only become REVERSED or update delivery / payment status; never deleted. Posting checks the poster, totals, Walk-in full payment, below-cost approval and credit-override approval. Rate setters are enforced by the CHECKs above and re-checked by the service at posting |
+| Triggers `sales_payments_guard`, `dms_check_sales_payment` (at commit), `sales_payment_allocations_immutable`, `sales_payment_allocations_check` | Collections only POSTED → REVERSED; Walk-in pays only at sale; allocations immutable, same customer, never above the invoice or the receipt (invoice row locked) |
+| Triggers `sales_returns_guard`, `sales_returns_check_posting` | Returns: drafts only until posted, then frozen. Posting needs a posted invoice of the same customer, Walk-in refund only, quantity ≤ sold, and (second migration) cumulative credit of a line ≤ `ROUND(net × returned qty ÷ sold qty, 2)` |
+
+Second migration (`20261218000100`): replaces `dms_check_sales_return_posting()` only. The first version capped the credit of all returns of a line at the whole line's net value, so a partial return could be credited above the net unit price. The new rule is exactly what the service computes, so valid returns are unaffected.
+
+Stored running state is still only `inventory` (qty + average cost) and the derived `sales.paymentStatus` (recomputed from allocations and returns). Customer balances, dues, ageing and credit exposure are always computed from journal lines.
+
+Third migration (`20261218000200`, owner's return refund rule of 16-12-2026): adds two columns to `sales_returns` and replaces two trigger functions (`dms_check_sales_return_posting()`, `dms_check_sales_payment()`); the earlier migrations are not changed.
+
+| Change | Why |
+|---|---|
+| `sales_returns.refundAmount` | The part of the return's credit paid back through `refundAccountId`. Back-filled as the whole total for returns posted earlier with a refund account |
+| `sales_returns.roundOffAmount` | The part of the credit beyond what the invoice charged (only after a negative round-off); it reverses the round-off (Cr Rounding) instead of being paid or credited |
+| CHECK `sr_settlement_parts` | Both parts ≥ 0 and within the total; a refund needs a refund account |
+| `sales_returns_check_posting` (function replaced) | Every earlier check, plus the split recomputed from posted documents: outstanding = grand total − live collections − earlier account credits; refund = what is left after the outstanding amount, capped at collected − already refunded (0 without a refund account); round-off part = credit beyond grand total − earlier customer credits. The Walk-in Customer's account credit must be 0 (Q9) |
+| `sales_payments_check` (function replaced) | Every earlier check, plus: a collection cannot be reversed while refunds on one of its invoices would exceed what is still collected on it |
+
+The account-credited part of a return is `total − refundAmount − roundOffAmount`; dues and payment status subtract only that part.
+
+`db:verify` now runs 17 checks (9 new for Phase 3); see DEVELOPMENT.md.
+

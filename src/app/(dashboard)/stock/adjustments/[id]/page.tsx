@@ -26,13 +26,14 @@ export default async function AdjustmentPage({ params }: { params: Promise<{ id:
   const a = await getAdjustment(id).catch((e) => { if (e instanceof AppError && e.code === "NOT_FOUND") notFound(); throw e; });
   const draft = a.status === "DRAFT";
   const mine = a.createdById === auth.user.id;
-  const canMake = can(auth, "stock", "CREATE") && (mine || can(auth, "stock", "EDIT"));
-  const canDecide = !!a.pending && !mine && a.pending.requestedById !== auth.user.id && can(auth, "approvals", "APPROVE");
+  const canMake = !a.fromCount && can(auth, "stock", "CREATE") && (mine || can(auth, "stock", "EDIT"));
+  const canDecide = !!a.pending && !mine && a.pending.requestedById !== auth.user.id && can(auth, "approvals", "APPROVE")
+    && (!a.fromCount || (a.fromCount.createdById !== auth.user.id && can(auth, "stock", "APPROVE")));
   return (
     <>
       <PageHeader
         title={draft ? "Draft stock adjustment" : `Stock adjustment ${a.adjustmentNo}`}
-        description={<>{ADJUSTMENT_REASONS[a.reason as keyof typeof ADJUSTMENT_REASONS]} · {formatDate(a.date)} · by {a.createdBy} <StatusBadge status={a.status} /> {a.pending && <Badge tone="amber">awaiting approval</Badge>}</>}
+        description={<>{ADJUSTMENT_REASONS[a.reason as keyof typeof ADJUSTMENT_REASONS]} · {formatDate(a.date)} · by {a.createdBy}{a.fromCount && <> · from <Link href={`/stock/counts/${a.fromCount.id}`} className="text-brand-700 hover:underline">{a.fromCount.countNo.startsWith("DRAFT-") ? "a stock count" : a.fromCount.countNo}</Link></>} <StatusBadge status={a.status} /> {a.pending && <Badge tone="amber">awaiting approval</Badge>}</>}
         actions={<>
           {draft && canMake && <Link href={`/stock/adjustments/${id}/edit`} className="inline-flex h-10 items-center gap-2 rounded-lg border border-zinc-300 bg-white px-4 text-sm font-medium text-zinc-700 hover:bg-zinc-50"><Pencil className="h-4 w-4" />Edit</Link>}
           {draft && canMake && <DeleteDraftButton path={`/api/v1/stock-adjustments/${id}`} back="/stock/adjustments" />}

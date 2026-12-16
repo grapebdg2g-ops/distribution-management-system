@@ -11,7 +11,7 @@ type Meta = { ip?: string | null; requestId?: string | null };
 const ci = "insensitive" as const;
 
 /** Next free code from a Postgres sequence (P00001 …), skipping codes typed in by hand. */
-export async function nextCode(db: Db, seq: "product_code_seq" | "supplier_code_seq" | "customer_code_seq", prefix: string, exists: (code: string) => Promise<boolean>) {
+export async function nextCode(db: Db, seq: "product_code_seq" | "supplier_code_seq" | "customer_code_seq" | "rep_code_seq" | "employee_code_seq", prefix: string, exists: (code: string) => Promise<boolean>) {
   for (let i = 0; i < 1000; i++) {
     const [{ n }] = await db.$queryRawUnsafe<{ n: bigint }[]>(`SELECT nextval('"${seq}"') AS n`);
     const code = `${prefix}${String(n).padStart(5, "0")}`;

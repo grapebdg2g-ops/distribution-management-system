@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { costInput, id, isoDate, optionalText } from "./common";
+import { costInput, decimalStr, id, isoDate, optionalId, optionalText } from "./common";
 
 export const ADJUSTMENT_REASONS = {
   DAMAGE: "Damaged",
@@ -50,4 +50,19 @@ export type AdjustmentInput = z.infer<typeof adjustmentSchema>;
 export const decisionSchema = z.object({
   decision: z.enum(["APPROVED", "REJECTED"]),
   note: optionalText(300),
+});
+
+/** Stock count sheet (plan §1.8): which products to count. */
+export const countCreateSchema = z.object({
+  date: isoDate,
+  note: optionalText(500),
+  categoryId: optionalId,
+  /** Empty or omitted: every active product (of the category, if given). */
+  productIds: z.array(z.string().trim().min(1).max(40)).max(2000).optional(),
+});
+
+/** Counted quantities entered from the shelf. */
+export const countUpdateSchema = z.object({
+  note: optionalText(500),
+  items: z.array(z.object({ productId: z.string().trim().min(1).max(40), countedQty: decimalStr("Counted quantity", 3) })).min(1).max(2000),
 });

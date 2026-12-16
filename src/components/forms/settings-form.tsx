@@ -10,10 +10,10 @@ import { Alert } from "@/components/ui/alert";
 
 export interface SettingDefView {
   key: string; section: string; label: string; help?: string; input: "boolean" | "text" | "number" | "select";
-  options?: { value: string; label: string }[]; sensitive: boolean;
+  options?: { value: string; label: string }[]; sensitive: boolean; adminOnly?: boolean;
 }
 
-export function SettingsForm({ defs, values, canEdit, canApprove }: { defs: SettingDefView[]; values: Record<string, unknown>; canEdit: boolean; canApprove: boolean }) {
+export function SettingsForm({ defs, values, canEdit, canApprove, isAdmin = false }: { defs: SettingDefView[]; values: Record<string, unknown>; canEdit: boolean; canApprove: boolean; isAdmin?: boolean }) {
   const router = useRouter();
   const [v, setV] = useState<Record<string, unknown>>(values);
   const [busy, setBusy] = useState(false);
@@ -43,7 +43,7 @@ export function SettingsForm({ defs, values, canEdit, canApprove }: { defs: Sett
           <CardHeader title={section} />
           <CardBody className="grid gap-4 md:grid-cols-2">
             {defs.filter((d) => d.section === section).map((d) => {
-              const disabled = !canEdit || (d.sensitive && !canApprove);
+              const disabled = !canEdit || (d.sensitive && !canApprove) || (!!d.adminOnly && !isAdmin);
               const id = `s-${d.key}`;
               const label = d.label;
               if (d.input === "boolean") {

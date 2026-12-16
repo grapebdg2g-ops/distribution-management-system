@@ -27,6 +27,7 @@ export function approvalLink(entity: string, entityId: string) {
     case "PurchaseReturn": return `/purchases/returns/${entityId}`;
     case "StockAdjustment": return `/stock/adjustments/${entityId}`;
     case "ImportJob": return `/products/import/${entityId}`;
+    case "Sale": return `/sales/${entityId}`;
     default: return "/stock/approvals";
   }
 }
@@ -40,6 +41,8 @@ export function canDecide(auth: AuthContext, type: ApprovalType) {
   if (!can(auth, "approvals", "APPROVE")) return false;
   if (type === "BACKDATED_STOCK") return can(auth, "settings", "APPROVE");
   if (type === "OPENING_BALANCE_IMPORT") return can(auth, "accounting", "APPROVE");
+  // Below-cost and credit-override requests also need sales:APPROVE (PHASE3_PLAN §1.7).
+  if (type === "PRICE_BELOW_COST" || type === "CREDIT_LIMIT_OVERRIDE") return can(auth, "sales", "APPROVE");
   return true;
 }
 
@@ -63,7 +66,7 @@ export async function requestApproval(
       type: "APPROVAL_PENDING",
       title: `${APPROVAL_LABELS[req.type]} needs approval`,
       body: req.reason,
-      link: "/stock/approvals",
+      link: req.entity === "Sale" ? "/sales/approvals" : "/stock/approvals",
     });
     return created;
   });
@@ -77,8 +80,9 @@ export async function approvedRequest(db: Db, type: ApprovalType, entity: string
   return db.approvalRequest.findFirst({ where: { type, entity, entityId, status: "APPROVED" }, orderBy: { decidedAt: "desc" } });
 }
 
-export async function listApprovals(q: ListQuery & { status?: string; type?: string }) {
+export async function listApprovals(q: ListQuery & { status?: string; type?: string; entity?: string }) {
   const where: Prisma.ApprovalRequestWhereInput = {
+    ...(q.entity ? { entity: q.entity } : {}),
     ...(q.status ? { status: q.status as never } : {}),
     ...(q.type ? { type: q.type as never } : {}),
     ...(q.search ? { reason: { contains: q.search, mode: "insensitive" as const } } : {}),

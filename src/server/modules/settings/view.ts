@@ -8,8 +8,8 @@ export async function settingsView(groups: SettingGroup[]) {
   const values = await getSettings();
   const keys = (Object.keys(SETTINGS) as SettingKey[]).filter((k) => groups.includes(SETTINGS[k].group));
   const defs: SettingDefView[] = keys.map((k) => {
-    const d = SETTINGS[k] as (typeof SETTINGS)[SettingKey] & { help?: string; options?: { value: string; label: string }[]; sensitive?: boolean };
-    return { key: k, section: d.section, label: d.label, help: d.help, input: d.input, options: d.options, sensitive: !!d.sensitive };
+    const d = SETTINGS[k] as (typeof SETTINGS)[SettingKey] & { help?: string; options?: { value: string; label: string }[]; sensitive?: boolean; adminOnly?: boolean };
+    return { key: k, section: d.section, label: d.label, help: d.help, input: d.input, options: d.options, sensitive: !!d.sensitive, adminOnly: !!d.adminOnly };
   });
   return { defs, values: Object.fromEntries(keys.map((k) => [k, values[k]])) };
 }

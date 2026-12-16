@@ -3,15 +3,15 @@
 Project: Distribution Management System (wholesale + retail, Bangladesh, BDT)
 
 ## Current status
-**Stage:** Phase 2 (Products, Inventory & Purchasing) — ✅ complete; review rounds 1–4 done, all of the owner's decisions of 15-12-2026 implemented, plus the migration-order guard. Pull request open as a **draft**, not merged. **Waiting for the owner's final approval before merging or starting Phase 3.**
+**Stage:** Phase 2 merged into `main` (merge commit `babd16f`, 15-12-2026). **Phase 3 (Sales, Customers & Orders) implemented** on branch `phase-3` under the approved plan docs/PHASE3_PLAN.md (decisions Q1–Q10), delivered through a draft pull request and **waiting for the owner's review**. Not to be merged without the owner's approval. Phase 4 not started.
 
 ## Phases
 | Phase | Scope | Status |
 |---|---|---|
 | 0 | Design documents | ✅ Approved 15-12-2026 |
 | 1 | Foundation: setup, DB, auth, RBAC, layout, settings, tests | ✅ Complete (pushed, commit 74a19b5) |
-| 2 | Products & Inventory, Purchase (landed cost), imports | ✅ Complete — final review (draft PR, branch `phase-2`) |
-| 3 | Sales & Customers (wholesale/retail, delivery, returns, collections) | Pending |
+| 2 | Products & Inventory, Purchase (landed cost), imports | ✅ Merged into `main` 15-12-2026 |
+| 3 | Sales & Customers (wholesale/retail, delivery, returns, collections, orders, counts) | ✅ Implemented — awaiting owner review (draft PR, branch `phase-3`) |
 | 4 | Accounting (vouchers, expenses/income, statements, opening balances) | Pending |
 | 5 | Business operations (SR/DSR, commission, SMS/email, reports) | Pending |
 | 6 | Hardening, performance, deployment | Pending |
@@ -353,7 +353,7 @@ Prisma applies migrations in the **lexicographic order of their folder names**. 
 - On an upgraded database the same migration runs last, so fresh and upgraded databases would follow different histories.
 
 **Rules:**
-1. Name every new migration `<YYYYMMDDHHMMSS>_<snake_case_description>`, with a timestamp **later than the latest existing migration**, currently `20261217000400`. Example: `20261218000000_sales_invoices`. After that, each new one must be later than the previous one.
+1. Name every new migration `<YYYYMMDDHHMMSS>_<snake_case_description>`, with a timestamp **later than the latest existing migration**, currently `20261218000200` (Phase 3). Example: `20261219000000_vouchers`. After that, each new one must be later than the previous one.
 2. If `prisma migrate dev` (or `migrate dev --create-only`) generates an earlier timestamp, **rename the new folder before committing it**. Pick the next free timestamp after the latest existing one, then run `npm run db:check-migrations`.
 3. Every migration needs its own timestamp. Two migrations in one change use consecutive values (`…000000`, `…000100`).
 4. **Never** rename, edit or delete a migration that has been committed. Applied migrations are history. A correction is a new migration.
@@ -393,11 +393,9 @@ Unit tests: `tests/unit/migration-order.test.ts`.
 ## Carried over to later phases
 - More cash accounts (petty cash etc.), editing money-account details and transfers between accounts: Phase 4 (account management and contra vouchers). Opening balances of cash, bank and mobile-banking accounts can already be imported.
 - Correcting a posted opening balance (by reversal): Phase 4, with journal vouchers. Until then the approval step is the safeguard.
-- Sales (Phase 3) must also refuse to sell more than is in stock: the engine and the database already refuse negative stock.
-- Physical stock count sheets (count → variance → adjustment): Phase 3, when stock moves daily through sales. Count differences can already be posted as "Physical count" adjustments.
-- Low-stock notifications: Phase 3, with sales. Low stock is already shown on the Products and Stock screens.
-- Customer screens: Phase 3. Customers and their opening balances can already be imported and are stored.
-- Approval screens for credit override (Phase 3) and reversals and journal vouchers (Phase 4).
+- ~~Sales must refuse to sell more than is in stock~~: done in Phase 3 (the stock engine and the database refuse it).
+- ~~Physical stock count sheets~~, ~~low-stock notifications~~, ~~customer screens~~, ~~credit-override approvals~~: done in Phase 3.
+- Approval screens for reversals and journal vouchers: Phase 4.
 - A Sales Representative's dashboard limited to their own customers: Phase 5, when SR/DSR records exist.
 - Content-Security-Policy with nonces and HSTS: Phase 6 (HSTS belongs on the HTTPS reverse proxy).
 - Dark mode: not planned unless requested.
@@ -406,6 +404,81 @@ Unit tests: `tests/unit/migration-order.test.ts`.
 - Purchases posted before 15-12-2026 (second review) have no recorded landed-cost basis; they show "not recorded".
 - Phase 4: the voucher screens must not offer the Inventory account (already refused by the engine and the database), plus the other controls in WORKFLOWS §2.6.
 - The E2E suite must run as a whole (Phase 2 tests use users and passwords created by Phase 1 tests).
+
+## Phase 3 — implemented (15-12-2026), awaiting owner review
+Scope and decisions: docs/PHASE3_PLAN.md (Q1–Q10). Built in seven steps on branch `phase-3`, each tested and pushed:
+
+| Step | Commit | What |
+|---|---|---|
+| 0 | `86f2f23` | Docs: plan revision, Q10 clarification |
+| — | `fe3924c` | Migration `20261218000000_phase3_sales` |
+| 1 | `a5a3c94` | Customers (list, profile, ledger/statement, due list & ageing, special prices, credit limits, Walk-in Customer) and the minimal SR/DSR list (Q2) |
+| 2 | `a60492a` | Sales invoices: pricing (special → wholesale/retail), rate rule (Q1), item and invoice discounts (Q8), below-cost approval, credit override, round-off (Q5, Q10), delivery status, posting, reversal, A4 print and 80 mm receipt (Q7) |
+| 3 | `56b8f19` | Collections, allocations, applying customer credit, reversal, money receipt, duplicate warning |
+| 4 | `798ef10` | Sales returns (Q4, Q9) and migration `20261218000100_phase3_return_unit_credit` |
+| 5 | `fc0a8d3` | Sales orders and invoices from orders (Q3) |
+| 6 | `9b2a88f` | Stock count sheets, low-stock notifications after adjustments, registers |
+| 7 | this commit | `db:verify` Phase 3 checks, Phase 3 menus shown (`DELIVERED_PHASE = 3`), docs |
+
+### Sales invoices (menu: Sales)
+- Draft → post. Drafts carry `DRAFT-…`; the gap-free `INV` number is taken at posting. Posting re-runs every check under the stock row locks: prices for the posting date (a changed price refreshes the draft and asks to post again), rate rule, below-cost approval, credit limit, Walk-in full payment, no negative stock, Option A back-dating.
+- **Q1:** the resolved price (special price → wholesale/retail) is stored as `listRate`. Only `sales:APPROVE` (with `pricing.allowPriceEdit`) may set another rate; the setter is stored (`rateSetById`), re-checked at posting, and enforced by a DB constraint. A net price (after item discount and the line's share of the invoice discount) below WAC needs an independent `PRICE_BELOW_COST` approval for every user, Super Admin included: the approver can be neither the requester nor the creator, and may not post it (`APPROVER_CANNOT_POST`). The approval stays valid only while the approved figures are unchanged and the loss per unit at posting is not larger.
+- **Q5 / Q10:** round-off within ±`sales.roundOffLimit` (default 1.00, range 0–10; DB backstop ±10). Only Admin or Super Admin holding `settings:APPROVE` may change the limit; a custom role with `settings:APPROVE` is refused.
+- **Q6 / Q9:** the Walk-in Customer is cash only: retail prices, paid in full at posting, no collections, returns always refunded. Enforced in the services and by DB triggers.
+- Reversal (`sales:APPROVE`) only while no return, later collection or later stock movement depends on the invoice; a payment taken at sale is refunded from the same account.
+
+### Collections (menu: Sales → Collections)
+- `sales:POST` to record, `sales:APPROVE` to reverse. Allocated to chosen invoices or oldest first; any excess stays as customer credit (AR credit balance), which can be applied to later invoices. A likely duplicate (same customer, amount, date and reference) needs confirmation. Reversal refunds through the overdraw policy.
+
+### Sales returns (menu: Sales → Sales Returns)
+- Only against a posted invoice of the same customer, line by line. Credit = the line's net value (line total less its share of the invoice discount) shared by quantity; cost = the line's cost of sale shared by quantity; the last units take the remainder, so a full return clears the line exactly (Q4).
+- **Settlement (owner's rule, 16-12-2026):** the credit first reduces what is still outstanding on the invoice (Cr AR). Only the rest may be refunded from a money account (overdraw policy), and never more than was collected on the invoice and not yet refunded. An unpaid or partly paid invoice whose return fits in its outstanding amount gets no money refund. Without a refund account the rest is a customer advance. Credit beyond what the invoice charged (possible only after a negative round-off) reverses that round-off (Cr Rounding) instead of being paid or credited. The Walk-in Customer always pays in full at the sale, so its whole credit is refunded (Q9 unchanged). Each posted return stores `refundAmount` and `roundOffAmount`; the database recomputes the split at posting. A collection that a refund relied on can no longer be reversed (`COLLECTION_FUNDS_REFUND`).
+- Journal: Dr Sales Returns / Cr AR (account credit) + Cr money account (refund) + Cr Rounding (round-off reversed); restocked: Dr Inventory / Cr COGS at the original cost; damaged: Dr Damaged Stock Write-off / Cr COGS.
+- Posted returns cannot be edited, deleted or reversed (a further correction is a new document).
+
+### Sales orders (menu: Order Management)
+- Draft (orders CREATE/EDIT), confirm with an `SO` number (orders:POST), cancel with a reason (orders:APPROVE). **No reservation (Q3)**: stock on hand and open-order quantity are shown for information; stock is checked only when an invoice is posted.
+- Invoice from order: customer and products fixed, up to the pending quantity; the order's invoiced quantity moves only when the invoice is posted or reversed. An invoice may keep a rate set on the order by a `sales:APPROVE` user (re-checked at posting). Cancelling is refused while draft invoices exist; a cancelled order stays cancelled if one of its invoices is reversed.
+- Pending quantities screen with CSV export.
+
+### Stock counts (menu: Stock → Stock Counts)
+- Sheet = snapshot of system quantities; the counter enters counted quantities. Submitting turns the differences into a "Physical count" adjustment that goes through the Phase 2 approval: maker ≠ checker, `approvals:APPROVE` **and** `stock:APPROVE`, never the counter. Gains are valued at the current WAC. The sheet gets its `CNT` number when the adjustment posts. A sheet without differences is closed with no adjustment. Stale snapshots are flagged and can be taken again while the sheet is a draft.
+
+### Low-stock notifications
+- In-app, to users who can view stock, when a posted sale or adjustment takes a product from above its minimum to at or below it (settings `stock.lowStockAlerts`, `notify.lowStock`). SMS / e-mail: Phase 5.
+
+### Dashboard and registers
+- Dashboard "Sales Today", receivables and sales charts read posted invoices.
+- Registers (Sales → Registers): sales, collections, sales returns, gross profit by invoice, plus the customer due list. Filters: dates, search, channel, SR/DSR. Totals, CSV export, print / save as PDF (browser print layout; no PDF library was added). Gross profit shows costs, so it also needs `reports:VIEW` / `reports:EXPORT`.
+
+### Database (migrations `20261218000000_phase3_sales`, `20261218000100_phase3_return_unit_credit`, `20261218000200_phase3_return_refund_limit`)
+See docs/DATABASE.md §10. Six columns added: `sale_items.invoiceDiscountShare`, `sale_items.rateSetById`, `sales.belowCostApprovalId`, `sales_order_items.listRate`, `sales_order_items.rateSetById`, `sales_payments.atSaleId`; sequences `rep_code_seq`, `employee_code_seq`. The third migration adds `sales_returns.refundAmount` and `sales_returns.roundOffAmount` (the return refund rule). Everything else is constraints and triggers. No table or column renamed or dropped; no earlier migration changed.
+
+### `db:verify` (17 checks; 9 new)
+Invoice AR = grand total less payment at sale · allocations within receipt and invoice total · return refunds ≤ collected on the invoice, and each return's AR credit matches its stored split · COGS account = stock ledger cost of sales (less damaged returns) · Walk-in Customer balance 0 · every below-cost line has an independent approval · order invoiced quantities = posted invoices · returns ≤ quantity sold · posted counts ⇔ posted physical-count adjustment.
+
+### Deviations from the plan and limitations (reported to the owner)
+- **Returns of VAT invoices are refused** (`RETURN_VAT_NOT_SUPPORTED`): a VAT credit note is not built. VAT is off by default, so no current invoice is affected.
+- **A second Phase 3 migration** (`20261218000100`) tightens the DB backstop for return credit to a per-unit limit; the first version only capped the whole line.
+- **A third Phase 3 migration** (`20261218000200`) implements the owner's return refund rule of 16-12-2026 (two columns, the posting check, and a guard on reversing a collection that funded a refund). It replaces two trigger functions; the earlier migrations are not changed.
+- Sales returns cannot be reversed (correction by a new document, per Q4's spirit).
+- A return's account credit beyond what was still due (only when no refund account is chosen, or the refund is capped) is a customer advance; it is not re-allocated by "apply credit".
+- The `db:verify` check "allocations within the invoice" no longer adds account-credited returns: such a credit beyond the due is a customer advance, not a payment of the invoice. The new settlement check covers returns.
+- Customers are never hard-deleted (deactivated instead).
+- An invoice from an order may inherit a rate a `sales:APPROVE` user set on the order (Q1 still holds: the setter is recorded and re-checked at posting).
+- Stock count approval also needs `stock:APPROVE` (plan §4) in addition to the Phase 2 `approvals:APPROVE`.
+- "PDF" for registers and documents is the browser's print-to-PDF of a print layout; no PDF library was added.
+- The E2E suite reuses one signed-in session per user, to stay under the production login rate limit (30 per IP per 15 minutes), which was not relaxed.
+
+## Phase 3 test results (16-12-2026)
+| Suite | Result |
+|---|---|
+| `tsc --noEmit`, `eslint .` | ✅ clean |
+| Unit + integration on real PostgreSQL (`vitest run`): Phase 1–2 suites plus customers & SR/DSR (10), sales invoices incl. Q1/Q5/Q6/Q8/Q10 and API (28), collections (9), returns (10), return refund rule (16), orders (6), stock counts (6), registers (2), dashboard (8), `db:verify` Phase 3 checks; every financial scenario ends with the ledger verifier | ✅ **317 / 317** (38 files) |
+| E2E (Playwright, production build): Phase 1 (11) and Phase 2 (10) unchanged, Phase 3 (11): menus, customer, SR/DSR & statements, data-entry draft + accountant posts, below-cost approval by a third person, Walk-in, collection + duplicate + reversal, Walk-in return, order → partial invoice, stock count with two users, registers + CSV | ✅ **32 / 32** |
+| Migrations: fresh database (11 migrations); upgrade from Phase 2 `main` (8 migrations + seed, `db:verify` 8 / 8, then 8 → 11, seed twice, `db:verify` 17 / 17); the third migration also applied on a database holding Phase 3 data (back-fill, `db:verify` 17 / 17); schema diff shows no drift | ✅ |
+| `npm run db:check-migrations` | ✅ existing 8 unchanged, 3 new in order |
+
 
 ## Decisions log
 | Date | Decision |
@@ -434,9 +507,13 @@ Unit tests: `tests/unit/migration-order.test.ts`.
 | 15-12-2026 | Third round (owner): repository stays public; future commits use the GitHub no-reply e-mail address; history is not rewritten |
 | 15-12-2026 | Fourth round (owner): negative stock impossible everywhere (no setting, no override, DB constraints); commit author is the GitHub username |
 | 15-12-2026 | Fourth round (owner): every opening import needs independent approval; committed imports and posted party opening balances are frozen by triggers |
-| 15-12-2026 | Migration names are fixed history: never renamed or edited; every new migration must sort after the latest one (currently `20261217000400`), enforced by a CI step |
+| 15-12-2026 | Migration names are fixed history: never renamed or edited; every new migration must sort after the latest one (at the time `20261217000400`; now `20261218000200`), enforced by a CI step |
 | 15-12-2026 | Second review: Inventory protected in two layers (engine allowlist + commit-time DB rule), not only detected by db:verify |
 | 15-12-2026 | Second review: purchases.costAllocation not back-filled for older purchases; recording a guessed basis would falsify the audit trail |
+| 15-12-2026 | Phase 3: below-cost check uses the same paisa-rounded cost as the stock engine (`outCost`), so an approval given on a draft matches the posting exactly |
+| 15-12-2026 | Phase 3: return credit and cost are shared by quantity on the running total, and the DB backstop checks the same per-unit limit (second migration) |
+| 16-12-2026 | Owner: a sales return first reduces the invoice's outstanding amount; only the rest may be refunded in money, never more than was collected on the invoice (Walk-in rule Q9 kept). Enforced in the service and recomputed by the database at posting; a collection that funded a refund cannot be reversed |
+| 15-12-2026 | Phase 3: stock counts reuse the Phase 2 adjustment approval (posting in the same transaction as the decision) instead of a second posting path |
 | 15-12-2026 | Phase 2: spreadsheet libraries `read-excel-file` (read .xlsx) and `papaparse` (CSV) chosen; `exceljs` and `write-excel-file` rejected because of audit advisories. Templates and reports are CSV, which Excel opens directly |
 
 ## Known environment notes

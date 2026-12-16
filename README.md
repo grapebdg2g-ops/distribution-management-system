@@ -3,7 +3,7 @@
 Wholesale and retail distribution management for a Bangladeshi distributor. It covers products and inventory (weighted average cost), purchases, sales, customers, suppliers, double-entry accounting, SR/DSR and reports.
 Currency is BDT (৳), dates are DD-MM-YYYY, and the time zone is Asia/Dhaka.
 
-> **Status:** Phase 1 (foundation) and Phase 2 (products, inventory, purchasing, imports) are complete. See [DEVELOPMENT.md](DEVELOPMENT.md) for progress and [docs/](docs) for the design.
+> **Status:** Phase 1 (foundation) and Phase 2 (products, inventory, purchasing, imports) are complete. Phase 3 (customers, sales invoices, collections, returns, orders, stock counts, registers) is implemented on branch `phase-3` and awaiting review. See [DEVELOPMENT.md](DEVELOPMENT.md) for progress and [docs/](docs) for the design.
 
 ## Requirements
 
@@ -63,7 +63,7 @@ npm run db:verify
 npm run check          # typecheck + lint + unit & integration tests (uses TEST_DATABASE_URL)
 npx next build && npm run test:e2e   # browser tests (Playwright) run against the production build
 ```
-The browser tests start the app on port 3100 against a fresh `dms_e2e` database. The Phase 2 browser tests continue from the state the Phase 1 tests leave behind, so always run the whole e2e suite together.
+The browser tests start the app on port 3100 against a fresh `dms_e2e` database. The Phase 2 and Phase 3 browser tests continue from the state the earlier tests leave behind, so always run the whole e2e suite together.
 ### Continuous integration
 
 GitHub Actions (`.github/workflows/ci.yml`) runs on every pull request and every push to `main`. It needs no repository secrets.
