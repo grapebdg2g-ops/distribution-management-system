@@ -372,3 +372,6 @@ Cash & bank balances, Expenses Today, Profit & Loss this month and Pending accou
 
 ### 9.10 Upgrading, backup and restore
 Before upgrading: back up (`scripts/backup.sh` or Settings → Backup) with the application stopped; then `npx prisma migrate deploy`, `npm run db:seed`, `npm run db:verify` (27 / 27). If a migration fails, do not edit it or mark it applied: run `scripts/restore.sh <backup>` (one transaction, all or nothing; it removes half-applied objects), fix the cause, and deploy again. See docs/DATABASE.md §11.
+
+### 9.11 What the database enforces, and its limits
+Posted sales, purchases, returns, collections, supplier payments, stock adjustments, stock counts, vouchers, expenses, income, journal entries, stock movements, approvals and the audit log cannot be changed or deleted with ordinary SQL either: drafts stay editable, and posted documents change only through the application's posting, approval and reversal steps (docs/DATABASE.md §6, §10, §11). This protection is **not tamper-proof** against someone who holds the application's database credentials, because that role owns the tables and can switch triggers off; a separate runtime role comes with deployment hardening in Phase 6. Keep the credentials secret and run `npm run db:verify` regularly.

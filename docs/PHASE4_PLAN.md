@@ -612,11 +612,11 @@ Every owner decision (D1–D20), requirement (M1–M7) and interpretation point 
 | `f0cf04f` | 8 | Opening balances review and correction (M6) |
 | `4f1dea8` | 9 | Period lock, unlock and year-end close (M7) |
 | `1f2040b` | 10 | 10 new `db:verify` checks and dashboard widgets (M9) |
-| Step 11 commit | 11 | Upgrade test, security scan, migration `…000900`, `scripts/restore.sh` fix, docs |
+| Step 11 commits | 11 | Upgrade test, security scan, migrations `…000900` and `…001000`, `scripts/restore.sh` fix, docs |
 
 | # | Plan text | As built | Why |
 |---|---|---|---|
-| A1 | §7: migrations A–D, "E (none needed)" | Six more forward-only migrations: `…000400` EX / IN prefixes, `…000500` voucher amount CHECK correction, `…000600` opening-balance correction, `…000700` period controls, `…000800` database timestamps, `…000900` no TRUNCATE (docs/DATABASE.md §11) | 000400: the seeded EXPENSE / INCOME sequences carried EXP- / INC-, so D11 needed the rename (only of unused sequences). 000500: correction of a CHECK in 000100 (forward-only instead of editing it). 000600: D12 corrections needed the party opening figure to follow the ledger. 000700: Step 9 requirements (blockers list shared by screen and database, applied-once unlock table, row locking between lock and postings). 000800: Step 10 lock check needs database time. 000900: Step 11 security finding |
+| A1 | §7: migrations A–D, "E (none needed)" | Six more forward-only migrations: `…000400` EX / IN prefixes, `…000500` voucher amount CHECK correction, `…000600` opening-balance correction, `…000700` period controls, `…000800` database timestamps, `…000900` no TRUNCATE, `…001000` posted Phase 2 document guards (docs/DATABASE.md §11) | 000400: the seeded EXPENSE / INCOME sequences carried EXP- / INC-, so D11 needed the rename (only of unused sequences). 000500: correction of a CHECK in 000100 (forward-only instead of editing it). 000600: D12 corrections needed the party opening figure to follow the ledger. 000700: Step 9 requirements (blockers list shared by screen and database, applied-once unlock table, row locking between lock and postings). 000800: Step 10 lock check needs database time. 000900 and 001000: Step 11 security findings (001000 approved by the owner on 16-12-2026) |
 | A2 | §7 D: `lastUnlockApprovalId` used once | Kept, plus table `financial_year_unlocks` recording every applied unlock (immutable) | An approval could otherwise be re-used after a later unlock replaced `lastUnlockApprovalId` |
 | A3 | C6 close preconditions | Also: **earlier financial years must be closed** | Closing years out of order would put the wrong opening retained earnings into a later close |
 | A4 | §8: `POST /approvals/:id/decide` | The existing route `POST /approvals/:id/decision` (Phase 1 name) with `approvals:APPROVE` + the per-type `canDecide` rules of §8 | Keeps the Phase 1–3 API unchanged |
@@ -627,7 +627,7 @@ Every owner decision (D1–D20), requirement (M1–M7) and interpretation point 
 | A9 | §7 Rollback: restore from the pre-deploy backup | `scripts/restore.sh` now empties the schema inside the restore transaction | The upgrade test showed `pg_restore --clean` could not restore over a half-applied migration (new objects depend on old ones) |
 
 **Known limitations (reported to the owner, not changed without approval):**
-- Posted Phase 2 documents (purchase returns, stock adjustments, stock counts, and purchases / supplier payments) are protected by the service only; plain SQL could still change their rows. Their journal entries and stock movements are immutable in the database, and `db:verify` detects any mismatch. Proposed: database guards like Phase 3's, in a later step with approval.
-- The application's database role owns the tables, so someone with that role's SQL access could disable triggers. Recommended for deployment (Phase 6): a separate migration-owner role and a runtime role with data-only grants.
+- ~~Posted Phase 2 documents protected by the service only~~: fixed by migration `…001000` (owner's approval of 16-12-2026).
+- **Database protection is not tamper-proof.** The application's database role owns the tables, so anyone with that role's credentials (or a superuser) can disable triggers; direct SQL can also insert an already-approved approval request naming two real users. Phase 6: a separate migration-owner role and a runtime role with data-only grants. Details: docs/DATABASE.md §11, "Limits of the database protection".
 - No Content-Security-Policy and no HSTS header yet (Phase 6; HSTS belongs on the HTTPS reverse proxy).
 - Unlock and year-end close need two Admin / Super Admin users (§14).
