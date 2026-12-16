@@ -25,7 +25,13 @@ if [[ "${2:-}" != "--yes" ]]; then
 fi
 
 # One transaction: if anything fails, the database is left exactly as it was.
-pg_restore --clean --if-exists --no-owner --single-transaction --exit-on-error --dbname "$PGDATABASE" "$file"
+# The schema is emptied first (inside that transaction), so the restore also works when the database
+# holds objects the backup does not know: a newer schema, or an upgrade that stopped half-way.
+# (pg_restore --clean drops only the backup's own objects, and newer ones that depend on them block it.)
+{
+  echo 'DROP SCHEMA IF EXISTS public CASCADE; CREATE SCHEMA public;'
+  pg_restore --no-owner --file - "$file"
+} | PGOPTIONS="-c client_min_messages=warning" psql --quiet --no-psqlrc -v ON_ERROR_STOP=1 --single-transaction --dbname "$PGDATABASE" > /dev/null
 echo "Restored $file into $PGDATABASE."
 
 npx prisma migrate deploy

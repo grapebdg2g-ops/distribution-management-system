@@ -1,14 +1,14 @@
-# Phase 4 — Accounting: Final Development Plan (PLANNING ONLY)
+# Phase 4 — Accounting: Final Development Plan
 
 | | |
 |---|---|
-| Status | **Plan APPROVED by the owner (16-12-2026), including the recommended answers to C1–C6 (§3). Implementation authorized by the owner on 16-12-2026 (branch `phase-4`).** |
+| Status | **Plan APPROVED by the owner (16-12-2026), including the recommended answers to C1–C6 (§3). IMPLEMENTED on branch `phase-4`, Steps 0–11 (16-12-2026); awaiting the owner's final review in draft PR #3, not merged.** As-built notes and deviations: §16 |
 | Baseline | `main` @ `7626619` (merge of approved Phase 3 commit `debb4d1`); both CI jobs green |
 | Scope | Approved roadmap: **Phase 4 = Accounting** (vouchers, expenses/income, statements, opening balances, period control) |
 | Repository | Stays **PUBLIC**. No real customer data, real bank details, passwords, tokens or secrets are ever committed |
 | Migrations | Forward-only. No existing migration is renamed, edited or deleted. New migrations sort after `20261218000200_phase3_return_refund_limit` |
 
-No code, branch, commit, pull request, migration or database change was made to prepare this plan. The plan was written outside the repository.
+Sections 1–15 are the plan as approved and are kept unchanged as the record of what was agreed; what was actually built, and where it differs, is in §16.
 
 Labels:
 - **[D#]** — owner decision (final).
@@ -595,3 +595,39 @@ Dependencies: Phase 4 depends only on merged Phases 1–3 (`7626619`). Phase 5 d
 ---
 
 *End of plan. Approved by the owner on 16-12-2026 (D1–D20, M1–M7, C1–C6 as recommended).*
+
+---
+
+## 16. As built (Steps 0–11, 16-12-2026) and deviations from the plan
+
+Every owner decision (D1–D20), requirement (M1–M7) and interpretation point (C1–C6) was built as approved. The table lists where the implementation differs from the text of §5–§8, and why. None changes a business rule.
+
+| Commit | Step | Work |
+|---|---|---|
+| `9d96276` | 0 | Docs: Phase 3 completed; this plan added (D20) |
+| `670a854` | 1 | Migrations A–D, engine guards (period lock, inactive / restricted accounts), adminOnly threshold (C2) |
+| `2cf3f22` | 2–3 | Chart of Accounts (M1), money accounts and petty cash (M2) |
+| `90f03e3` | 4–6 | Expenses and income (M4), vouchers with JV approval (M3), reversals and approvals inbox (M5) |
+| `1ff4caf` | 7 | Statements, registers, CSV and print (M8) |
+| `f0cf04f` | 8 | Opening balances review and correction (M6) |
+| `4f1dea8` | 9 | Period lock, unlock and year-end close (M7) |
+| `1f2040b` | 10 | 10 new `db:verify` checks and dashboard widgets (M9) |
+| Step 11 commit | 11 | Upgrade test, security scan, migration `…000900`, `scripts/restore.sh` fix, docs |
+
+| # | Plan text | As built | Why |
+|---|---|---|---|
+| A1 | §7: migrations A–D, "E (none needed)" | Six more forward-only migrations: `…000400` EX / IN prefixes, `…000500` voucher amount CHECK correction, `…000600` opening-balance correction, `…000700` period controls, `…000800` database timestamps, `…000900` no TRUNCATE (docs/DATABASE.md §11) | 000400: the seeded EXPENSE / INCOME sequences carried EXP- / INC-, so D11 needed the rename (only of unused sequences). 000500: correction of a CHECK in 000100 (forward-only instead of editing it). 000600: D12 corrections needed the party opening figure to follow the ledger. 000700: Step 9 requirements (blockers list shared by screen and database, applied-once unlock table, row locking between lock and postings). 000800: Step 10 lock check needs database time. 000900: Step 11 security finding |
+| A2 | §7 D: `lastUnlockApprovalId` used once | Kept, plus table `financial_year_unlocks` recording every applied unlock (immutable) | An approval could otherwise be re-used after a later unlock replaced `lastUnlockApprovalId` |
+| A3 | C6 close preconditions | Also: **earlier financial years must be closed** | Closing years out of order would put the wrong opening retained earnings into a later close |
+| A4 | §8: `POST /approvals/:id/decide` | The existing route `POST /approvals/:id/decision` (Phase 1 name) with `approvals:APPROVE` + the per-type `canDecide` rules of §8 | Keeps the Phase 1–3 API unchanged |
+| A5 | §8: `/expenses`, `/incomes` POST need CREATE and POST | Route requires `accounting:CREATE`; the service also requires `accounting:POST` (refused with 403) | Same effect; one check place for every caller |
+| A6 | M9 dashboard | `/api/v1/dashboard` now computes only the sections the user may see (others `null`) | Before Step 10 the API returned every section to any dashboard user (found in Step 10) |
+| A7 | M9 checks | 10 checks (plan listed 8); added "applied unlocks approved by two Admins once" and "party opening figures equal the ledger" | Cover the Step 9 and M6 rules |
+| A8 | — | `package.json` override `effect` 3.22.6 | `npm audit` high advisory GHSA-7589-6fvf-x4pw in `effect` ≤ 3.22.0, pulled in by Prisma 7.10.1's CLI config loader; npm's own fix was a downgrade to Prisma 6. The override is a patch release of the same line; Prisma validate / generate / migrate / seed verified |
+| A9 | §7 Rollback: restore from the pre-deploy backup | `scripts/restore.sh` now empties the schema inside the restore transaction | The upgrade test showed `pg_restore --clean` could not restore over a half-applied migration (new objects depend on old ones) |
+
+**Known limitations (reported to the owner, not changed without approval):**
+- Posted Phase 2 documents (purchase returns, stock adjustments, stock counts, and purchases / supplier payments) are protected by the service only; plain SQL could still change their rows. Their journal entries and stock movements are immutable in the database, and `db:verify` detects any mismatch. Proposed: database guards like Phase 3's, in a later step with approval.
+- The application's database role owns the tables, so someone with that role's SQL access could disable triggers. Recommended for deployment (Phase 6): a separate migration-owner role and a runtime role with data-only grants.
+- No Content-Security-Policy and no HSTS header yet (Phase 6; HSTS belongs on the HTTPS reverse proxy).
+- Unlock and year-end close need two Admin / Super Admin users (§14).

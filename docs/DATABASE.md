@@ -1,7 +1,7 @@
 # DMS — Database Design
 
 > Deliverables 3 (ERD & relationships) and 4 (schema). The full, validated schema is
-> [`prisma/schema.prisma`](../prisma/schema.prisma) (validated with Prisma 7.10.1 — 63 tables; migrations in `prisma/migrations`).
+> [`prisma/schema.prisma`](../prisma/schema.prisma) (validated with Prisma 7.10.1 — 65 tables; migrations in `prisma/migrations`).
 
 ## 1. Data-type conventions
 
@@ -295,3 +295,48 @@ The account-credited part of a return is `total − refundAmount − roundOffAmo
 
 `db:verify` now runs 17 checks (9 new for Phase 3); see DEVELOPMENT.md.
 
+
+## 11. Phase 4 changes (migrations `20261219000000` … `20261219000900`)
+Phase 4 (Accounting) adds two tables (`voucher_lines`, `financial_year_unlocks`, so 65 in all), columns on the existing but until then unused `transactions`, `expenses` and `incomes`, and the database rules below. Every migration is forward-only: none of the 11 earlier migrations is edited, and where a Phase 4 rule needed correcting, a later migration replaces the function (`CREATE OR REPLACE`) instead of editing the earlier file. `npm run db:check-migrations` enforces the order and that applied migrations never change.
+
+| Migration | Contents |
+|---|---|
+| `…000000_phase4_enums` | Enum `VoucherStatus` (DRAFT, PENDING_APPROVAL, POSTED, REVERSED) and new values `ApprovalType` PERIOD_UNLOCK / YEAR_END_CLOSE and `JournalSource` YEAR_END_CLOSE. PostgreSQL cannot use an enum value in the transaction that adds it, so they are used from the next migration on |
+| `…000100_phase4_accounting_docs` | Vouchers (`transactions`: RV/PV/CV/JV) with draft, pending-approval, posted and reversed states; `voucher_lines` (CHECK `vl_one_side`: a line is either a debit or a credit); reversal fields on expenses and incomes. Triggers `voucher_guard`, `voucher_line_guard`, `expense_guard`, `income_guard` (lines change only in drafts; posted documents only become REVERSED; nothing posted is deleted); `expense_category_account` / `income_category_account` (a category maps to an active expense / income leaf); constraint triggers `je_approval_required` (a JV above the approval limit, or any JV touching 3900 Opening Balance Equity, needs an APPROVED request by someone other than its maker — D1, C1, C2) and `jel_accounting_doc_accounts` (vouchers, expenses and incomes never post to SR Receivable, Commission Payable or Inventory; AR/AP only through JVs — D9, D10) |
+| `…000200_phase4_coa_controls` | `coa_guard`: system accounts keep everything but their name; an account with postings keeps code, type, normal balance, parent and group/leaf kind; deactivation only at a zero balance; deletion only of a non-system account never posted to; a parent is a group of the same type (D3, C5). `money_account_guard`: a cash / bank / mobile account is deactivated only at zero; its kind and ledger account never change |
+| `…000300_phase4_period_lock` | `financial_years.lockedThrough` / `lockedAt` / `lockedById`; `je_check_period_lock` and `sm_check_period_lock` refuse any journal entry or stock movement dated on or before the lock, whatever writes it; `fy_guard` (a closed year never reopens or changes); unique index `je_one_year_end_close`; `role_guard` (role codes are fixed; SUPER_ADMIN / ADMIN exist only as system roles, so a custom role can never pass an Admin check) |
+| `…000400_phase4_expense_income_prefix` | Document sequences EXP- / INC- renamed to EX- / IN- (D11), only while they have never issued a number |
+| `…000500_phase4_voucher_amount_check` | Corrects `voucher_posting_link` of 000100: a draft may already carry its total; a posted / reversed voucher has a number, a journal entry and a positive amount |
+| `…000600_phase4_opening_correction` | Customer / supplier `openingBalance` and `openingBalanceDate` may change only to match the live OPENING_BALANCE ledger lines, so an opening balance is corrected by reversal and re-import, never edited (D12, M6) |
+| `…000700_phase4_period_controls` | `financial_year_unlocks` (each approved unlock applied once; rows immutable, `fy_unlocks_immutable`); `dms_fy_blockers()` (drafts and pending approvals dated in a year up to a date — the lock and the close screen read the same function); `dms_user_can()`; `fy_guard` replaced: the lock moves forward only for a holder of `accounting:APPROVE`, inside the year, not after today and over no blocker (C4); it moves back only with an approved PERIOD_UNLOCK for exactly that date, asked and approved by two different system Admins; a year closes only with an approved YEAR_END_CLOSE request, earlier years closed and no blocker (C6); `fy_close_complete` / `je_close_with_year` (the closing entry and the CLOSED status commit together); `approval_period_request_guard`; postings read the year row `FOR SHARE`, so a lock change and a posting never interleave; no new entry and no reversal in a closed year; a year can no longer be inserted already closed; tighter party opening guard |
+| `…000800_phase4_verify_timestamps` | `je_stamp_created_at`, `sm_stamp_created_at`: the database stamps journal entries and stock movements with `clock_timestamp()` after the lock check; `fy_stamp_lock_time` stamps `lockedAt` whenever the lock date changes and refuses a `lockedAt`-only change. Prisma filled these from the application server's clock, which made the "nothing recorded into a locked period" check unreliable |
+| `…000900_phase4_no_truncate` | Statement trigger `dms_no_truncate` (BEFORE TRUNCATE) on the 23 tables whose rows are already protected: `accounts`, `approval_requests`, `audit_logs`, `chart_of_accounts`, `customers`, `expenses`, `financial_year_unlocks`, `financial_years`, `import_jobs`, `incomes`, `journal_entries`, `journal_entry_lines`, `login_history`, `roles`, `sale_items`, `sales`, `sales_payment_allocations`, `sales_payments`, `sales_return_items`, `sales_returns`, `stock_movements`, `transactions`, `voucher_lines`. Row triggers do not fire on TRUNCATE, so before this a plain-SQL `TRUNCATE` could empty the audit log or the ledger (found by the Step 11 security scan) |
+
+**Stored values.** Phase 4 stores no balance. Account balances, trial balance, profit & loss, balance sheet, cash book, ledgers, party statements and dashboard figures are all computed from `journal_entry_lines`. The only stored running state is still `inventory` (quantity and average cost) and the derived `sales.paymentStatus`; `customers/suppliers.openingBalance` is an informational copy that the database forces to equal the ledger.
+
+**Approval limit.** `dms_approval_threshold()` reads the `posting.journalApprovalThreshold` setting (default ৳50,000; changed only by an Admin, audited as a sensitive setting). `db:verify` checks every posted JV against the limit that was in force when it was posted (from the setting's audit history).
+
+### Database verification (`npm run db:verify`, 27 checks)
+Phase 1–2 (8), Phase 3 (9) and Phase 4 (10). The Phase 4 checks:
+
+1. AR control equals the sum of customer balances; AP control equals the sum of supplier balances.
+2. Inventory control account equals Σ quantity × weighted average cost (within rounding).
+3. Every posted or reversed voucher, expense and income has exactly one matching journal entry (and no VOUCHER / EXPENSE / INCOME journal exists without its document).
+4. Nothing dated on or before a lock date was recorded after that lock was set.
+5. Closed financial years: income and expense accounts net to zero, Drawings is cleared, the close was approved.
+6. Every applied period unlock was approved by two different Admins, once.
+7. Receivables and payables are moved only by journal vouchers, never by receipt, payment or contra vouchers.
+8. Vouchers, expenses and income never post to SR Receivable, Commission Payable or Inventory.
+9. Every journal voucher above the approval limit, or using Opening Balance Equity (3900), has an approved request.
+10. Customer and supplier opening-balance figures equal their opening-balance ledger lines.
+
+Each failure names the records it found. The year-end close check runs all 27 checks and refuses to close while any fails.
+
+### Upgrading an existing database
+`prisma migrate deploy` applies each migration as its statements run; a migration that fails part-way leaves its earlier statements in place, and Prisma then refuses further migrations (P3018). So, on a production database:
+
+1. `scripts/backup.sh` (or Settings → Backup) immediately before the upgrade, with the application stopped.
+2. `npx prisma migrate deploy`, then `npm run db:verify` (must report 27 / 27) and `npm run db:seed` (idempotent: safe to run again).
+3. If a migration fails: do not edit the migration and do not mark it applied. Run `scripts/restore.sh <backup>`: inside one transaction it empties the schema and restores the backup, so the half-applied objects are removed and, if anything goes wrong, the database is left as it was. After restoring, the script applies pending migrations again and runs `db:verify`; if the cause is still there the same migration fails again and the database is again restorable. Fix the cause (for example a conflicting object created by hand), restore, and deploy again.
+
+The Step 11 upgrade test exercised all of this on a copy of a Phase 3 database (see DEVELOPMENT.md, "Phase 4 test results").
