@@ -124,6 +124,9 @@ export async function reverseJournal(tx: Tx, entryId: string, opts: { date: stri
   const orig = await tx.journalEntry.findUniqueOrThrow({ where: { id: entryId }, include: { lines: { orderBy: { lineNo: "asc" } } } });
   if (orig.status === "REVERSED") throw new AppError("CONFLICT", `Entry ${orig.entryNo} is already reversed`);
   if (orig.reversalOfId) throw new AppError("CONFLICT", "A reversal entry cannot itself be reversed; post a new entry instead");
+  // Step 9: nothing in a closed financial year is reversed (the database refuses the same).
+  const origYear = await tx.financialYear.findUniqueOrThrow({ where: { id: orig.financialYearId }, select: { name: true, isClosed: true } });
+  if (origYear.isClosed) throw new AppError("PERIOD_CLOSED", `${orig.entryNo} belongs to ${origYear.name}, which is closed; it cannot be reversed`, { code: "PERIOD_LOCKED" });
   if (opts.date < dbDateToISO(orig.date)) throw new AppError("VALIDATION_ERROR", "Reversal date cannot be before the original entry date");
 
   const reversal = await postJournal(tx, {

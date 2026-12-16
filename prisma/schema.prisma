@@ -304,8 +304,24 @@ model FinancialYear {
 
   journalEntries JournalEntry[]
   sequences      DocumentSequence[]
+  unlocks        FinancialYearUnlock[]
 
   @@map("financial_years")
+}
+
+/// Phase 4: each approved PERIOD_UNLOCK applied to a year, written by the database when the lock
+/// date moves back (an approval is applied once). Immutable.
+model FinancialYearUnlock {
+  approvalId      String          @id
+  approval        ApprovalRequest @relation(fields: [approvalId], references: [id], onDelete: Restrict)
+  financialYearId String
+  financialYear   FinancialYear   @relation(fields: [financialYearId], references: [id], onDelete: Restrict)
+  fromDate        DateTime        @db.Date
+  toDate          DateTime?       @db.Date
+  appliedAt       DateTime        @default(now())
+
+  @@index([financialYearId])
+  @@map("financial_year_unlocks")
 }
 
 /// Gap-free per-FY numbering: SELECT ... FOR UPDATE inside the posting tx.
@@ -1530,20 +1546,21 @@ model Notification {
 
 /// Maker-checker approvals (backdated stock, adjustments, overrides, reversals)
 model ApprovalRequest {
-  id            String         @id @default(cuid())
+  id            String               @id @default(cuid())
   type          ApprovalType
   entity        String // Sale, StockAdjustment, JournalEntry ...
   entityId      String
   reason        String
   payload       Json? // context shown to the approver (dates, amounts, products)
-  status        ApprovalStatus @default(PENDING)
+  status        ApprovalStatus       @default(PENDING)
   requestedById String
-  requestedBy   User           @relation("ApprovalRequester", fields: [requestedById], references: [id])
+  requestedBy   User                 @relation("ApprovalRequester", fields: [requestedById], references: [id])
   decidedById   String? // must differ from requestedById (enforced in service + CHECK)
-  decidedBy     User?          @relation("ApprovalDecider", fields: [decidedById], references: [id])
+  decidedBy     User?                @relation("ApprovalDecider", fields: [decidedById], references: [id])
   decisionNote  String?
   decidedAt     DateTime?
-  createdAt     DateTime       @default(now())
+  createdAt     DateTime             @default(now())
+  unlockApplied FinancialYearUnlock?
 
   @@index([status, type])
   @@index([entity, entityId])

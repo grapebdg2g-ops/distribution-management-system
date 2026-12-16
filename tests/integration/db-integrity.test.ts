@@ -90,10 +90,19 @@ describe("database-level accounting integrity", () => {
 
   it("rejects entries dated outside the financial year or in a closed year", async () => {
     await expect(rawEntry(prisma, { date: "2027-07-01" })).rejects.toThrow(/DMS_DATE_OUTSIDE_FY/);
-    const closed = await prisma.financialYear.create({
-      data: { name: "FY 2025-26", startDate: new Date("2025-07-01T00:00:00Z"), endDate: new Date("2026-06-30T00:00:00Z"), isClosed: true },
-    });
-    await expect(rawEntry(prisma, { date: "2026-01-10", fy: closed.id })).rejects.toThrow(/DMS_FY_CLOSED/);
+    const data = { name: "FY 2025-26", startDate: new Date("2025-07-01T00:00:00Z"), endDate: new Date("2026-06-30T00:00:00Z"), isClosed: true };
+    // Since Phase 4 a year can only be closed through an approved year-end close, never inserted closed.
+    await expect(prisma.financialYear.create({ data })).rejects.toThrow(/DMS_FY_PROTECTED/);
+    // A closed year (built here with the year guard switched off, then rolled back) still takes no entries.
+    await expect(
+      prisma.$transaction(async (tx) => {
+        await tx.$executeRawUnsafe(`ALTER TABLE "financial_years" DISABLE TRIGGER "fy_guard"`);
+        const closed = await tx.financialYear.create({ data });
+        await tx.$executeRawUnsafe(`ALTER TABLE "financial_years" ENABLE TRIGGER "fy_guard"`);
+        await rawEntry(tx, { date: "2026-01-10", fy: closed.id });
+      }),
+    ).rejects.toThrow(/DMS_FY_CLOSED/);
+    expect(await prisma.financialYear.count({ where: { name: "FY 2025-26" } })).toBe(0);
   });
 
   it("rejects overlapping financial years", async () => {

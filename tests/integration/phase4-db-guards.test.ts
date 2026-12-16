@@ -18,10 +18,18 @@ let cashCoa: string;
 const coa = async (key: string) => (await prisma.chartOfAccount.findUniqueOrThrow({ where: { systemKey: key } })).id;
 const fy = () => prisma.financialYear.findUniqueOrThrow({ where: { id: fyId } });
 
+/** A request raised and then decided, as the application does (unlock and close requests must start PENDING). */
 async function approval(type: string, entity: string, entityId: string, requestedById: string, decidedById: string, payload?: object) {
-  return prisma.approvalRequest.create({
-    data: { type: type as never, entity, entityId, reason: "test", status: "APPROVED", requestedById, decidedById, decidedAt: new Date(), payload: payload ?? undefined },
-  });
+  const r = await prisma.approvalRequest.create({
+    data: { type: type as never, entity, entityId, reason: "test", requestedById, payload: payload ?? undefined },
+  }); // a non-Admin requester is refused here for unlock / close (migration 000700)
+  try {
+    return await prisma.approvalRequest.update({ where: { id: r.id }, data: { status: "APPROVED", decidedById, decidedAt: new Date() } });
+  } catch (e) {
+    // A refused decision leaves the request pending (one pending request per document): withdraw it.
+    await prisma.approvalRequest.update({ where: { id: r.id }, data: { status: "CANCELLED" } });
+    throw e;
+  }
 }
 
 /** A voucher posted the way the voucher service will post it (draft → journal → POSTED). */
@@ -155,6 +163,10 @@ describe("roles (D13: custom roles cannot become Admin)", () => {
 
 describe("period lock, unlock and close (D2, D13, M2, M3)", () => {
   beforeEach(async () => {
+    // A refused posting leaves its draft behind; drafts dated inside a lock block it (C4), so clear them.
+    await prisma.purchaseCost.deleteMany({ where: { purchase: { status: "DRAFT" } } });
+    await prisma.purchaseItem.deleteMany({ where: { purchase: { status: "DRAFT" } } });
+    await prisma.purchase.deleteMany({ where: { status: "DRAFT" } });
     // Start each test unlocked: an approved unlock by two Admins back to no lock.
     const f = await fy();
     if (f.lockedThrough) {
@@ -197,28 +209,36 @@ describe("period lock, unlock and close (D2, D13, M2, M3)", () => {
     // No approval.
     await expect(prisma.financialYear.update({ where: { id: fyId }, data: { lockedThrough: new Date("2026-12-01T00:00:00Z") } })).rejects.toThrow(/DMS_ADMIN_ONLY/);
     // Decided by an Accountant (not an Admin).
-    const byAccountant = await approval("PERIOD_UNLOCK", "FinancialYear", fyId, adminA, accountant, { lockedThrough: "2026-12-01" });
-    await expect(prisma.financialYear.update({ where: { id: fyId }, data: { lockedThrough: new Date("2026-12-01T00:00:00Z"), lastUnlockApprovalId: byAccountant.id } })).rejects.toThrow(/DMS_ADMIN_ONLY/);
+    // Decided by an Accountant (not an Admin): the decision itself is refused (migration 000700).
+    await expect(approval("PERIOD_UNLOCK", "FinancialYear", fyId, adminA, accountant, { lockedThrough: "2026-12-01" })).rejects.toThrow(/DMS_ADMIN_ONLY/);
     // A custom role holding every relevant permission is still not an Admin.
     const custom = await userWithCustomRole("P4_FAKE_ADMIN", [["accounting", "APPROVE"], ["settings", "APPROVE"], ["approvals", "APPROVE"]]);
-    const byCustom = await approval("PERIOD_UNLOCK", "FinancialYear", fyId, adminA, custom.user.id, { lockedThrough: "2026-12-01" });
-    await expect(prisma.financialYear.update({ where: { id: fyId }, data: { lockedThrough: new Date("2026-12-01T00:00:00Z"), lastUnlockApprovalId: byCustom.id } })).rejects.toThrow(/DMS_ADMIN_ONLY/);
+    await expect(approval("PERIOD_UNLOCK", "FinancialYear", fyId, adminA, custom.user.id, { lockedThrough: "2026-12-01" })).rejects.toThrow(/DMS_ADMIN_ONLY/);
+    // Nor can such a user raise the request.
+    await expect(approval("PERIOD_UNLOCK", "FinancialYear", fyId, custom.user.id, adminA, { lockedThrough: "2026-12-01" })).rejects.toThrow(/DMS_ADMIN_ONLY/);
     // Wrong date in the approval.
     const ok = await approval("PERIOD_UNLOCK", "FinancialYear", fyId, adminA, adminB, { lockedThrough: "2026-12-01" });
     await expect(prisma.financialYear.update({ where: { id: fyId }, data: { lockedThrough: new Date("2026-12-02T00:00:00Z"), lastUnlockApprovalId: ok.id } })).rejects.toThrow(/DMS_ADMIN_ONLY/);
     // Correct.
     await prisma.financialYear.update({ where: { id: fyId }, data: { lockedThrough: new Date("2026-12-01T00:00:00Z"), lastUnlockApprovalId: ok.id } });
+    expect(await prisma.financialYearUnlock.count({ where: { approvalId: ok.id } })).toBe(1);
     // Re-lock, then try to reuse the same approval.
     await lock("2026-12-10");
     await expect(prisma.financialYear.update({ where: { id: fyId }, data: { lockedThrough: new Date("2026-12-01T00:00:00Z") } })).rejects.toThrow(/DMS_ADMIN_ONLY/);
+    // Replay after a later unlock has freed the column: the applied-once record still refuses it.
+    const second = await approval("PERIOD_UNLOCK", "FinancialYear", fyId, adminA, adminB, { lockedThrough: "2026-12-03" });
+    await prisma.financialYear.update({ where: { id: fyId }, data: { lockedThrough: new Date("2026-12-03T00:00:00Z"), lastUnlockApprovalId: second.id } });
+    await lock("2026-12-10");
+    await expect(prisma.financialYear.update({ where: { id: fyId }, data: { lockedThrough: new Date("2026-12-01T00:00:00Z"), lastUnlockApprovalId: ok.id } })).rejects.toThrow(/DMS_ADMIN_ONLY/);
+    // A decided unlock request cannot be edited to another date.
+    await expect(prisma.approvalRequest.update({ where: { id: ok.id }, data: { payload: { lockedThrough: "2026-11-01" } } })).rejects.toThrow(/DMS_IMMUTABLE/);
   });
 
   it("closes a year only with an approved close by two Admins, and never reopens it", async () => {
     const past = await prisma.financialYear.create({ data: { name: "FY 2025-26 (P4 test)", startDate: new Date("2025-07-01T00:00:00Z"), endDate: new Date("2026-06-30T00:00:00Z") } });
     await prisma.financialYear.update({ where: { id: past.id }, data: { lockedThrough: past.endDate, lockedAt: new Date(), lockedById: accountant } });
     await expect(prisma.financialYear.update({ where: { id: past.id }, data: { isClosed: true, closedAt: new Date(), closedById: adminA } })).rejects.toThrow(/DMS_ADMIN_ONLY/);
-    const byAccountant = await approval("YEAR_END_CLOSE", "FinancialYear", past.id, adminA, accountant);
-    await expect(prisma.financialYear.update({ where: { id: past.id }, data: { isClosed: true, closedAt: new Date(), closedById: adminA, closeApprovalId: byAccountant.id } })).rejects.toThrow(/DMS_ADMIN_ONLY/);
+    await expect(approval("YEAR_END_CLOSE", "FinancialYear", past.id, adminA, accountant)).rejects.toThrow(/DMS_ADMIN_ONLY/);
     const a = await approval("YEAR_END_CLOSE", "FinancialYear", past.id, adminA, adminB);
     await prisma.financialYear.update({ where: { id: past.id }, data: { isClosed: true, closedAt: new Date(), closedById: adminB, closeApprovalId: a.id } });
     await expect(prisma.financialYear.update({ where: { id: past.id }, data: { isClosed: false } })).rejects.toThrow(/DMS_FY_CLOSED_FINAL/);

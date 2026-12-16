@@ -84,10 +84,21 @@ describe("opening balances review (M6)", () => {
     const rev = await prisma.journalEntry.findFirstOrThrow({ where: { reversalOfId: cust.id } });
     await expect(reverseDocument(accountant.auth, "JournalEntry", rev.id, { reason: "x" }, meta)).rejects.toThrow(/not found/i);
 
+    // Migration 000600/000700 review: with the entry reversed, a hand edit still cannot invent a figure,
+    // nor can a user without accounting:APPROVE reverse an opening entry.
+    await expect(prisma.customer.update({ where: { id: customerId }, data: { openingBalance: "4000", openingBalanceDate: new Date("2026-07-01T00:00:00Z") } })).rejects.toThrow(/DMS_OPENING_BALANCE_POSTED/);
+    await expect(prisma.customer.update({ where: { id: customerId }, data: { openingBalanceDate: new Date("2026-07-01T00:00:00Z") } })).rejects.toThrow(/DMS_OPENING_BALANCE_POSTED/);
+    const sup = await entryOf("SUPPLIERS");
+    await expect(reverseDocument((await userWithRole("MANAGER")).auth, "JournalEntry", sup.id, { reason: "x" }, meta)).rejects.toThrow(/accounting approve/);
+
     await importOpening("CUSTOMER_OPENING_BALANCES", "Customer Code,Amount\nC1,4000\n");
     expect((await prisma.customer.findUniqueOrThrow({ where: { id: customerId } })).openingBalance.toFixed(2)).toBe("4000.00");
     // The informational copy still cannot be edited by hand: it must match the ledger.
     await expect(prisma.customer.update({ where: { id: customerId }, data: { openingBalance: "3999" } })).rejects.toThrow(/DMS_OPENING_BALANCE_POSTED/);
+    await expect(prisma.customer.update({ where: { id: customerId }, data: { openingBalanceDate: new Date("2026-07-02T00:00:00Z") } })).rejects.toThrow(/DMS_OPENING_BALANCE_POSTED/);
+    // A customer that never had an opening balance cannot be given one by hand either.
+    const other = await prisma.customer.create({ data: { code: "C9", name: "No Opening", mobile: "01811111198", type: "RETAIL", defaultTier: "RETAIL" } });
+    await expect(prisma.customer.update({ where: { id: other.id }, data: { openingBalance: "100", openingBalanceDate: new Date("2026-07-01T00:00:00Z") } })).rejects.toThrow(/DMS_OPENING_BALANCE_POSTED/);
     expect((await customerBalance(prisma, customerId)).toFixed(2)).toBe("4000.00");
     const s = await openingSummary();
     expect(s.entries.filter((e) => e.category === "CUSTOMERS").map((e) => e.status).sort()).toEqual(["POSTED", "REVERSED"]);

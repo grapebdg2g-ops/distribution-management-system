@@ -26,7 +26,7 @@ export function DecisionButtons({ path, label }: { path: string; label: string }
         <Button variant={mode === "REJECTED" ? "danger" : "primary"} loading={s.busy} onClick={() => void s.run(() => api(path, { body: { decision: mode, note }, idempotent: true }), close)}>{mode === "APPROVED" ? "Approve" : "Reject"}</Button>
       </>}>
         {s.error && <Alert tone="error" className="mb-3">{s.error}</Alert>}
-        <p className="mb-3 text-sm text-zinc-600">{mode === "APPROVED" ? "Approving a stock adjustment, an opening-balance import, a journal voucher or a reversal posts it at once. Other requests let the requester post their document." : "The requester is notified with your reason."}</p>
+        <p className="mb-3 text-sm text-zinc-600">{mode === "APPROVED" ? "Approving a stock adjustment, an opening-balance import, a journal voucher, a reversal, a period unlock or a year-end close applies it at once. Other requests let the requester post their document." : "The requester is notified with your reason."}</p>
         <Field label={mode === "REJECTED" ? "Reason" : "Note (optional)"} htmlFor={`dn-${path}`} error={s.fieldErrors.note} required={mode === "REJECTED"}>
           <Textarea id={`dn-${path}`} rows={2} value={note} onChange={(e) => setNote(e.target.value)} />
         </Field>

@@ -78,11 +78,16 @@ export const postSchema = z.object({
   overdraw: z.object({ reason: z.string().trim().max(300).optional().nullable() }).optional().nullable(),
 }).optional().nullable();
 
+export const statementRange = z.object({ from: isoDate, to: isoDate }).refine((v) => v.from <= v.to, { message: "From must be on or before To", path: ["to"] });
+
+/** Step 9 (M7): move the lock date forward (C4). */
 export const lockSchema = z.object({ lockedThrough: isoDate });
+
+/** Step 9 (M7, D13): ask to move the lock date back; an empty date removes the lock for the whole year. */
 export const unlockRequestSchema = z.object({
-  lockedThrough: isoDate.nullable().optional().transform((v) => v ?? null),
+  lockedThrough: z.preprocess((v) => (v === "" || v === undefined ? null : v), isoDate.nullable()),
   reason: requiredText("Reason", 500),
 });
-export const closeRequestSchema = z.object({ reason: requiredText("Reason", 500) });
 
-export const statementRange = z.object({ from: isoDate, to: isoDate }).refine((v) => v.from <= v.to, { message: "From must be on or before To", path: ["to"] });
+/** Step 9 (M7, D13, C6): ask to close a financial year. */
+export const closeRequestSchema = z.object({ reason: requiredText("Reason", 500) });

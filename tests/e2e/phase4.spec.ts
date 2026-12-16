@@ -196,4 +196,64 @@ test.describe.serial("Phase 4 accounting", () => {
     await expect(page.getByText("Totals by category")).toBeVisible();
     await expect(page.getByRole("cell", { name: "Opening stock" }).first()).toBeVisible();
   });
+  test("period lock by the accountant; unlock needs a second Admin, never the requester", async ({ page, browser }) => {
+    // A second Admin (the Super Admin cannot approve their own unlock request).
+    await signIn(page, ADMIN);
+    await page.goto("/users");
+    await page.getByRole("button", { name: "New user" }).click();
+    const udlg = page.getByRole("dialog", { name: "Create user" });
+    await udlg.getByLabel("Full name").fill("Karim Admin");
+    await udlg.getByLabel("Username").fill("karim");
+    await udlg.getByLabel("Mobile").fill("01812345690");
+    await udlg.getByLabel("Role").selectOption({ label: "Admin" });
+    await udlg.getByLabel("Temporary password").fill("Temp123456");
+    await udlg.getByRole("button", { name: "Create user" }).click();
+    await expect(page.getByRole("cell", { name: "Karim Admin", exact: true })).toBeVisible();
+
+    // The accountant locks the current year through its first day.
+    await signIn(page, SALMA);
+    await page.goto("/settings/financial-years");
+    const row = page.getByRole("row").filter({ has: page.getByText("current", { exact: true }) });
+    const start = (await row.getByRole("cell").nth(1).innerText()).trim();
+    await row.getByRole("button", { name: "Lock", exact: true }).click();
+    const ldlg = page.getByRole("dialog", { name: /^Lock / });
+    await ldlg.getByRole("textbox", { name: "Lock through" }).fill(start);
+    await ldlg.getByRole("button", { name: "Lock", exact: true }).click();
+    await expect(ldlg).toBeHidden();
+    await expect(row.getByText("locked", { exact: true })).toBeVisible();
+    await expect(row.getByRole("cell", { name: new RegExp(`^${start}`) }).last()).toBeVisible();
+    await expect(row.getByRole("button", { name: "Request unlock" })).toHaveCount(0); // Admins only
+
+    // The Super Admin asks to remove the lock; they cannot decide it themselves.
+    await signIn(page, ADMIN);
+    await page.goto("/settings/financial-years");
+    await row.getByRole("button", { name: "Request unlock" }).click();
+    const udlg2 = page.getByRole("dialog", { name: /^Request unlock/ });
+    await udlg2.getByLabel("Reason").fill("Supplier bill dated on the first day arrived late");
+    await udlg2.getByRole("button", { name: "Send for approval" }).click();
+    await expect(udlg2).toBeHidden();
+    await expect(row.getByText(/Unlock request by .* waiting for approval/)).toBeVisible();
+    await page.goto("/accounting/approvals");
+    const req = page.getByRole("row", { name: /Unlock .*Supplier bill dated on the first day/ });
+    await expect(req.getByText("Your request: another user must decide")).toBeVisible();
+
+    // The second Admin approves: the lock is gone.
+    const karim = await (await browser.newContext()).newPage();
+    await karim.goto("/login");
+    await karim.getByLabel("Username or email").fill("karim");
+    await karim.locator("#password").fill("Temp123456");
+    await karim.getByRole("button", { name: "Sign in" }).click();
+    await karim.locator("#currentPassword").fill("Temp123456");
+    await karim.locator("#newPassword").fill("KarimPass2026");
+    await karim.locator("#confirmPassword").fill("KarimPass2026");
+    await karim.getByRole("button", { name: "Change password" }).click();
+    await expect(karim.getByRole("heading", { name: "Dashboard" })).toBeVisible();
+    await karim.goto("/accounting/approvals");
+    const kreq = karim.getByRole("row", { name: /Unlock .*Supplier bill dated on the first day/ });
+    await kreq.getByRole("button", { name: "Approve" }).click();
+    await karim.getByRole("dialog", { name: /Approve/ }).getByRole("button", { name: "Approve" }).click();
+    await expect(kreq).toBeHidden();
+    await page.goto("/settings/financial-years");
+    await expect(row.getByText("open", { exact: true })).toBeVisible();
+  });
 });
