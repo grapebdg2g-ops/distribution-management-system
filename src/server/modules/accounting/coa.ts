@@ -95,7 +95,7 @@ export async function accountOptions(purpose: AccountPurpose, keep: string[] = [
   };
   return rows
     .filter((a) => ok(a) || keep.includes(a.id))
-    .map((a) => ({ id: a.id, code: a.code, name: a.name, type: a.type, systemKey: a.systemKey as SystemAccountKey | null, isMoney: !!a.moneyAccount, partyRequired: a.systemKey === "AR" ? "customer" : a.systemKey === "AP" ? "supplier" : null }));
+    .map((a) => ({ id: a.id, code: a.code, name: a.name, type: a.type, systemKey: a.systemKey as SystemAccountKey | null, isMoney: !!a.moneyAccount, partyRequired: (a.systemKey === "AR" ? "customer" : a.systemKey === "AP" ? "supplier" : null) as "customer" | "supplier" | null }));
 }
 
 async function hasPostings(db: Db, id: string) {

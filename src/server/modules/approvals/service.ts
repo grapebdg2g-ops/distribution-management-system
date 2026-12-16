@@ -1,5 +1,5 @@
 import "server-only";
-import { prisma, withTx, Prisma, type Db } from "../../db";
+import { prisma, withTx, Prisma, type Db, type Tx } from "../../db";
 import { AppError, forbidden, notFound, rule } from "../../errors";
 import { audit } from "../../audit";
 import { can, type AuthContext } from "../../auth/session";
@@ -29,6 +29,16 @@ export const APPROVAL_LABELS: Record<ApprovalType, string> = {
  */
 export function isSystemAdmin(auth: AuthContext) {
   return auth.user.roleCode === "ADMIN" || auth.user.roleCode === "SUPER_ADMIN";
+}
+
+export const ACCOUNTING_APPROVAL_ENTITIES = ["Voucher", "Expense", "Income", "JournalEntry", "FinancialYear"];
+const ACCOUNTING_ENTITIES = new Set(ACCOUNTING_APPROVAL_ENTITIES);
+
+/** The approvals screen that lists requests for this kind of document. */
+export function approvalsInbox(entity: string) {
+  if (entity === "Sale") return "/sales/approvals";
+  if (ACCOUNTING_ENTITIES.has(entity)) return "/accounting/approvals";
+  return "/stock/approvals";
 }
 
 /** Where the approver can open the document. */
@@ -77,7 +87,16 @@ export async function requestApproval(
 ) {
   const existing = await prisma.approvalRequest.findFirst({ where: { type: req.type, entity: req.entity, entityId: req.entityId, status: "PENDING" } });
   if (existing) return existing;
-  return withTx(async (tx) => {
+  return withTx((tx) => requestApprovalIn(tx, actor, req, meta));
+}
+
+/** Create the request inside the caller's transaction (the document's status changes with it). */
+export async function requestApprovalIn(
+  tx: Tx, actor: AuthContext,
+  req: { type: ApprovalType; entity: string; entityId: string; reason: string; payload?: Prisma.InputJsonValue },
+  meta: Meta,
+) {
+  {
     const created = await tx.approvalRequest.create({
       data: { type: req.type, entity: req.entity, entityId: req.entityId, reason: req.reason, payload: req.payload ?? Prisma.JsonNull, requestedById: actor.user.id },
     });
@@ -86,10 +105,10 @@ export async function requestApproval(
       type: "APPROVAL_PENDING",
       title: `${APPROVAL_LABELS[req.type]} needs approval`,
       body: req.reason,
-      link: req.entity === "Sale" ? "/sales/approvals" : "/stock/approvals",
+      link: approvalsInbox(req.entity),
     });
     return created;
-  });
+  }
 }
 
 /**
@@ -100,9 +119,9 @@ export async function approvedRequest(db: Db, type: ApprovalType, entity: string
   return db.approvalRequest.findFirst({ where: { type, entity, entityId, status: "APPROVED" }, orderBy: { decidedAt: "desc" } });
 }
 
-export async function listApprovals(q: ListQuery & { status?: string; type?: string; entity?: string }) {
+export async function listApprovals(q: ListQuery & { status?: string; type?: string; entity?: string; entities?: string[] }) {
   const where: Prisma.ApprovalRequestWhereInput = {
-    ...(q.entity ? { entity: q.entity } : {}),
+    ...(q.entity ? { entity: q.entity } : q.entities ? { entity: { in: q.entities } } : {}),
     ...(q.status ? { status: q.status as never } : {}),
     ...(q.type ? { type: q.type as never } : {}),
     ...(q.search ? { reason: { contains: q.search, mode: "insensitive" as const } } : {}),
@@ -121,7 +140,15 @@ export async function listApprovals(q: ListQuery & { status?: string; type?: str
 }
 
 export async function decideApproval(actor: AuthContext, id: string, decision: "APPROVED" | "REJECTED", note: string | undefined, meta: Meta) {
-  return withTx(async (tx) => {
+  return withTx((tx) => decideApprovalIn(tx, actor, id, decision, note, meta));
+}
+
+/**
+ * Record a decision inside the caller's transaction, so a document that posts on approval (Phase 4
+ * journal vouchers, reversals, unlock, year-end close) posts in the same transaction as the decision.
+ */
+export async function decideApprovalIn(tx: Tx, actor: AuthContext, id: string, decision: "APPROVED" | "REJECTED", note: string | undefined, meta: Meta) {
+  {
     const rows = await tx.$queryRaw<{ id: string }[]>`SELECT "id" FROM "approval_requests" WHERE "id" = ${id} FOR UPDATE`;
     if (!rows.length) throw notFound("Approval request");
     const r = await tx.approvalRequest.findUniqueOrThrow({ where: { id } });
@@ -142,5 +169,5 @@ export async function decideApproval(actor: AuthContext, id: string, decision: "
       },
     });
     return updated;
-  });
+  }
 }

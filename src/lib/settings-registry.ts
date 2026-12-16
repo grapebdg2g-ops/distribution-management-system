@@ -189,8 +189,8 @@ export const DOC_TYPES = {
   VOUCHER_PAYMENT: { label: "Payment voucher", prefix: "PV" },
   VOUCHER_CONTRA: { label: "Contra voucher", prefix: "CV" },
   VOUCHER_JOURNAL: { label: "Journal voucher", prefix: "JV" },
-  EXPENSE: { label: "Expense", prefix: "EXP" },
-  INCOME: { label: "Income", prefix: "INC" },
+  EXPENSE: { label: "Expense", prefix: "EX" },
+  INCOME: { label: "Other income", prefix: "IN" },
 } as const;
 export type DocType = keyof typeof DOC_TYPES;
 

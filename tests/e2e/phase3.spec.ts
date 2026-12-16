@@ -45,7 +45,8 @@ test.describe.serial("Phase 3 sales", () => {
     await signIn(page, ADMIN);
     const nav = page.getByRole("navigation", { name: "Main navigation" });
     for (const name of ["Order Management", "Sales", "SR & DSR", "Retailer"]) await expect(nav.getByRole("link", { name, exact: true })).toBeVisible();
-    await expect(page.getByText("Phase 3 · modules appear as they are delivered")).toBeVisible();
+    // The footer names the latest delivered phase (Phase 4 since 16-12-2026); Phase 3 modules stay visible.
+    await expect(page.getByText(/^Phase [3-9] · modules appear as they are delivered$/)).toBeVisible();
   });
 
   test("customer is created with a credit limit", async ({ page }) => {
