@@ -451,7 +451,7 @@ Scope and decisions: docs/PHASE3_PLAN.md (Q1–Q10). Built in seven steps on bra
 - Registers (Sales → Registers): sales, collections, sales returns, gross profit by invoice, plus the customer due list. Filters: dates, search, channel, SR/DSR. Totals, CSV export, print / save as PDF (browser print layout; no PDF library was added). Gross profit shows costs, so it also needs `reports:VIEW` / `reports:EXPORT`.
 
 ### Database (migrations `20261218000000_phase3_sales`, `20261218000100_phase3_return_unit_credit`)
-See docs/DATABASE.md §10. Columns added: `sale_items.invoiceDiscountShare`, `sales.belowCostApprovalId`, `sales_order_items.listRate`, `sales_payments.atSaleId`; sequences `rep_code_seq`, `employee_code_seq`. Everything else is constraints and triggers. No table or column renamed or dropped; no earlier migration changed.
+See docs/DATABASE.md §10. Six columns added: `sale_items.invoiceDiscountShare`, `sale_items.rateSetById`, `sales.belowCostApprovalId`, `sales_order_items.listRate`, `sales_order_items.rateSetById`, `sales_payments.atSaleId`; sequences `rep_code_seq`, `employee_code_seq`. Everything else is constraints and triggers. No table or column renamed or dropped; no earlier migration changed.
 
 ### `db:verify` (16 checks; 8 new)
 Invoice AR = grand total less payment at sale · allocations within receipt and invoice · COGS account = stock ledger cost of sales (less damaged returns) · Walk-in Customer balance 0 · every below-cost line has an independent approval · order invoiced quantities = posted invoices · returns ≤ quantity sold · posted counts ⇔ posted physical-count adjustment.
