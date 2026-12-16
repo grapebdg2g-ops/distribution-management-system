@@ -193,8 +193,21 @@ describe("other bypass paths", () => {
     await refused(`TRUNCATE "${table}" CASCADE`, /DMS_IMMUTABLE: .* cannot be truncated/);
   });
 
-  it("the application's database role cannot switch triggers off for its session (needs a superuser)", async () => {
-    await expect(prisma.$transaction([prisma.$executeRawUnsafe(`SET LOCAL session_replication_role = replica`)])).rejects.toThrow(/permission denied/);
+  it("switching triggers off for a session needs a superuser (a superuser can: documented limitation)", async () => {
+    const { rolsuper } = await one<{ rolsuper: boolean }>(`SELECT rolsuper FROM pg_roles WHERE rolname = current_user`);
+    const attempt = prisma.$transaction(async (tx) => {
+      await tx.$executeRawUnsafe(`SET LOCAL session_replication_role = replica`);
+      await tx.$executeRawUnsafe(`UPDATE "purchases" SET "grandTotal" = 1 WHERE "id" = $1`, ids.posted);
+      throw new Error("ROLLBACK_PROBE"); // never keep the change
+    });
+    if (!rolsuper) {
+      // the application's role in a normal installation (README): refused
+      await expect(attempt).rejects.toThrow(/permission denied/);
+    } else {
+      // CI's database user is a superuser: it bypasses the triggers, as docs/DATABASE.md §11 states
+      await expect(attempt).rejects.toThrow(/ROLLBACK_PROBE/);
+    }
+    expect((await one<{ g: string }>(`SELECT "grandTotal"::text g FROM "purchases" WHERE "id" = $1`, ids.posted)).g).toBe("600.00");
   });
 
   it("a write through a CTE or a multi-row statement meets the same triggers", async () => {
