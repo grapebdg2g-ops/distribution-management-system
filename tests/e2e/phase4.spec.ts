@@ -256,4 +256,26 @@ test.describe.serial("Phase 4 accounting", () => {
     await page.goto("/settings/financial-years");
     await expect(row.getByText("open", { exact: true })).toBeVisible();
   });
+  test("dashboard: accounting widgets for the accountant, none for the data-entry user (page and API)", async ({ page }) => {
+    await signIn(page, SALMA);
+    await page.goto("/");
+    await expect(page.getByText("Expenses Today", { exact: true })).toBeVisible();
+    const pl = page.getByRole("region", { name: "Profit & Loss — this month" });
+    await expect(pl.getByText(/^Net (profit|loss)$/)).toBeVisible();
+    await expect(pl.getByRole("link", { name: "full statement" })).toHaveAttribute("href", /\/accounting\/statements\/profit-loss\?from=\d{4}-\d{2}-01&to=/);
+    const approvals = page.getByRole("region", { name: "Pending accounting approvals" });
+    await expect(approvals).toBeVisible();
+    await approvals.getByRole("link", { name: "open approvals" }).click();
+    await expect(page).toHaveURL(/\/accounting\/approvals/);
+
+    await signIn(page, RINA);
+    await page.goto("/");
+    await expect(page.getByRole("heading", { name: "Dashboard" })).toBeVisible();
+    for (const t of ["Expenses Today", "Cash Transactions Today", "Overall Balance"]) await expect(page.getByText(t, { exact: true })).toHaveCount(0);
+    await expect(page.getByRole("region", { name: "Pending accounting approvals" })).toHaveCount(0);
+    const res = await page.request.get("/api/v1/dashboard");
+    expect(res.status()).toBe(200);
+    const { data } = await res.json();
+    for (const k of ["cashToday", "overall", "accountBalances", "recentTransactions", "expensesToday", "profitMonthToDate", "pendingApprovals"]) expect(data[k], k).toBeNull();
+  });
 });

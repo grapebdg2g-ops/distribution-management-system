@@ -213,7 +213,8 @@ export async function closeCheck(db: Db | Tx, fyId: string, opts: { ignoreApprov
   const failedChecks: string[] = [];
   for (const c of CHECKS) {
     const rows = await db.$queryRawUnsafe<Record<string, unknown>[]>(c.sql);
-    if (rows.length) failedChecks.push(c.name);
+    // Name the failing check and the first record it found, so the problem can be traced.
+    if (rows.length) failedChecks.push(`${c.name} — ${c.describe(rows[0])}${rows.length > 1 ? ` (and ${rows.length - 1} more; run npm run db:verify)` : ""}`);
   }
   const tb = await db.$queryRaw<{ dr: string; cr: string }[]>`
     SELECT COALESCE(SUM(l."debit"), 0)::text AS dr, COALESCE(SUM(l."credit"), 0)::text AS cr

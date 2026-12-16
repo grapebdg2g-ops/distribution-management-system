@@ -2,6 +2,7 @@
  * Phase 4 step 4 (M4; D5, D11) and the reversal rules for these documents (M5; D7, D8).
  */
 import { beforeAll, describe, expect, it } from "vitest";
+import { runChecks } from "../../scripts/verify-ledgers";
 import { prisma } from "@/server/db";
 import { recordExpenseIncome, saveCategory, getExpenseIncome, listExpenseIncome } from "@/server/modules/accounting/expenses";
 import { reverseDocument } from "@/server/modules/accounting/reversals";
@@ -142,5 +143,12 @@ describe("reversal (D7, D8)", () => {
     const out = await reverseDocument(accountant.auth, "Expense", r.id, { reason: "late" }, meta);
     expect(out).toMatchObject({ status: "REVERSED", date: todayISO() });
     await expect(recordExpenseIncome(accountant.auth, "EXPENSE", { date: "2026-12-06", categoryId: officeCat, moneyAccountId: cashId, amount: "1" }, meta)).rejects.toThrow(/locked through 06-12-2026/);
+  });
+});
+
+describe("db:verify on these books (Step 10)", () => {
+  it("passes every integrity check, Phase 4 checks included", async () => {
+    const results = await runChecks(process.env.DATABASE_URL!);
+    expect(results.filter((r) => !r.ok)).toEqual([]);
   });
 });

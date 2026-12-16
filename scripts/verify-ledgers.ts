@@ -182,6 +182,181 @@ export const CHECKS: Check[] = [
              OR (a."status" = 'POSTED' AND c."status" <> 'POSTED')
              OR (a."id" IS NOT NULL AND a."reason" <> 'PHYSICAL_COUNT')`,
     describe: (r) => `${r.countNo}: count ${r.cs}, adjustment ${r.ast ?? "none"}`,
+  },  // ───────── Phase 4: accounting documents, approvals, period lock and year-end close (plan §M9) ─────────
+  {
+    name: "AR control equals the sum of customer balances; AP control equals the sum of supplier balances",
+    sql: `SELECT k, gl::text, sub::text FROM (
+            SELECT 'AR' k, COALESCE(SUM(l."debit" - l."credit"), 0) gl,
+                   COALESCE(SUM(l."debit" - l."credit") FILTER (WHERE cu."id" IS NOT NULL), 0) sub
+              FROM "journal_entry_lines" l JOIN "chart_of_accounts" c ON c."id" = l."accountId"
+              LEFT JOIN "customers" cu ON cu."id" = l."customerId" WHERE c."systemKey" = 'AR'
+            UNION ALL
+            SELECT 'AP', COALESCE(SUM(l."credit" - l."debit"), 0),
+                   COALESCE(SUM(l."credit" - l."debit") FILTER (WHERE su."id" IS NOT NULL), 0)
+              FROM "journal_entry_lines" l JOIN "chart_of_accounts" c ON c."id" = l."accountId"
+              LEFT JOIN "suppliers" su ON su."id" = l."supplierId" WHERE c."systemKey" = 'AP') x
+          WHERE gl <> sub`,
+    describe: (r) => `${r.k} control account ${r.gl} ≠ Σ ${r.k === "AR" ? "customer" : "supplier"} sub-ledgers ${r.sub}`,
+  },
+  {
+    name: "Inventory control account equals Σ quantity × weighted average cost (within rounding)",
+    sql: `SELECT gl::text, v::text FROM (
+            SELECT (SELECT COALESCE(SUM(l."debit" - l."credit"), 0) FROM "journal_entry_lines" l
+                      JOIN "chart_of_accounts" c ON c."id" = l."accountId" WHERE c."systemKey" = 'INVENTORY') gl,
+                   (SELECT COALESCE(SUM(ROUND("qtyOnHand" * "avgCost", 2)), 0) FROM "inventory") v,
+                   (SELECT COUNT(*) FROM "inventory") n) x
+          WHERE ABS(gl - v) > GREATEST(0.01 * n, 0.01)`,
+    describe: (r) => `Inventory account ${r.gl} vs Σ qty × WAC ${r.v}`,
+  },
+  {
+    name: "Every posted or reversed voucher, expense and income has exactly one matching journal entry",
+    sql: `WITH docs AS (
+            SELECT 'Voucher' kind, v."id", COALESCE(v."voucherNo", v."id") no, v."status"::text st, v."journalEntryId" je, v."reversalEntryId" re,
+                   v."amount" amt, 'VOUCHER' src FROM "transactions" v
+            UNION ALL
+            SELECT 'Expense', x."id", x."expenseNo", x."status"::text, x."journalEntryId", x."reversalEntryId", x."amount", 'EXPENSE' FROM "expenses" x
+            UNION ALL
+            SELECT 'Income', i."id", i."incomeNo", i."status"::text, i."journalEntryId", i."reversalEntryId", i."amount", 'INCOME' FROM "incomes" i)
+          SELECT d.kind, d.no, d.st, problem FROM docs d
+          LEFT JOIN "journal_entries" e ON e."id" = d.je
+          LEFT JOIN "journal_entries" r ON r."id" = d.re
+          CROSS JOIN LATERAL (SELECT CASE
+            WHEN d.st IN ('DRAFT', 'PENDING_APPROVAL') AND d.je IS NOT NULL THEN 'an unposted document has a journal entry'
+            WHEN d.st IN ('POSTED', 'REVERSED') AND e."id" IS NULL THEN 'no journal entry'
+            WHEN e."source"::text <> d.src OR e."sourceId" IS DISTINCT FROM d."id" THEN 'its journal entry belongs to another document (' || e."entryNo" || ')'
+            WHEN e."totalDebit" <> d.amt THEN 'journal ' || e."entryNo" || ' is for ' || e."totalDebit" || ', the document for ' || d.amt
+            WHEN d.st = 'POSTED' AND e."status" <> 'POSTED' THEN 'journal ' || e."entryNo" || ' is ' || e."status"
+            WHEN d.st = 'REVERSED' AND (e."status" <> 'REVERSED' OR r."id" IS NULL OR r."reversalOfId" IS DISTINCT FROM e."id")
+              THEN 'reversed, but journal ' || e."entryNo" || ' has no matching reversal entry'
+            WHEN (SELECT COUNT(*) FROM "journal_entries" o WHERE o."source"::text = d.src AND o."sourceId" = d."id") > 1 THEN 'more than one journal entry'
+          END problem) p
+          WHERE problem IS NOT NULL
+          UNION ALL
+          SELECT CASE e."source"::text WHEN 'VOUCHER' THEN 'Voucher' WHEN 'EXPENSE' THEN 'Expense' ELSE 'Income' END, e."entryNo", e."status"::text,
+                 'journal entry with no ' || lower(e."source"::text) || ' document'
+          FROM "journal_entries" e
+          WHERE e."source" IN ('VOUCHER', 'EXPENSE', 'INCOME')
+            AND NOT EXISTS (SELECT 1 FROM "transactions" v WHERE v."journalEntryId" = e."id")
+            AND NOT EXISTS (SELECT 1 FROM "expenses" x WHERE x."journalEntryId" = e."id")
+            AND NOT EXISTS (SELECT 1 FROM "incomes" i WHERE i."journalEntryId" = e."id")`,
+    describe: (r) => `${r.kind} ${r.no} (${String(r.st).toLowerCase()}): ${r.problem}`,
+  },
+  {
+    name: "Nothing dated on or before a lock date was recorded after that lock was set",
+    sql: `SELECT f."name" fy, to_char(f."lockedThrough", 'DD-MM-YYYY') lt, 'journal entry' what, e."entryNo" ref,
+                 to_char(e."date", 'DD-MM-YYYY') d, to_char(e."createdAt", 'DD-MM-YYYY HH24:MI:SS') at
+            FROM "financial_years" f JOIN "journal_entries" e ON e."financialYearId" = f."id"
+           WHERE f."lockedThrough" IS NOT NULL AND e."date" <= f."lockedThrough" AND e."createdAt" > f."lockedAt"
+             AND e."source"::text <> 'YEAR_END_CLOSE'
+          UNION ALL
+          SELECT f."name", to_char(f."lockedThrough", 'DD-MM-YYYY'), 'stock movement', m."sourceType" || ' ' || m."sourceId",
+                 to_char(m."movementDate", 'DD-MM-YYYY'), to_char(m."createdAt", 'DD-MM-YYYY HH24:MI:SS')
+            FROM "financial_years" f JOIN "stock_movements" m ON m."movementDate" BETWEEN f."startDate" AND f."lockedThrough"
+           WHERE f."lockedThrough" IS NOT NULL AND m."createdAt" > f."lockedAt"`,
+    describe: (r) => `${r.fy} is locked through ${r.lt}, but ${r.what} ${r.ref} dated ${r.d} was recorded at ${r.at}, after the lock`,
+  },
+  {
+    name: "Closed financial years: income and expense accounts net to zero, Drawings is cleared, the close was approved",
+    sql: `SELECT f."name" fy, c."code" || ' ' || c."name" what, SUM(l."debit" - l."credit")::text amt
+            FROM "financial_years" f
+            JOIN "journal_entry_lines" l ON l."date" BETWEEN f."startDate" AND f."endDate"
+            JOIN "chart_of_accounts" c ON c."id" = l."accountId"
+           WHERE f."isClosed" AND c."type" IN ('INCOME', 'EXPENSE')
+           GROUP BY f."id", f."name", c."id", c."code", c."name" HAVING SUM(l."debit" - l."credit") <> 0
+          UNION ALL
+          SELECT f."name", c."code" || ' ' || c."name", SUM(l."debit" - l."credit")::text
+            FROM "financial_years" f
+            JOIN "journal_entry_lines" l ON l."date" <= f."endDate"
+            JOIN "chart_of_accounts" c ON c."id" = l."accountId"
+           WHERE f."isClosed" AND c."systemKey" = 'DRAWINGS'
+           GROUP BY f."id", f."name", c."code", c."name" HAVING SUM(l."debit" - l."credit") <> 0
+          UNION ALL
+          SELECT f."name", 'year-end close', CASE
+              WHEN f."lockedThrough" IS DISTINCT FROM f."endDate" THEN 'not locked through the year end'
+              WHEN NOT dms_approval_ok(f."closeApprovalId", 'YEAR_END_CLOSE', ARRAY[f."id"], true) THEN 'no close approved by two different Admins'
+              ELSE (SELECT COUNT(*) FROM "journal_entries" e WHERE e."financialYearId" = f."id" AND e."source"::text = 'YEAR_END_CLOSE'
+                      AND e."approvalRequestId" = f."closeApprovalId")::text || ' approved closing entries (expected 1)' END
+            FROM "financial_years" f
+           WHERE f."isClosed" AND (f."lockedThrough" IS DISTINCT FROM f."endDate"
+              OR NOT dms_approval_ok(f."closeApprovalId", 'YEAR_END_CLOSE', ARRAY[f."id"], true)
+              OR (SELECT COUNT(*) FROM "journal_entries" e WHERE e."financialYearId" = f."id" AND e."source"::text = 'YEAR_END_CLOSE') <> 1
+              OR NOT EXISTS (SELECT 1 FROM "journal_entries" e WHERE e."financialYearId" = f."id" AND e."source"::text = 'YEAR_END_CLOSE'
+                               AND e."approvalRequestId" = f."closeApprovalId"))
+          UNION ALL
+          SELECT f."name", 'closing entry ' || e."entryNo", 'posted in a year that is not closed'
+            FROM "journal_entries" e JOIN "financial_years" f ON f."id" = e."financialYearId"
+           WHERE e."source"::text = 'YEAR_END_CLOSE' AND NOT f."isClosed"`,
+    describe: (r) => `${r.fy}: ${r.what} — ${/^-?\d/.test(String(r.amt)) ? `balance ${r.amt}, expected 0` : r.amt}`,
+  },
+  {
+    name: "Every applied period unlock was approved by two different Admins, once",
+    sql: `SELECT f."name" fy, u."approvalId" ref FROM "financial_year_unlocks" u JOIN "financial_years" f ON f."id" = u."financialYearId"
+           WHERE NOT dms_approval_ok(u."approvalId", 'PERIOD_UNLOCK', ARRAY[u."financialYearId"], true)
+          UNION ALL
+          SELECT f."name", f."lastUnlockApprovalId" FROM "financial_years" f
+           WHERE f."lastUnlockApprovalId" IS NOT NULL
+             AND NOT EXISTS (SELECT 1 FROM "financial_year_unlocks" u WHERE u."approvalId" = f."lastUnlockApprovalId")`,
+    describe: (r) => `${r.fy}: unlock ${r.ref} has no valid two-Admin approval record`,
+  },
+  {
+    name: "Receivables and payables are moved only by journal vouchers, never by receipt, payment or contra vouchers",
+    sql: `SELECT v."voucherNo", v."type"::text t, c."systemKey" k FROM "journal_entry_lines" l
+            JOIN "journal_entries" e ON e."id" = l."journalEntryId"
+            JOIN "chart_of_accounts" c ON c."id" = l."accountId"
+            JOIN "transactions" v ON v."id" = e."sourceId"
+           WHERE e."source" = 'VOUCHER' AND c."systemKey" IN ('AR', 'AP') AND v."type" <> 'JOURNAL'`,
+    describe: (r) => `${r.voucherNo} (${String(r.t).toLowerCase()} voucher) posts to ${r.k}`,
+  },
+  {
+    name: "Vouchers, expenses and income never post to SR Receivable, Commission Payable or Inventory",
+    sql: `SELECT e."entryNo", e."source"::text src, c."code" || ' ' || c."name" acc FROM "journal_entry_lines" l
+            JOIN "journal_entries" e ON e."id" = l."journalEntryId"
+            JOIN "chart_of_accounts" c ON c."id" = l."accountId"
+           WHERE e."source" IN ('VOUCHER', 'EXPENSE', 'INCOME') AND c."systemKey" IN ('SR_RECEIVABLE', 'COMMISSION_PAYABLE', 'INVENTORY')`,
+    describe: (r) => `${r.entryNo} (${String(r.src).toLowerCase()}) posts to ${r.acc}`,
+  },
+  {
+    // The limit in force when the voucher was posted: the value an audited settings change replaced
+    // after that time, or the current setting when it has not changed since (default 50,000).
+    name: "Every journal voucher above the approval limit, or using Opening Balance Equity (3900), has an approved request",
+    sql: `WITH jv AS (
+            SELECT v."id", v."voucherNo", v."amount", v."approvalRequestId", e."approvalRequestId" je_appr, e."createdAt",
+                   EXISTS (SELECT 1 FROM "journal_entry_lines" l JOIN "chart_of_accounts" c ON c."id" = l."accountId"
+                            WHERE l."journalEntryId" = e."id" AND c."systemKey" = 'OPENING_EQUITY') obe,
+                   COALESCE((SELECT CASE WHEN (a."before"->'posting.journalApprovalThreshold') #>> '{}' ~ '^\\d+(\\.\\d{1,2})?$'
+                                         THEN ((a."before"->'posting.journalApprovalThreshold') #>> '{}')::numeric ELSE 50000 END
+                               FROM "audit_logs" a
+                              WHERE a."action" = 'UPDATE_SETTINGS' AND a."entity" = 'SystemSetting'
+                                AND a."after" ? 'posting.journalApprovalThreshold' AND a."createdAt" > e."createdAt"
+                              ORDER BY a."createdAt" LIMIT 1), dms_approval_threshold()) lim
+              FROM "transactions" v JOIN "journal_entries" e ON e."id" = v."journalEntryId"
+             WHERE v."type" = 'JOURNAL' AND v."status" IN ('POSTED', 'REVERSED'))
+          SELECT "voucherNo", "amount"::text amt, lim::text, obe,
+                 CASE WHEN "approvalRequestId" IS NULL THEN 'no approval request'
+                      WHEN "approvalRequestId" IS DISTINCT FROM je_appr THEN 'the journal entry names another approval'
+                      ELSE 'its approval is not an approved JOURNAL_VOUCHER request decided by a second person' END problem
+            FROM jv
+           WHERE (obe OR "amount" > lim)
+             AND ("approvalRequestId" IS NULL OR "approvalRequestId" IS DISTINCT FROM je_appr
+                  OR NOT dms_approval_ok("approvalRequestId", 'JOURNAL_VOUCHER', ARRAY["id"], false))`,
+    describe: (r) => `${r.voucherNo} for ${r.amt}${r.obe ? " uses 3900" : ` is above the limit ${r.lim}`}: ${r.problem}`,
+  },
+  {
+    name: "Customer and supplier opening-balance figures equal their opening-balance ledger lines",
+    sql: `WITH ob AS (
+            SELECT l."customerId", l."supplierId", SUM(l."debit" - l."credit") dr_cr, MIN(e."date") d
+              FROM "journal_entry_lines" l JOIN "journal_entries" e ON e."id" = l."journalEntryId"
+             WHERE e."source" = 'OPENING_BALANCE' AND e."status" = 'POSTED' AND e."reversalOfId" IS NULL
+               AND (l."customerId" IS NOT NULL OR l."supplierId" IS NOT NULL)
+             GROUP BY l."customerId", l."supplierId")
+          SELECT 'customer' kind, cu."code", cu."openingBalance"::text shown, COALESCE(ob.dr_cr, 0)::text ledger
+            FROM "customers" cu LEFT JOIN ob ON ob."customerId" = cu."id" AND ob."supplierId" IS NULL
+           WHERE cu."openingBalance" <> COALESCE(ob.dr_cr, 0) OR cu."openingBalanceDate" IS DISTINCT FROM ob.d
+          UNION ALL
+          SELECT 'supplier', su."code", su."openingBalance"::text, COALESCE(-ob.dr_cr, 0)::text
+            FROM "suppliers" su LEFT JOIN ob ON ob."supplierId" = su."id" AND ob."customerId" IS NULL
+           WHERE su."openingBalance" <> COALESCE(-ob.dr_cr, 0) OR su."openingBalanceDate" IS DISTINCT FROM ob.d`,
+    describe: (r) => `${r.kind} ${r.code}: opening balance shown ${r.shown}, opening-balance ledger ${r.ledger} (dates must match too)`,
   },
 ];
 

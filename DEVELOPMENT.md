@@ -72,7 +72,7 @@ Project: Distribution Management System (wholesale + retail, Bangladesh, BDT)
 
 ### Operations
 - `scripts/backup.sh` (pg_dump with retention, archive verified), `scripts/restore.sh` (confirmation, single transaction, migrate, verify).
-- `scripts/verify-ledgers.ts` (`npm run db:verify`): 8 ledger integrity checks.
+- `scripts/verify-ledgers.ts` (`npm run db:verify`): 27 ledger integrity checks (8 from Phase 1–2, 9 from Phase 3, 10 from Phase 4 Step 10). Each failure names the records it found; the year-end close check shows the first one.
 - In-app backup (Settings → Backup).
 - README with local setup, tests, backup/restore and go-live security notes.
 
@@ -518,6 +518,7 @@ Invoice AR = grand total less payment at sale · allocations within receipt and 
 | 15-12-2026 | Phase 3: stock counts reuse the Phase 2 adjustment approval (posting in the same transaction as the decision) instead of a second posting path |
 | 16-12-2026 | Owner approved Phase 3 and it was merged (`7626619`). Owner approved the Phase 4 plan (docs/PHASE4_PLAN.md: D1–D20, M1–M7, C1–C6 as recommended) and authorized implementation on branch `phase-4` |
 | 16-12-2026 | Phase 4 Step 9 (period lock, unlock, year-end close; migration `20261219000700_phase4_period_controls`): lock by `accounting:APPROVE`, forward only, refused while drafts or pending approvals are dated inside it; unlock and close requested and approved by two different Admins/Super Admins, each unlock approval applied once (`financial_year_unlocks`); a closed year never reopens and its entries cannot be reversed. Added close precondition: earlier years must be closed. A financial year can no longer be inserted already closed. The party opening-balance guard of migration 000600 was tightened: the figures must always equal the live opening-balance ledger lines |
+| 16-12-2026 | Phase 4 Step 10 (plan §M9): 10 new `db:verify` checks (AR/AP control = sub-ledgers; Inventory = Σ qty × WAC; one journal per posted voucher/expense/income and no journal without its document; nothing recorded into a locked period after the lock; closed years zeroed and approved; unlocks approved; AR/AP only via journal vouchers; no voucher/expense/income lines on SR Receivable, Commission Payable or Inventory; JVs above the limit in force at posting, or on 3900, approved; party opening figures = ledger). Migration `20261219000800_phase4_verify_timestamps`: the database stamps journal entries, stock movements and lock changes with its own clock (Prisma used the app server's clock), so the lock check is exact. Dashboard: Expenses Today, Profit & Loss this month, Pending Accounting Approvals; every section is computed only for users allowed to see it, in `/api/v1/dashboard` as well as on the page (before, the API returned every section to any dashboard user) |
 | 15-12-2026 | Phase 2: spreadsheet libraries `read-excel-file` (read .xlsx) and `papaparse` (CSV) chosen; `exceljs` and `write-excel-file` rejected because of audit advisories. Templates and reports are CSV, which Excel opens directly |
 
 ## Known environment notes

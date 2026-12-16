@@ -2,6 +2,7 @@
  * Phase 4 step 7 (M8; D16, D17, M1): statements are worked out from journal lines only.
  */
 import { beforeAll, describe, expect, it } from "vitest";
+import { runChecks } from "../../scripts/verify-ledgers";
 import { prisma } from "@/server/db";
 import { recordExpenseIncome } from "@/server/modules/accounting/expenses";
 import { createVoucher, postVoucher } from "@/server/modules/accounting/vouchers";
@@ -122,5 +123,12 @@ describe("report API", () => {
     expect(await prisma.auditLog.count({ where: { action: "EXPORT", entity: "Report", entityId: "voucher-register", userId: acct.user.id } })).toBe(1);
     const gl = await call(reportGet, `/api/v1/accounting/reports/general-ledger?accountId=${id.cash}&from=2026-12-01&to=2026-12-31`, acct, { params: { report: "general-ledger" } });
     expect((gl.json.data as { closing: string }).closing).toBe("82500.00");
+  });
+});
+
+describe("db:verify on these books (Step 10)", () => {
+  it("passes every integrity check, Phase 4 checks included", async () => {
+    const results = await runChecks(process.env.DATABASE_URL!);
+    expect(results.filter((r) => !r.ok)).toEqual([]);
   });
 });

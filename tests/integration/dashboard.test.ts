@@ -1,7 +1,7 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import { prisma, withTx } from "@/server/db";
 import { postJournal, reverseJournal } from "@/server/posting/journal";
-import { getDashboard } from "@/server/modules/dashboard/queries";
+import { getDashboard, type DashboardData } from "@/server/modules/dashboard/queries";
 import { createCustomer } from "@/server/modules/customers/service";
 import { createSale, postSale } from "@/server/modules/sales/service";
 import { createSalesPayment } from "@/server/modules/sales/payments";
@@ -9,13 +9,19 @@ import { freshDb, fundAccount, makeSellable, meta, receiveStock, superAdmin, TOD
 
 let userId: string;
 
+/** The dashboard as the Super Admin sees it: every section present. */
+type Full = { [K in keyof DashboardData]: NonNullable<DashboardData[K]> };
+async function dash() {
+  return (await getDashboard((await superAdmin()).auth, TODAY)) as Full;
+}
+
 describe("dashboard on an empty database", () => {
   beforeAll(async () => {
     await freshDb();
   });
 
   it("shows zeros, not invented numbers", async () => {
-    const d = await getDashboard(TODAY);
+    const d = await dash();
     expect(d.profile).toEqual({ retailers: 0, suppliers: 0, staff: 0 }); // walk-in customer excluded
     expect(d.salesToday.total).toBe("0");
     expect(d.cashToday).toEqual({ received: "0", paid: "0", balance: "0" });
@@ -80,17 +86,17 @@ describe("dashboard with posted records", () => {
   });
 
   it("computes profile counts", async () => {
-    const d = await getDashboard(TODAY);
+    const d = await dash();
     expect(d.profile).toEqual({ retailers: 2, suppliers: 1, staff: 1 });
   });
 
   it("classifies today's posted sales as cash / credit / due (drafts excluded)", async () => {
-    const d = await getDashboard(TODAY);
+    const d = await dash();
     expect(d.salesToday).toEqual({ total: "4700.00", cash: "1300.00", credit: "2400.00", due: "1000.00", dueOutstanding: "3000.00", invoices: 3 });
   });
 
   it("computes cash received/paid excluding contra transfers and reversed entries", async () => {
-    const d = await getDashboard(TODAY);
+    const d = await dash();
     expect(d.cashToday.received).toBe("2700.00"); // 1,700 + 1,000
     expect(d.cashToday.paid).toBe("2300.00"); // 2,000 + 300
     // Balance across all money accounts: 10,000 + 500 (November) + 2,700 − 2,300 (contra and reversal net to zero)
@@ -102,7 +108,7 @@ describe("dashboard with posted records", () => {
   });
 
   it("derives dues and advances from the ledger", async () => {
-    const d = await getDashboard(TODAY);
+    const d = await dash();
     expect(d.overall.supplierDues).toBe("11200.00"); // 13,200 bought − 2,000 paid
     expect(d.overall.customerDues).toBe("2400.00"); // c2
     expect(d.overall.customerAdvances).toBe("400.00"); // c1: 1,000 − 400 − 1,000 = −400 (November invoice paid)
@@ -110,7 +116,7 @@ describe("dashboard with posted records", () => {
   });
 
   it("builds charts, progress and top lists", async () => {
-    const d = await getDashboard(TODAY);
+    const d = await dash();
     expect(d.dailySales.at(-1)).toEqual({ day: TODAY, total: "4700.00" });
     expect(d.monthlySales.at(-1)).toEqual({ month: "2026-12", total: "4700.00" });
     expect(d.monthlySales.at(-2)).toEqual({ month: "2026-11", total: "500.00" });
@@ -122,13 +128,13 @@ describe("dashboard with posted records", () => {
   });
 
   it("lists low stock items", async () => {
-    const d = await getDashboard(TODAY);
+    const d = await dash();
     expect(d.lowStock.total).toBe(1);
     expect(d.lowStock.rows[0]).toMatchObject({ name: "LED Bulb 12W", qty: "10.000", minStock: "50.000", unit: "pcs" });
   });
 
   it("shows recent journal entries including the reversal", async () => {
-    const d = await getDashboard(TODAY);
+    const d = await dash();
     expect(d.recentTransactions[0].source).toBe("REVERSAL");
   });
 });

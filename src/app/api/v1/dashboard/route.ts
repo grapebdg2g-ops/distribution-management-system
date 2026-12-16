@@ -1,4 +1,5 @@
 import { handler } from "@/server/http/handler";
 import { getDashboard } from "@/server/modules/dashboard/queries";
 
-export const GET = handler({ permission: ["dashboard", "VIEW"] }, async () => getDashboard());
+/** Only the sections the caller's permissions allow are computed; the rest are null. */
+export const GET = handler({ permission: ["dashboard", "VIEW"] }, async ({ auth }) => getDashboard(auth));

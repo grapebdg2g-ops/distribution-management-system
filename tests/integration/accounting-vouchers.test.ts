@@ -3,6 +3,7 @@
  * account restrictions (D9, D10, C3); voucher reversal (D7).
  */
 import { beforeAll, describe, expect, it } from "vitest";
+import { runChecks } from "../../scripts/verify-ledgers";
 import { prisma } from "@/server/db";
 import { createVoucher, deleteVoucher, getVoucher, postVoucher, updateVoucher } from "@/server/modules/accounting/vouchers";
 import { reverseDocument } from "@/server/modules/accounting/reversals";
@@ -148,5 +149,12 @@ describe("voucher reversal (D7)", () => {
     await decide(checker.auth, r.approvalId, "APPROVED", null, meta);
     const v = await getVoucher(big.id);
     expect(v).toMatchObject({ status: "REVERSED", reversalApprovalId: r.approvalId });
+  });
+});
+
+describe("db:verify on these books (Step 10)", () => {
+  it("passes every integrity check, Phase 4 checks included", async () => {
+    const results = await runChecks(process.env.DATABASE_URL!);
+    expect(results.filter((r) => !r.ok)).toEqual([]);
   });
 });

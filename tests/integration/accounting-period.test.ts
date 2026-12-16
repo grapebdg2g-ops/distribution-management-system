@@ -356,7 +356,7 @@ describe("15. concurrency", () => {
     const gate = new Promise<void>((r) => { release = r; });
     let posted = false;
     const posting = withTx(async (tx) => {
-      await postJournal(tx, { date: "2026-11-20", source: "VOUCHER", narration: "in flight", userId: accountant.user.id, lines: [{ account: { id: acc.drawings }, debit: "1" }, { account: { id: acc.cash }, credit: "1" }] });
+      await postJournal(tx, { date: "2026-11-20", source: "OPENING_BALANCE", narration: "in flight", userId: accountant.user.id, lines: [{ account: { id: acc.drawings }, debit: "1" }, { account: { id: acc.cash }, credit: "1" }] });
       await gate;
       posted = true;
     });
@@ -369,7 +369,7 @@ describe("15. concurrency", () => {
     await locking;
     expect(posted).toBe(true);
     expect(await lockedThrough(curId)).toBe("2026-11-25");
-    await expect(withTx((tx) => postJournal(tx, { date: "2026-11-20", source: "VOUCHER", narration: "late", userId: accountant.user.id, lines: [{ account: { id: acc.drawings }, debit: "1" }, { account: { id: acc.cash }, credit: "1" }] })))
+    await expect(withTx((tx) => postJournal(tx, { date: "2026-11-20", source: "OPENING_BALANCE", narration: "late", userId: accountant.user.id, lines: [{ account: { id: acc.drawings }, debit: "1" }, { account: { id: acc.cash }, credit: "1" }] })))
       .rejects.toThrow(/locked through 25-11-2026/);
   });
 
@@ -382,7 +382,7 @@ describe("15. concurrency", () => {
     });
     await new Promise((r) => setTimeout(r, 100));
     // The service's own check reads the committed lock (25-11); the database trigger waits for the lock and refuses.
-    const posting = withTx((tx) => postJournal(tx, { date: "2026-11-28", source: "VOUCHER", narration: "racing", userId: accountant.user.id, lines: [{ account: { id: acc.drawings }, debit: "1" }, { account: { id: acc.cash }, credit: "1" }] }));
+    const posting = withTx((tx) => postJournal(tx, { date: "2026-11-28", source: "OPENING_BALANCE", narration: "racing", userId: accountant.user.id, lines: [{ account: { id: acc.drawings }, debit: "1" }, { account: { id: acc.cash }, credit: "1" }] }));
     await new Promise((r) => setTimeout(r, 300));
     release();
     await locking;

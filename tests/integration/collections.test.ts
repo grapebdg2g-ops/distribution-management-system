@@ -116,7 +116,7 @@ describe("collections", () => {
     expect((await accountBalance(prisma, cash.coaId)).toString()).toBe("500");
     const { withTx } = await import("@/server/db");
     const { postJournal } = await import("@/server/posting/journal");
-    await withTx((tx) => postJournal(tx, { date: TODAY, source: "VOUCHER", narration: "Spent", userId: admin.user.id, lines: [{ account: { key: "OPENING_EQUITY" }, debit: "300" }, { account: { id: cash.coaId }, credit: "300" }] }));
+    await withTx((tx) => postJournal(tx, { date: TODAY, source: "OPENING_BALANCE", narration: "Spent", userId: admin.user.id, lines: [{ account: { key: "OPENING_EQUITY" }, debit: "300" }, { account: { id: cash.coaId }, credit: "300" }] }));
     expect(code(await reverseCollection(admin, r.id, { date: TODAY, reason: "Cheque bounced" }, meta).catch((x) => x))).toBe("INSUFFICIENT_FUNDS");
     await fundAccount(cashId, "1000", "2026-12-01");
     await reverseCollection(admin, r.id, { date: TODAY, reason: "Cheque bounced" }, meta);

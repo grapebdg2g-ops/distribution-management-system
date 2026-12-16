@@ -1,28 +1,43 @@
 import "server-only";
 import { prisma, type Db } from "../../db";
 import { addDaysISO, monthStartISO, todayISO } from "@/lib/dates";
+import { can, type AuthContext } from "../../auth/session";
+import { profitLoss } from "../accounting/statements";
+import { ACCOUNTING_APPROVAL_ENTITIES, APPROVAL_LABELS, canDecide } from "../approvals/service";
+import type { ApprovalType } from "@/generated/prisma/enums";
 
 /**
  * Dashboard figures — every number is computed from posted records (sales, journal lines,
  * inventory). Nothing is cached or hardcoded. Decimals are returned as strings.
+ *
+ * Every query here only reads: no figure is stored, and nothing on the dashboard can write a journal
+ * entry or a balance. Sections are computed only for users allowed to see them (plan §M9): sales for
+ * sales:VIEW, money and accounting for accounting:VIEW, stock for stock:VIEW, the profile counts per
+ * module. A section the user may not see comes back as null, from the API as well as on the page.
  */
 
 export interface DashboardData {
   today: string;
-  profile: { retailers: number; suppliers: number; staff: number };
-  salesToday: { total: string; cash: string; credit: string; due: string; dueOutstanding: string; invoices: number };
-  cashToday: { received: string; paid: string; balance: string };
-  overall: { supplierDues: string; supplierAdvances: string; customerDues: string; customerAdvances: string; srBalance: string; commissionPayable: string };
-  dailySales: { day: string; total: string }[];
-  monthlySales: { month: string; total: string }[];
-  progress: { monthToDate: string; previousMonthToDate: string; target: string; collectionsMonthToDate: string };
-  accountBalances: { id: string; name: string; kind: string; balance: string }[];
-  recentTransactions: { id: string; entryNo: string; date: string; source: string; narration: string; amount: string; status: string }[];
-  recentSales: { id: string; invoiceNo: string; date: string; customer: string; channel: string; total: string; paymentStatus: string }[];
-  topProducts: { id: string; code: string; name: string; qty: string; amount: string }[];
-  topRetailers: { id: string; code: string; name: string; invoices: number; amount: string }[];
-  lowStock: { rows: { id: string; code: string; name: string; qty: string; minStock: string; unit: string }[]; total: number };
+  profile: { retailers: number | null; suppliers: number | null; staff: number | null };
+  salesToday: { total: string; cash: string; credit: string; due: string; dueOutstanding: string; invoices: number } | null;
+  cashToday: { received: string; paid: string; balance: string } | null;
+  overall: { supplierDues: string; supplierAdvances: string; customerDues: string; customerAdvances: string; srBalance: string; commissionPayable: string } | null;
+  dailySales: { day: string; total: string }[] | null;
+  monthlySales: { month: string; total: string }[] | null;
+  progress: { monthToDate: string; previousMonthToDate: string; target: string; collectionsMonthToDate: string } | null;
+  accountBalances: { id: string; name: string; kind: string; balance: string }[] | null;
+  recentTransactions: { id: string; entryNo: string; date: string; source: string; narration: string; amount: string; status: string }[] | null;
+  recentSales: { id: string; invoiceNo: string; date: string; customer: string; channel: string; total: string; paymentStatus: string }[] | null;
+  topProducts: { id: string; code: string; name: string; qty: string; amount: string }[] | null;
+  topRetailers: { id: string; code: string; name: string; invoices: number; amount: string }[] | null;
+  lowStock: { rows: { id: string; code: string; name: string; qty: string; minStock: string; unit: string }[]; total: number } | null;
+  /** Phase 4 (plan §M9). */
+  expensesToday: { total: string; count: number } | null;
+  profitMonthToDate: { from: string; to: string; sales: string; grossProfit: string; otherIncome: string; expenses: string; netProfit: string } | null;
+  pendingApprovals: { total: number; forYou: number; yours: number; oldest: string | null; byType: { type: string; label: string; count: number }[] } | null;
 }
+
+type NN<T> = NonNullable<T>;
 
 export async function profileCounts(db: Db = prisma) {
   const [r] = await db.$queryRaw<{ retailers: number; suppliers: number; staff: number }[]>`
@@ -35,7 +50,7 @@ export async function profileCounts(db: Db = prisma) {
 
 /** Cash = paid in full at sale · Credit = nothing paid at sale · Due = partly paid at sale. */
 export async function salesToday(today: string, db: Db = prisma) {
-  const [r] = await db.$queryRaw<DashboardData["salesToday"][]>`
+  const [r] = await db.$queryRaw<NN<DashboardData["salesToday"]>[]>`
     SELECT
       COALESCE(SUM("grandTotal"), 0)::text AS total,
       COALESCE(SUM("grandTotal") FILTER (WHERE "paidAtSale" >= "grandTotal"), 0)::text AS cash,
@@ -52,7 +67,7 @@ export async function salesToday(today: string, db: Db = prisma) {
  * from received/paid; reversed entries and their reversals are excluded (they cancel out).
  */
 export async function cashToday(today: string, db: Db = prisma) {
-  const [r] = await db.$queryRaw<DashboardData["cashToday"][]>`
+  const [r] = await db.$queryRaw<NN<DashboardData["cashToday"]>[]>`
     WITH money AS (SELECT "coaId" AS id FROM "accounts"),
     entries AS (
       SELECT l."journalEntryId" AS id, bool_and(l."accountId" IN (SELECT id FROM money)) AS all_money
@@ -73,7 +88,7 @@ export async function cashToday(today: string, db: Db = prisma) {
 }
 
 export async function overallBalances(db: Db = prisma) {
-  const [r] = await db.$queryRaw<DashboardData["overall"][]>`
+  const [r] = await db.$queryRaw<NN<DashboardData["overall"]>[]>`
     WITH ap AS (
       SELECT l."supplierId", SUM(l."credit" - l."debit") AS bal
       FROM "journal_entry_lines" l JOIN "chart_of_accounts" c ON c."id" = l."accountId"
@@ -97,7 +112,7 @@ export async function overallBalances(db: Db = prisma) {
 
 export async function dailySales(today: string, days = 30, db: Db = prisma) {
   const from = addDaysISO(today, -(days - 1));
-  return db.$queryRaw<DashboardData["dailySales"]>`
+  return db.$queryRaw<NN<DashboardData["dailySales"]>>`
     SELECT to_char(d, 'YYYY-MM-DD') AS day, COALESCE(SUM(s."grandTotal"), 0)::text AS total
     FROM generate_series(${from}::date, ${today}::date, interval '1 day') d
     LEFT JOIN "sales" s ON s."date" = d::date AND s."status" = 'POSTED'
@@ -105,7 +120,7 @@ export async function dailySales(today: string, days = 30, db: Db = prisma) {
 }
 
 export async function monthlySales(today: string, months = 12, db: Db = prisma) {
-  return db.$queryRaw<DashboardData["monthlySales"]>`
+  return db.$queryRaw<NN<DashboardData["monthlySales"]>>`
     SELECT to_char(m, 'YYYY-MM') AS month, COALESCE(SUM(s."grandTotal"), 0)::text AS total
     FROM generate_series(date_trunc('month', ${today}::date) - make_interval(months => ${months - 1}),
                          date_trunc('month', ${today}::date), interval '1 month') m
@@ -121,7 +136,7 @@ export async function salesProgress(today: string, db: Db = prisma) {
   const prevMonthEnd = addDaysISO(monthStart, -1);
   const prevSameDay = addDaysISO(prevMonthStart, Math.min(dayOfMonth, Number(prevMonthEnd.slice(8, 10))) - 1);
   const monthEnd = addDaysISO(monthStartISO(addDaysISO(monthStart, 32)), -1);
-  const [r] = await db.$queryRaw<DashboardData["progress"][]>`
+  const [r] = await db.$queryRaw<NN<DashboardData["progress"]>[]>`
     SELECT
       (SELECT COALESCE(SUM("grandTotal"), 0) FROM "sales" WHERE "status" = 'POSTED' AND "date" BETWEEN ${monthStart}::date AND ${today}::date)::text AS "monthToDate",
       (SELECT COALESCE(SUM("grandTotal"), 0) FROM "sales" WHERE "status" = 'POSTED' AND "date" BETWEEN ${prevMonthStart}::date AND ${prevSameDay}::date)::text AS "previousMonthToDate",
@@ -131,7 +146,7 @@ export async function salesProgress(today: string, db: Db = prisma) {
 }
 
 export async function accountBalances(today: string, db: Db = prisma) {
-  return db.$queryRaw<DashboardData["accountBalances"]>`
+  return db.$queryRaw<NN<DashboardData["accountBalances"]>>`
     SELECT a."id", a."name", a."kind"::text AS kind, COALESCE(SUM(l."debit" - l."credit"), 0)::text AS balance
     FROM "accounts" a
     LEFT JOIN "journal_entry_lines" l ON l."accountId" = a."coaId" AND l."date" <= ${today}::date
@@ -139,14 +154,14 @@ export async function accountBalances(today: string, db: Db = prisma) {
 }
 
 export async function recentTransactions(limit = 8, db: Db = prisma) {
-  return db.$queryRaw<DashboardData["recentTransactions"]>`
+  return db.$queryRaw<NN<DashboardData["recentTransactions"]>>`
     SELECT "id", "entryNo", to_char("date", 'YYYY-MM-DD') AS date, "source"::text AS source, "narration",
            "totalDebit"::text AS amount, "status"::text AS status
     FROM "journal_entries" ORDER BY "createdAt" DESC LIMIT ${limit}`;
 }
 
 export async function recentSales(limit = 8, db: Db = prisma) {
-  return db.$queryRaw<DashboardData["recentSales"]>`
+  return db.$queryRaw<NN<DashboardData["recentSales"]>>`
     SELECT s."id", s."invoiceNo", to_char(s."date", 'YYYY-MM-DD') AS date, c."name" AS customer, s."channel"::text AS channel,
            s."grandTotal"::text AS total, s."paymentStatus"::text AS "paymentStatus"
     FROM "sales" s JOIN "customers" c ON c."id" = s."customerId"
@@ -154,7 +169,7 @@ export async function recentSales(limit = 8, db: Db = prisma) {
 }
 
 export async function topProducts(today: string, limit = 5, db: Db = prisma) {
-  return db.$queryRaw<DashboardData["topProducts"]>`
+  return db.$queryRaw<NN<DashboardData["topProducts"]>>`
     SELECT p."id", p."code", p."name", SUM(si."qty")::text AS qty, SUM(si."lineTotal")::text AS amount
     FROM "sale_items" si JOIN "sales" s ON s."id" = si."saleId" JOIN "products" p ON p."id" = si."productId"
     WHERE s."status" = 'POSTED' AND s."date" BETWEEN ${monthStartISO(today)}::date AND ${today}::date
@@ -162,7 +177,7 @@ export async function topProducts(today: string, limit = 5, db: Db = prisma) {
 }
 
 export async function topRetailers(today: string, limit = 5, db: Db = prisma) {
-  return db.$queryRaw<DashboardData["topRetailers"]>`
+  return db.$queryRaw<NN<DashboardData["topRetailers"]>>`
     SELECT c."id", c."code", c."name", count(*)::int AS invoices, SUM(s."grandTotal")::text AS amount
     FROM "sales" s JOIN "customers" c ON c."id" = s."customerId"
     WHERE s."status" = 'POSTED' AND c."isWalkIn" = false AND s."date" BETWEEN ${monthStartISO(today)}::date AND ${today}::date
@@ -170,7 +185,7 @@ export async function topRetailers(today: string, limit = 5, db: Db = prisma) {
 }
 
 export async function lowStock(limit = 8, db: Db = prisma) {
-  const rows = await db.$queryRaw<(DashboardData["lowStock"]["rows"][number] & { total: number })[]>`
+  const rows = await db.$queryRaw<(NN<DashboardData["lowStock"]>["rows"][number] & { total: number })[]>`
     SELECT p."id", p."code", p."name", COALESCE(i."qtyOnHand", 0)::text AS qty, p."minStock"::text AS "minStock",
            u."shortName" AS unit, count(*) OVER ()::int AS total
     FROM "products" p
@@ -181,14 +196,76 @@ export async function lowStock(limit = 8, db: Db = prisma) {
   return { rows: rows.map((r) => ({ id: r.id, code: r.code, name: r.name, qty: r.qty, minStock: r.minStock, unit: r.unit })), total: rows[0]?.total ?? 0 };
 }
 
-export async function getDashboard(today = todayISO(), db: Db = prisma): Promise<DashboardData> {
-  const [profile, st, ct, overall, ds, ms, progress, ab, rt, rs, tp, tr, ls] = await Promise.all([
-    profileCounts(db), salesToday(today, db), cashToday(today, db), overallBalances(db), dailySales(today, 30, db),
-    monthlySales(today, 12, db), salesProgress(today, db), accountBalances(today, db), recentTransactions(8, db),
-    recentSales(8, db), topProducts(today, 5, db), topRetailers(today, 5, db), lowStock(8, db),
+/** Posted expenses dated today, from their journal entries (a reversed expense drops out). */
+export async function expensesToday(today: string, db: Db = prisma) {
+  const [r] = await db.$queryRaw<NN<DashboardData["expensesToday"]>[]>`
+    SELECT COALESCE(SUM(e."totalDebit"), 0)::text AS total, count(*)::int AS count
+    FROM "journal_entries" e
+    WHERE e."source" = 'EXPENSE' AND e."status" = 'POSTED' AND e."date" = ${today}::date`;
+  return r;
+}
+
+/** Month-to-date profit and loss: the same figures as Accounting → Statements → Profit & loss. */
+export async function profitMonthToDate(today: string): Promise<NN<DashboardData["profitMonthToDate"]>> {
+  const from = monthStartISO(today);
+  const pl = await profitLoss(from, today);
+  const total = (key: string) => pl.sections.find((x) => x.key === key)!.total;
+  return { from, to: today, sales: total("sales"), grossProfit: pl.grossProfit, otherIncome: total("otherIncome"), expenses: total("expenses"), netProfit: pl.netProfit };
+}
+
+/** Pending requests in the Accounting → Approvals inbox, and how many this user may decide. */
+export async function pendingAccountingApprovals(auth: AuthContext, db: Db = prisma): Promise<NN<DashboardData["pendingApprovals"]>> {
+  const rows = await db.approvalRequest.findMany({
+    where: { status: "PENDING", entity: { in: ACCOUNTING_APPROVAL_ENTITIES } },
+    select: { type: true, requestedById: true, createdAt: true }, orderBy: { createdAt: "asc" },
+  });
+  const counts = new Map<ApprovalType, number>();
+  for (const r of rows) counts.set(r.type, (counts.get(r.type) ?? 0) + 1);
+  return {
+    total: rows.length,
+    forYou: rows.filter((r) => r.requestedById !== auth.user.id && canDecide(auth, r.type)).length,
+    yours: rows.filter((r) => r.requestedById === auth.user.id).length,
+    oldest: rows[0]?.createdAt.toISOString() ?? null,
+    byType: [...counts].map(([type, count]) => ({ type, label: APPROVAL_LABELS[type] ?? type, count })),
+  };
+}
+
+/** Which dashboard sections a user may see. */
+export function dashboardScope(auth: AuthContext) {
+  return {
+    sales: can(auth, "sales", "VIEW"),
+    accounts: can(auth, "accounting", "VIEW"),
+    stock: can(auth, "stock", "VIEW"),
+    customers: can(auth, "customers", "VIEW"),
+    suppliers: can(auth, "suppliers", "VIEW"),
+    staff: can(auth, "staff", "VIEW"),
+  };
+}
+
+const none = Promise.resolve(null);
+
+export async function getDashboard(auth: AuthContext, today = todayISO(), db: Db = prisma): Promise<DashboardData> {
+  const sc = dashboardScope(auth);
+  const when = <T,>(ok: boolean, f: () => Promise<T>): Promise<T | null> => (ok ? f() : none);
+  const [profile, st, ct, overall, ds, ms, progress, ab, rt, rs, tp, tr, ls, et, pl, pa] = await Promise.all([
+    when(sc.customers || sc.suppliers || sc.staff, () => profileCounts(db)),
+    when(sc.sales, () => salesToday(today, db)), when(sc.accounts, () => cashToday(today, db)), when(sc.accounts, () => overallBalances(db)),
+    when(sc.sales, () => dailySales(today, 30, db)), when(sc.sales, () => monthlySales(today, 12, db)), when(sc.sales, () => salesProgress(today, db)),
+    when(sc.accounts, () => accountBalances(today, db)), when(sc.accounts, () => recentTransactions(8, db)),
+    when(sc.sales, () => recentSales(8, db)), when(sc.sales, () => topProducts(today, 5, db)), when(sc.sales, () => topRetailers(today, 5, db)),
+    when(sc.stock, () => lowStock(8, db)),
+    when(sc.accounts, () => expensesToday(today, db)), when(sc.accounts, () => profitMonthToDate(today)),
+    when(sc.accounts, () => pendingAccountingApprovals(auth, db)),
   ]);
   return {
-    today, profile, salesToday: st, cashToday: ct, overall, dailySales: ds, monthlySales: ms, progress,
+    today,
+    profile: {
+      retailers: sc.customers ? profile!.retailers : null,
+      suppliers: sc.suppliers ? profile!.suppliers : null,
+      staff: sc.staff ? profile!.staff : null,
+    },
+    salesToday: st, cashToday: ct, overall, dailySales: ds, monthlySales: ms, progress,
     accountBalances: ab, recentTransactions: rt, recentSales: rs, topProducts: tp, topRetailers: tr, lowStock: ls,
+    expensesToday: et, profitMonthToDate: pl, pendingApprovals: pa,
   };
 }
