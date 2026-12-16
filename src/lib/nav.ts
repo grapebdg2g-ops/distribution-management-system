@@ -81,6 +81,7 @@ export const NAV: NavItem[] = [
       { label: "Other Income", href: "/accounting/income", module: "accounting" },
       { label: "Expense Categories", href: "/accounting/expense-categories", module: "accounting" },
       { label: "Income Categories", href: "/accounting/income-categories", module: "accounting" },
+      { label: "Opening Balances", href: "/accounting/opening-balances", module: "accounting" },
       { label: "Approvals", href: "/accounting/approvals", module: "approvals" },
       { label: "Statements", href: "/accounting/statements", module: "reports" },
     ],

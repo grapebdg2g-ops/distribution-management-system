@@ -188,4 +188,12 @@ test.describe.serial("Phase 4 accounting", () => {
     await page.getByRole("link", { name: "Export CSV" }).click();
     expect((await download).suggestedFilename()).toMatch(/\.csv$/);
   });
+  test("opening balances review shows the entries and the verification checks", async ({ page }) => {
+    await signIn(page, ADMIN);
+    await page.goto("/accounting/opening-balances");
+    await expect(page.getByRole("heading", { name: "Opening balances", exact: true })).toBeVisible();
+    await expect(page.getByText("Nothing waiting for a decision")).toBeVisible();
+    await expect(page.getByText("Totals by category")).toBeVisible();
+    await expect(page.getByRole("cell", { name: "Opening stock" }).first()).toBeVisible();
+  });
 });

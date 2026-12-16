@@ -30,12 +30,12 @@ type Meta = { ip?: string | null; requestId?: string | null };
  * keep their own reversal rules (D7).
  */
 
-export type ReversibleKind = "Voucher" | "Expense" | "Income";
+export type ReversibleKind = "Voucher" | "Expense" | "Income" | "JournalEntry";
 
 interface Target { kind: ReversibleKind; id: string; docNo: string; amount: Dec; journalEntryId: string; date: string }
 
-const TABLE: Record<ReversibleKind, string> = { Voucher: "transactions", Expense: "expenses", Income: "incomes" };
-const LABEL: Record<ReversibleKind, string> = { Voucher: "Voucher", Expense: "Expense", Income: "Income" };
+const TABLE: Record<ReversibleKind, string> = { Voucher: "transactions", Expense: "expenses", Income: "incomes", JournalEntry: "journal_entries" };
+const LABEL: Record<ReversibleKind, string> = { Voucher: "Voucher", Expense: "Expense", Income: "Income", JournalEntry: "Opening balance entry" };
 
 async function loadTarget(db: Db | Tx, kind: ReversibleKind, id: string, lock: boolean): Promise<Target> {
   if (lock) {
@@ -50,6 +50,13 @@ async function loadTarget(db: Db | Tx, kind: ReversibleKind, id: string, lock: b
   } else if (kind === "Income") {
     const e = await db.income.findUnique({ where: { id } });
     t = e && { no: e.incomeNo, amount: e.amount, journalEntryId: e.journalEntryId, date: e.date, status: e.status };
+  } else if (kind === "JournalEntry") {
+    // M6: only the opening-balance entries of customer, supplier and cash/bank imports. Opening stock
+    // carries stock movements and is corrected only through stock adjustments (D12).
+    const e = await db.journalEntry.findUnique({ where: { id }, include: { _count: { select: { stockMovements: true } } } });
+    if (e && (e.source !== "OPENING_BALANCE" || e.reversalOfId)) throw notFound(LABEL[kind]);
+    if (e && e._count.stockMovements > 0) throw rule("Opening stock cannot be reversed here: correct it with a stock adjustment");
+    t = e && { no: e.entryNo, amount: e.totalDebit, journalEntryId: e.id, date: e.date, status: e.status };
   } else {
     const v = await db.voucher.findUnique({ where: { id } });
     t = v && { no: v.voucherNo, amount: v.amount, journalEntryId: v.journalEntryId, date: v.date, status: v.status };
@@ -130,7 +137,17 @@ export async function applyReversal(
   const data = { status: "REVERSED" as const, reversalEntryId: reversal.id, reversedAt: new Date(), reversedById: actor.user.id, reversalReason: opts.reason, reversalApprovalId: opts.approvalRequestId };
   if (kind === "Expense") await tx.expense.update({ where: { id }, data });
   else if (kind === "Income") await tx.income.update({ where: { id }, data });
-  else await tx.voucher.update({ where: { id }, data });
+  else if (kind === "Voucher") await tx.voucher.update({ where: { id }, data });
+  else {
+    // The entry itself is now REVERSED (reverseJournal). Clear the informational opening figures of the
+    // customers / suppliers it carried, so a corrected import can bring them in again.
+    const parties = await tx.journalLine.findMany({ where: { journalEntryId: id }, select: { customerId: true, supplierId: true } });
+    const cleared = { openingBalance: "0", openingBalanceDate: null }; // matches the ledger now (migration 20261219000600)
+    const customerIds = parties.map((p) => p.customerId).filter((x): x is string => !!x);
+    const supplierIds = parties.map((p) => p.supplierId).filter((x): x is string => !!x);
+    if (customerIds.length) await tx.customer.updateMany({ where: { id: { in: customerIds } }, data: cleared });
+    if (supplierIds.length) await tx.supplier.updateMany({ where: { id: { in: supplierIds } }, data: cleared });
+  }
   await audit(tx, { userId: actor.user.id, action: "REVERSE", entity: kind, entityId: id, after: { docNo: t.docNo, date, reason: opts.reason, reversalEntryNo: reversal.entryNo, approvalRequestId: opts.approvalRequestId }, ...meta });
   return { reversalEntryId: reversal.id, date };
 }
@@ -149,7 +166,7 @@ export async function decideReversal(actor: AuthContext, approvalId: string, dec
   });
 }
 
-export const REVERSIBLE_ENTITIES = new Set<string>(["Voucher", "Expense", "Income"]);
+export const REVERSIBLE_ENTITIES = new Set<string>(["Voucher", "Expense", "Income", "JournalEntry"]);
 
 /** What the document page shows about reversal: whether it needs approval and any waiting request. */
 export async function reversalInfo(kind: ReversibleKind, id: string, amount: { toString(): string }) {
