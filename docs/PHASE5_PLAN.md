@@ -547,3 +547,17 @@ Implemented exactly as §19 G1–G9 and M3; migration `20261220000600_phase5_com
 10. **Step numbering.** The owner's authorization names Step 5 "Employee and Salary" and Step 6 "Remaining Phase 5 scope"; §15 numbers Targets as Step 5 and Staff / salary as Step 6. Nothing in Step 4 depends on it; the owner's numbering will be followed once confirmed.
 
 Open items: reversal of a posted commission payment (G7, not in the plan); the Phase 2–3 raw-reversal gap (Phase 6, unchanged).
+
+## 20. Step 5 (Targets) as built (17-12-2026) — for the owner's review
+
+Implemented as docs/PHASE5_STEP5_PLAN.md (revision 2) with owner decisions T1–T15 and U1–U5 (17-12-2026); migration `20261220000700_phase5_targets` (docs/DATABASE.md §12). This resolves §19.1 item 8 (target freeze, now built) and item 10 (step numbering: Step 5 = Targets, as authorized).
+
+- **Freeze (T4, T5).** A target is frozen once the rep's commission statement for its month is POSTED. The database checks it on every insert and update, and again at commit (deferred constraint trigger). Both checks share-lock the statement row, so a statement approval and a target change never cross unseen. Draft, submitted and rejected statements do not freeze. A refused edit of a frozen target writes no audit entry (T14).
+- **No delete (T5).** Targets are never deleted (database guard and `dms_no_truncate`); a target is set to zero instead.
+- **Achievement (T1, T2, B8, U1, U2).** Achievement is computed from posted documents on their own dates and is never stored. A reversal or return counts in its own month, and completed months stay unchanged. Negative figures and percentages are shown as they are.
+- **T13 compatibility.** The Step 4 commission queries moved to `src/server/modules/sr/posted-activity.ts`; the SQL text is byte-identical. Commission results were compared before and after on every commission test fixture (35 normalized `computeStatement` outputs over 40 tests: commissionable value, G2 cash refunds, collection reversals, return events, event-date rates, half-up rounding, posted statements). They are identical. Step 4 behaviour is unchanged.
+- **Concurrent edits.** An edit carries the version it was read at; a change made meanwhile by another user is refused ("changed by someone else"). Two creates for the same rep and month: one wins and the other gets "already exists".
+- **List size.** The list and CSV return every rep × month row of the requested range (at most 24 months, U5) without paging. Totals cover all rows.
+
+Open items (unchanged): reversal of a posted commission payment (G7); the Phase 2–3 raw-reversal gap (Phase 6). Customer refunds made by journal voucher are not seen by commission or targets: as in Step 4, only return documents count. The dashboard widget is Step 9 (T12).
+

@@ -555,6 +555,30 @@ export const CHECKS: Check[] = [
            WHERE COALESCE(l.bal, 0) <> COALESCE(x.bal, 0)`,
     describe: (r) => `${r.code ?? "(no rep)"}: ${r.problem}`,
   },
+  {
+    // Phase 5 Step 5 (M4, T1–T15): one target per SR/DSR and whole calendar month, amounts never negative.
+    name: "Targets cover whole calendar months of an existing SR / DSR, with sales and collection targets of zero or more",
+    sql: `SELECT COALESCE(r."code", t."repId") rep, to_char(t."periodStart", 'YYYY-MM') mon,
+                 CASE WHEN r."id" IS NULL THEN 'unknown SR / DSR'
+                      WHEN t."periodStart" <> date_trunc('month', t."periodStart")::date
+                        OR t."periodEnd" <> (date_trunc('month', t."periodStart") + interval '1 month - 1 day')::date THEN 'not a whole calendar month'
+                      ELSE 'negative target' END problem
+            FROM "sales_targets" t LEFT JOIN "sales_representatives" r ON r."id" = t."repId"
+           WHERE r."id" IS NULL OR t."salesTarget" < 0 OR t."collectionTarget" < 0
+              OR t."periodStart" <> date_trunc('month', t."periodStart")::date
+              OR t."periodEnd" <> (date_trunc('month', t."periodStart") + interval '1 month - 1 day')::date`,
+    describe: (r) => `${r.rep} ${r.mon}: ${r.problem}`,
+  },
+  {
+    // T4, T5: the freeze after a posted commission statement, and never deleting or truncating targets, are database rules.
+    name: "Targets are protected by the database: freeze, no delete or truncate, month and amount checks are in place",
+    sql: `WITH need(kind, name) AS (VALUES ('trigger', 'sales_targets_guard'), ('trigger', 'sales_targets_freeze_at_commit'), ('trigger', 'dms_no_truncate'),
+                                     ('constraint', 'sales_targets_month_start'), ('constraint', 'sales_targets_month_end'), ('constraint', 'sales_targets_amounts'))
+          SELECT n.kind, n.name FROM need n
+           WHERE (n.kind = 'trigger' AND NOT EXISTS (SELECT 1 FROM pg_trigger g WHERE g.tgrelid = '"sales_targets"'::regclass AND g.tgname = n.name AND g.tgenabled <> 'D'))
+              OR (n.kind = 'constraint' AND NOT EXISTS (SELECT 1 FROM pg_constraint c WHERE c.conrelid = '"sales_targets"'::regclass AND c.conname = n.name AND c.convalidated))`,
+    describe: (r) => `${r.kind} ${r.name} is missing or disabled on sales_targets`,
+  },
 ];
 
 export type CheckResult = { name: string; ok: boolean; problems: string[] };

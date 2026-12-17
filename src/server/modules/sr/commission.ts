@@ -13,6 +13,7 @@ import { assertNotFuture } from "../purchases/service";
 import { decideApprovalIn, requestApprovalIn } from "../approvals/service";
 import type { RepScope } from "./scope";
 import { lockRep, repBalance } from "./ledger";
+import { postedAllocations, postedReturns } from "./posted-activity";
 import { commissionPaymentSchema, commissionRuleSchema, commissionRuleUpdateSchema, statementCalcSchema } from "@/lib/validation/commission";
 import { monthBounds, statementLines, type CommissionEvent, type CommissionEventKind, type CountedLine } from "@/lib/commission-calc";
 import { D, dec, formatBDT, money, moneyStr } from "@/lib/money";
@@ -133,18 +134,8 @@ type SourceEvent = CommissionEvent & { eventKey: string; paymentId: string | nul
 
 /** Every allocation, allocation reversal and posted return on the rep's posted invoices, dated up to `periodEnd`. */
 async function sourceEvents(db: Db, repId: string, periodEnd: string): Promise<SourceEvent[]> {
-  const alloc = await db.$queryRaw<{ paymentId: string; saleId: string; amount: string; date: Date; reversedOn: Date | null }[]>`
-    SELECT a."paymentId", a."saleId", a."amount"::text AS amount, COALESCE(a."allocatedOn", p."date") AS date,
-           (SELECT r."date" FROM "journal_entries" r WHERE r."reversalOfId" = p."journalEntryId") AS "reversedOn"
-      FROM "sales_payment_allocations" a
-      JOIN "sales_payments" p ON p."id" = a."paymentId"
-      JOIN "sales" s ON s."id" = a."saleId"
-     WHERE s."salesRepId" = ${repId} AND s."journalEntryId" IS NOT NULL
-       AND COALESCE(a."allocatedOn", p."date") <= ${periodEnd}::date`;
-  const rets = await db.$queryRaw<{ id: string; saleId: string; total: string; refund: string; date: Date }[]>`
-    SELECT r."id", r."saleId", r."total"::text AS total, r."refundAmount"::text AS refund, r."date"
-      FROM "sales_returns" r JOIN "sales" s ON s."id" = r."saleId"
-     WHERE s."salesRepId" = ${repId} AND s."journalEntryId" IS NOT NULL AND r."status" = 'POSTED' AND r."date" <= ${periodEnd}::date`;
+  const alloc = await postedAllocations(db, repId, periodEnd);
+  const rets = await postedReturns(db, repId, periodEnd);
   const out: SourceEvent[] = [];
   for (const a of alloc) {
     out.push({ eventKey: `A:${a.paymentId}:${a.saleId}`, kind: "ALLOCATION", saleId: a.saleId, date: dbDateToISO(a.date), amount: a.amount, paymentId: a.paymentId, returnId: null });

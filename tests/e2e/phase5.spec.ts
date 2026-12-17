@@ -4,7 +4,8 @@ import { signIn } from "./session";
 /**
  * Phase 5 Step 2: areas, rep profile, customer assignment and the SR self-service view. Step 3: field collection
  * entry by the SR, posting by another user, a deposit and the rep statement. Runs after the phase 1–4 specs: the
- * customer "Rahman Store" exists (phase 3). Step 3R: a write-off is reversed by a separate document (R1).
+ * customer "Rahman Store" exists (phase 3). Step 3R: a write-off is reversed by a separate document (R1). Step 4: commission.
+ * Step 5: targets (set, edit, achievement, drill-down, freeze, self-service).
  */
 const ADMIN = { username: "superadmin", password: "Admin@67890xyz" };
 const NASIR = { username: "nasir", password: "NasirPass2026" };
@@ -291,5 +292,82 @@ test.describe.serial("Phase 5 SR management", () => {
     await expect(page.getByRole("heading", { name: "Access denied" })).toBeVisible();
     await page.goto("/sr/commission/payments");
     await expect(page.getByRole("button", { name: "Pay commission" })).toHaveCount(0);
+  });
+  test("Step 5: targets set and changed with sr:EDIT; achievement shown; a frozen month refuses changes", async ({ page }) => {
+    const thisMonth = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Dhaka", year: "numeric", month: "2-digit" }).format(new Date()).slice(0, 7);
+    const [y, m] = thisMonth.split("-").map(Number);
+    const last = m === 1 ? `${y - 1}-12` : `${y}-${String(m - 1).padStart(2, "0")}`; // its commission statement was posted above
+
+    // The Accountant has no sr:EDIT: reads and exports, never sets.
+    await signIn(page, SALMA);
+    await page.goto("/sr/targets");
+    await expect(page.getByRole("row", { name: /Nasir Uddin/ })).toBeVisible();
+    await expect(page.getByRole("button", { name: /Set target for/ })).toHaveCount(0);
+    await expect(page.getByRole("link", { name: "Export CSV" })).toBeVisible();
+    const csv = await page.request.get(`/api/v1/targets/export?month=${thisMonth}`);
+    expect(csv.status()).toBe(200);
+    expect(await csv.text()).toContain("Nasir Uddin");
+
+    await signIn(page, ADMIN);
+    await page.goto("/sr");
+    await page.getByRole("link", { name: "Targets", exact: true }).first().click();
+    await expect(page).toHaveURL(/\/sr\/targets$/);
+    const row = page.getByRole("row", { name: /Nasir Uddin/ });
+    await row.getByRole("button", { name: /Set target for Nasir Uddin/ }).click();
+    const set = page.getByRole("dialog", { name: /Set target — Nasir Uddin/ });
+    await set.getByLabel("Sales target (৳)").fill("-5");
+    await set.getByLabel("Collection target (৳)").fill("30000");
+    await set.getByRole("button", { name: "Save target" }).click();
+    await expect(set.getByText(/enter a number/).first()).toBeVisible();
+    await set.getByLabel("Sales target (৳)").fill("50000");
+    await set.getByRole("button", { name: "Save target" }).click();
+    await expect(set).toBeHidden();
+    await expect(row).toContainText("৳ 50,000.00");
+    await expect(row).toContainText("৳ 30,000.00");
+    await expect(row).toContainText("Open");
+
+    await row.getByRole("button", { name: /Edit target for Nasir Uddin/ }).click();
+    const edit = page.getByRole("dialog", { name: /Edit target — Nasir Uddin/ });
+    await edit.getByLabel("Sales target (৳)").fill("0");
+    await edit.getByRole("button", { name: "Save changes" }).click();
+    await expect(edit).toBeHidden();
+    await expect(row).toContainText("৳ 0.00");
+    await expect(row.getByText("—").first()).toBeVisible(); // zero target: % shown as — (T10)
+
+    // Drill-down to the documents behind the figures.
+    await row.getByRole("link", { name: "Details" }).click();
+    await expect(page.getByRole("heading", { name: /Nasir Uddin .* — / })).toBeVisible();
+    await expect(page.getByText("Sales achievement")).toBeVisible();
+    await expect(page.getByText("Collection achievement")).toBeVisible();
+
+    // The last ended month: Nasir's commission statement is posted, so it is frozen (T4, T5).
+    await page.goto(`/sr/targets?month=${last}`);
+    const frozen = page.getByRole("row", { name: /Nasir Uddin/ });
+    await expect(frozen).toContainText(/Frozen · CMS-/);
+    await expect(frozen.getByRole("button")).toHaveCount(0);
+    const refused = await page.evaluate(async (month) => {
+      const csrf = decodeURIComponent(document.cookie.match(/(?:^|;\s*)dms_csrf=([^;]+)/)?.[1] ?? "");
+      const reps = await (await fetch(`/api/v1/targets?month=${month}`)).json();
+      const repId = reps.data.rows.find((r: { repName: string }) => r.repName.startsWith("Nasir Uddin")).repId;
+      const res = await fetch("/api/v1/targets", {
+        method: "POST", credentials: "same-origin",
+        headers: { "content-type": "application/json", "x-csrf-token": csrf, "idempotency-key": crypto.randomUUID() },
+        body: JSON.stringify({ repId, month, salesTarget: "1", collectionTarget: "1" }),
+      });
+      return { status: res.status, body: await res.json() };
+    }, last);
+    expect(refused.status).toBe(422);
+    expect(refused.body.error.message).toMatch(/frozen: commission statement CMS-/);
+  });
+
+  test("Step 5: the SR sees only its own targets, read-only, without export", async ({ page }) => {
+    await signIn(page, NASIR);
+    await page.goto("/sr/targets");
+    await expect(page.getByRole("row", { name: /Nasir Uddin/ })).toHaveCount(1);
+    await expect(page.getByRole("button", { name: /Edit target for|Set target for/ })).toHaveCount(0);
+    await expect(page.getByRole("link", { name: "Export CSV" })).toHaveCount(0);
+    expect((await page.request.get("/api/v1/targets/export")).status()).toBe(403);
+    await page.getByRole("row", { name: /Nasir Uddin/ }).getByRole("link", { name: "Details" }).click();
+    await expect(page.getByText("Collection achievement")).toBeVisible();
   });
 });

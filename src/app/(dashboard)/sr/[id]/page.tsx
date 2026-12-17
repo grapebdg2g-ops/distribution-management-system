@@ -6,6 +6,8 @@ import { getRep, listReps } from "@/server/modules/sr/service";
 import { repCustomers } from "@/server/modules/sr/assignments";
 import { scopeOf } from "@/server/modules/sr/scope";
 import { repBalance, repStatement, type RepAccountKey } from "@/server/modules/sr/ledger";
+import { targetAchievementReport } from "@/server/modules/sr/targets";
+import { monthLabel } from "@/lib/target-calc";
 import { prisma } from "@/server/db";
 import { DateRange, FilterSelect } from "@/components/ui/filters";
 import { formatBDT } from "@/lib/money";
@@ -14,7 +16,7 @@ import { AccessDenied, PageHeader } from "@/components/ui/page";
 import { Card, CardBody, CardHeader } from "@/components/ui/card";
 import { Table, THead, TBody, Th, Td, EmptyRow } from "@/components/ui/table";
 import { Badge } from "@/components/ui/badge";
-import { formatDate } from "@/lib/dates";
+import { formatDate, todayISO } from "@/lib/dates";
 import { RepDialog } from "../rep-dialog";
 import { LinkUserDialog } from "./link-user";
 
@@ -37,13 +39,18 @@ export default async function RepPage({ params, searchParams }: { params: Promis
   const account: RepAccountKey = sp.account === "COMMISSION_PAYABLE" ? "COMMISSION_PAYABLE" : "SR_RECEIVABLE";
   const iso = (x: string | undefined) => (x && /^\d{4}-\d{2}-\d{2}$/.test(x) ? x : undefined);
   const r = await getRep(id, scope).catch((e) => { if (e instanceof AppError && e.code === "NOT_FOUND") notFound(); throw e; });
-  const [customers, team, held, owed, statement] = await Promise.all([
+  const thisMonth = todayISO().slice(0, 7);
+  const [y0, m0] = thisMonth.split("-").map(Number);
+  const firstMonth = m0 === 12 ? `${y0}-01` : `${y0 - 1}-${String(m0 + 1).padStart(2, "0")}`; // the last 12 months
+  const [customers, team, held, owed, statement, targets] = await Promise.all([
     repCustomers(id),
     r.type === "SR" && !scope ? listReps({ page: 1, pageSize: 200, dir: "asc", supervisorId: id }) : Promise.resolve({ rows: [], total: 0 }),
     repBalance(prisma, id, "SR_RECEIVABLE"),
     repBalance(prisma, id, "COMMISSION_PAYABLE"),
     repStatement(id, account, { from: iso(sp.from), to: iso(sp.to) }, scope),
+    targetAchievementReport({ from: firstMonth, to: thisMonth, repId: id }, scope),
   ]);
+  const pct = (p: string | null) => (p === null ? "—" : `${p} %`);
   const canEdit = can(auth, "sr", "EDIT") && !scope;
   return (
     <>
@@ -88,6 +95,27 @@ export default async function RepPage({ params, searchParams }: { params: Promis
           </TBody>
         </Table>
         {statement.truncated && <p className="p-3 text-xs text-amber-700">Only the first 2,000 lines are shown. Narrow the dates to see the rest.</p>}
+      </Card>
+      <Card className="mb-4">
+        <CardHeader title="Targets — last 12 months" action={<Link href="/sr/targets" className="text-sm text-brand-700 hover:underline">All targets</Link>} />
+        <Table>
+          <THead><tr><Th>Month</Th><Th align="right">Sales target</Th><Th align="right">Sales achieved</Th><Th align="right">%</Th><Th align="right">Collection target</Th><Th align="right">Collected</Th><Th align="right">%</Th><Th>Status</Th></tr></THead>
+          <TBody>
+            {targets.rows.length === 0 && <EmptyRow colSpan={8}>No targets or posted activity in the last 12 months.</EmptyRow>}
+            {targets.rows.map((t) => (
+              <tr key={t.month}>
+                <Td className="text-xs"><Link href={`/sr/targets/detail?repId=${id}&month=${t.month}`} className="hover:text-brand-700 hover:underline">{monthLabel(t.month)}</Link></Td>
+                <Td align="right">{t.salesTarget === null ? <span className="text-zinc-400">Not set</span> : formatBDT(t.salesTarget)}</Td>
+                <Td align="right">{formatBDT(t.salesAchieved)}</Td>
+                <Td align="right">{pct(t.salesPercent)}</Td>
+                <Td align="right">{t.collectionTarget === null ? <span className="text-zinc-400">Not set</span> : formatBDT(t.collectionTarget)}</Td>
+                <Td align="right">{formatBDT(t.collectionAchieved)}</Td>
+                <Td align="right">{pct(t.collectionPercent)}</Td>
+                <Td className="text-xs">{t.frozen ? `Frozen · ${t.statementNo}` : "Open"}</Td>
+              </tr>
+            ))}
+          </TBody>
+        </Table>
       </Card>
       <Card className="mb-4">
         <CardHeader title="Assigned customers" />

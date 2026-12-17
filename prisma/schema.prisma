@@ -377,16 +377,18 @@ model User {
   createdAt          DateTime   @default(now())
   updatedAt          DateTime   @updatedAt
 
-  sessions           Session[]
-  loginHistory       LoginHistory[]
-  auditLogs          AuditLog[]
-  settingsEdited     SystemSetting[]
-  notifications      Notification[]
-  approvalsRequested ApprovalRequest[]       @relation("ApprovalRequester")
-  approvalsDecided   ApprovalRequest[]       @relation("ApprovalDecider")
-  importJobs         ImportJob[]
-  assignmentsStarted CustomerRepAssignment[] @relation("AssignmentStartedBy")
-  assignmentsEnded   CustomerRepAssignment[] @relation("AssignmentEndedBy")
+  sessions            Session[]
+  loginHistory        LoginHistory[]
+  auditLogs           AuditLog[]
+  settingsEdited      SystemSetting[]
+  notifications       Notification[]
+  approvalsRequested  ApprovalRequest[]       @relation("ApprovalRequester")
+  approvalsDecided    ApprovalRequest[]       @relation("ApprovalDecider")
+  importJobs          ImportJob[]
+  assignmentsStarted  CustomerRepAssignment[] @relation("AssignmentStartedBy")
+  assignmentsEnded    CustomerRepAssignment[] @relation("AssignmentEndedBy")
+  salesTargetsCreated SalesTarget[]           @relation("SalesTargetCreatedBy")
+  salesTargetsUpdated SalesTarget[]           @relation("SalesTargetUpdatedBy")
 
   @@map("users")
 }
@@ -1686,6 +1688,15 @@ model SalesTarget {
   periodEnd        DateTime            @db.Date
   salesTarget      Decimal             @db.Decimal(18, 2)
   collectionTarget Decimal             @default(0) @db.Decimal(18, 2)
+  // Phase 5 Step 5 (M4, T1–T15): set and changed with sr:EDIT; never deleted; frozen once the rep's commission statement
+  // of the month is posted (database guard, migration 20261220000700). Achievement is computed, never stored.
+  note             String?
+  createdById      String? // null only for a row from before Phase 5
+  createdBy        User?               @relation("SalesTargetCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
+  createdAt        DateTime            @default(now())
+  updatedById      String?
+  updatedBy        User?               @relation("SalesTargetUpdatedBy", fields: [updatedById], references: [id], onDelete: Restrict)
+  updatedAt        DateTime?
 
   @@unique([repId, periodStart])
   @@map("sales_targets")
