@@ -60,6 +60,8 @@ export const COA: CoaSeed[] = [
   { code: "6700", name: "Office Expenses", type: "EXPENSE", parent: "6000" },
   { code: "6800", name: "Commission Expense", type: "EXPENSE", parent: "6000", key: "COMMISSION_EXPENSE" },
   { code: "6850", name: "Rounding Difference", type: "EXPENSE", parent: "6000", key: "ROUNDING" },
+  // Phase 5 (B7): shortages written off after second-person approval (Dr this / Cr 1250 SR/DSR Receivable).
+  { code: "6860", name: "SR/DSR Cash Shortage Write-off", type: "EXPENSE", parent: "6000", key: "SR_SHORTAGE_WRITE_OFF" },
   { code: "6900", name: "Other Expenses", type: "EXPENSE", parent: "6000" },
 ];
 

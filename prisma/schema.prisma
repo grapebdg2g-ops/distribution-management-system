@@ -82,6 +82,14 @@ enum JournalSource {
   SR_SETTLEMENT
   REVERSAL
   YEAR_END_CLOSE // Phase 4: income/expense (and Drawings) closed at year end; posts only with an approved close
+  // Phase 5 (docs/PHASE5_PLAN.md): SR/DSR cash, commission and salary documents
+  SR_COLLECTION // field collection posted: Dr SR/DSR Receivable (rep) / Cr AR (customer)
+  SR_DEPOSIT // rep hands cash in: Dr money account / Cr SR/DSR Receivable (rep)
+  SR_WRITE_OFF // approved shortage write-off: Dr SR/DSR Cash Shortage Write-off / Cr SR/DSR Receivable (rep)
+  COMMISSION_OFFSET // approved offset: Dr Commission Payable (rep) / Cr SR/DSR Receivable (rep)
+  COMMISSION_PAYMENT // Dr Commission Payable (rep) / Cr money account
+  SALARY // approved salary sheet: Dr Salaries & Wages / Cr Salaries Payable (employee)
+  SALARY_PAYMENT // Dr Salaries Payable (employee) / Cr money account
 }
 
 /// Landed-cost allocation basis (setting purchase.landedCostAllocation), stored on each posted purchase.
@@ -200,6 +208,13 @@ enum ApprovalType {
   OPENING_BALANCE_IMPORT // cash & bank opening balances: posted only when a second person approves
   PERIOD_UNLOCK // Phase 4: move a financial year's lock date back (two system Admin/Super Admin users)
   YEAR_END_CLOSE // Phase 4: close a financial year for good (two system Admin/Super Admin users)
+  // Phase 5: decided by a user holding sr:APPROVE and accounting:APPROVE (B3, C3, E1), salary sheets by salary:APPROVE (B2)
+  COMMISSION_STATEMENT
+  SR_SHORTAGE_WRITE_OFF
+  COMMISSION_OFFSET
+  SR_DEPOSIT_REVERSAL // above the reversal threshold (D2)
+  FIELD_COLLECTION_REVERSAL // above the reversal threshold (E1, F1)
+  SALARY_SHEET
 }
 
 enum ApprovalStatus {

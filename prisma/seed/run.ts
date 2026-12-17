@@ -26,7 +26,9 @@ const ACTION_LABEL: Record<Action, string> = {
 export async function runSeed(prisma: PrismaClient, o: SeedOptions) {
   const log = o.log ?? (() => {});
 
-  // 1. Permissions
+  // 1. Permissions. Remember which keys already existed: a key added by a later phase is granted below to the
+  // existing system roles whose default matrix holds it, once, when it first appears.
+  const existingKeys = new Set((await prisma.permission.findMany({ select: { module: true, action: true } })).map((p) => `${p.module}:${p.action}`));
   for (const key of allPermissionKeys()) {
     const [module, action] = key.split(":") as [Module, Action];
     await prisma.permission.upsert({
@@ -55,6 +57,23 @@ export async function runSeed(prisma: PrismaClient, o: SeedOptions) {
         data: perms.map((p) => ({ roleId: existing.id, permissionId: p.id })),
         skipDuplicates: true,
       });
+    }
+  }
+  // A permission key that did not exist before this run (e.g. Phase 5 `salary:*`, `field_collections:CREATE`) is
+  // added to each EXISTING system role whose default matrix holds it — only the new key, never any other grant, so
+  // an upgraded database ends with the same grants as a fresh one and no existing grant is changed. Keys that
+  // already existed are never re-granted, so a later edit in Settings → Roles is respected.
+  const newKeys = allPermissionKeys().filter((k) => !existingKeys.has(k));
+  if (existingKeys.size > 0 && newKeys.length > 0) {
+    for (const code of ROLE_CODES) {
+      if (code === SUPER_ADMIN) continue; // re-synchronised above
+      const role = await prisma.role.findUnique({ where: { code } });
+      if (!role) continue;
+      const add = DEFAULT_ROLES[code].permissions.filter((k) => newKeys.includes(k));
+      if (add.length) {
+        await prisma.rolePermission.createMany({ data: add.map((k) => ({ roleId: role.id, permissionId: permId.get(k)! })), skipDuplicates: true });
+        log(`role ${code}: added new permission(s) ${add.join(", ")}`);
+      }
     }
   }
   log(`roles: ${ROLE_CODES.length}`);
@@ -99,6 +118,13 @@ export async function runSeed(prisma: PrismaClient, o: SeedOptions) {
       },
       update: {},
     });
+  }
+  // A system account added by a later phase must really exist under its key. If its code was already taken by an
+  // account created in Settings, the upsert above kept that account unchanged: stop here instead of posting to it.
+  for (const a of COA.filter((x) => x.key)) {
+    if (!(await prisma.chartOfAccount.findUnique({ where: { systemKey: a.key } }))) {
+      throw new Error(`Account code ${a.code} is already used by another account, so the system account "${a.name}" cannot be created. Give that account another code in Settings, then run the seed again.`);
+    }
   }
   log(`chart of accounts: ${COA.length}`);
 

@@ -13,7 +13,7 @@ Project: Distribution Management System (wholesale + retail, Bangladesh, BDT)
 | 2 | Products & Inventory, Purchase (landed cost), imports | ✅ Merged into `main` 15-12-2026 |
 | 3 | Sales & Customers (wholesale/retail, delivery, returns, collections, orders, counts) | ✅ Merged into `main` 16-12-2026 (merge commit `7626619`) |
 | 4 | Accounting (vouchers, expenses/income, statements, opening balances, period lock, year-end close) | ✅ Merged into `main` 17-12-2026 (merge commit `712fded`, PR #3) |
-| 5 | Business operations (SR/DSR, commission, staff & salary, SMS/email, targets, reports & exports) | 🔨 In progress on branch `phase-5` (authorized 17-12-2026; Step 0 done) |
+| 5 | Business operations (SR/DSR, commission, staff & salary, SMS/email, targets, reports & exports) | 🔨 In progress on branch `phase-5` (authorized 17-12-2026; Steps 0–1 done) |
 | 6 | Hardening, performance, deployment | Pending |
 
 ## Phase 1 — delivered
@@ -543,7 +543,8 @@ Branch `phase-5` from `main` @ `712fded`; one draft PR; owner review after every
 
 | Step | Commit | Delivered |
 |---|---|---|
-| 0 | this commit | Docs: Phase 4 completed and merged; approved Phase 5 plan added as docs/PHASE5_PLAN.md |
+| 0 | `d01ce58` | Docs: Phase 4 completed and merged; approved Phase 5 plan added as docs/PHASE5_PLAN.md |
+| 1 | this commit | Migrations `20261220000000_phase5_enums` and `20261220000100_phase5_engine_rules` (docs/DATABASE.md §12): new approval types and journal sources; 1250 / 2300 lines need the rep and come only from SR/DSR documents (engine + database); `dms_may_decide` = `canDecide` for the new types (`sr:APPROVE` + `accounting:APPROVE`; `salary:APPROVE`); permission modules `salary` and `field_collections` granted additively by the seed; account 6860 SR/DSR Cash Shortage Write-off. Salaries Payable line rule **held** for the owner's decision on the salary accounts (see Step 1 report) |
 
 ## Decisions log
 | Date | Decision |

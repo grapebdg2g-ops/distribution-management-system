@@ -8,7 +8,7 @@ export const SYSTEM_ACCOUNTS = [
   "CASH", "AR", "SR_RECEIVABLE", "INVENTORY", "VAT_INPUT", "AP", "VAT_OUTPUT", "COMMISSION_PAYABLE",
   "CAPITAL", "DRAWINGS", "RETAINED_EARNINGS", "OPENING_EQUITY", "SALES_WHOLESALE", "SALES_RETAIL",
   "SALES_RETURNS", "SALES_DISCOUNT", "DELIVERY_INCOME", "OTHER_INCOME", "COGS", "STOCK_LOSS", "STOCK_DAMAGE",
-  "COMMISSION_EXPENSE", "ROUNDING",
+  "COMMISSION_EXPENSE", "ROUNDING", "SR_SHORTAGE_WRITE_OFF",
 ] as const;
 export type SystemAccountKey = (typeof SYSTEM_ACCOUNTS)[number];
 
@@ -28,6 +28,15 @@ export const PARTY_REQUIRED: Partial<Record<SystemAccountKey, "customerId" | "su
 export const INVENTORY_POSTING_SOURCES: readonly JournalSource[] = [
   "PURCHASE", "PURCHASE_RETURN", "STOCK_ADJUSTMENT", "OPENING_BALANCE", "SALE", "SALES_RETURN", "REVERSAL",
 ];
+
+/**
+ * Phase 5 (docs/PHASE5_PLAN.md M2, M3; D10): SR/DSR Receivable and Commission Payable are posted only by the SR/DSR
+ * cash and commission documents (and reversals of them). The database refuses the same (migration 20261220000100).
+ */
+export const REP_ACCOUNT_SOURCES: Partial<Record<SystemAccountKey, readonly JournalSource[]>> = {
+  SR_RECEIVABLE: ["SR_COLLECTION", "SR_DEPOSIT", "SR_WRITE_OFF", "COMMISSION_OFFSET", "REVERSAL"],
+  COMMISSION_PAYABLE: ["COMMISSION", "COMMISSION_OFFSET", "COMMISSION_PAYMENT", "REVERSAL"],
+};
 
 /** Phase 4 accounting documents (vouchers, expenses, other income). */
 export const ACCOUNTING_DOC_SOURCES: readonly JournalSource[] = ["VOUCHER", "EXPENSE", "INCOME"];

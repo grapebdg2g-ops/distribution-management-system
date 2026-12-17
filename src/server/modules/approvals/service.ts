@@ -20,7 +20,22 @@ export const APPROVAL_LABELS: Record<ApprovalType, string> = {
   OPENING_BALANCE_IMPORT: "Opening balance import",
   PERIOD_UNLOCK: "Unlock period",
   YEAR_END_CLOSE: "Year-end close",
+  COMMISSION_STATEMENT: "Commission statement",
+  SR_SHORTAGE_WRITE_OFF: "SR/DSR shortage write-off",
+  COMMISSION_OFFSET: "Commission offset",
+  SR_DEPOSIT_REVERSAL: "SR/DSR deposit reversal",
+  FIELD_COLLECTION_REVERSAL: "Field collection reversal",
+  SALARY_SHEET: "Salary sheet",
 };
+
+/**
+ * Phase 5 approvals decided by a user holding BOTH sr:APPROVE and accounting:APPROVE (owner decisions B3, C3, E1).
+ * O1: the only other rule is maker ≠ checker; the original poster of a deposit or collection may approve another
+ * user's above-threshold reversal request.
+ */
+export const SR_ACCOUNTING_APPROVALS: readonly ApprovalType[] = [
+  "COMMISSION_STATEMENT", "SR_SHORTAGE_WRITE_OFF", "COMMISSION_OFFSET", "SR_DEPOSIT_REVERSAL", "FIELD_COLLECTION_REVERSAL",
+];
 
 /**
  * Owner decision D13: unlocking a period and closing a year are asked and approved only by users of the
@@ -73,6 +88,9 @@ export function canDecide(auth: AuthContext, type: ApprovalType) {
   if (type === "PERIOD_UNLOCK" || type === "YEAR_END_CLOSE") return isSystemAdmin(auth) && can(auth, "accounting", "APPROVE");
   // Below-cost and credit-override requests also need sales:APPROVE (PHASE3_PLAN §1.7).
   if (type === "PRICE_BELOW_COST" || type === "CREDIT_LIMIT_OVERRIDE") return can(auth, "sales", "APPROVE");
+  // Phase 5 (B2, B3, C3, E1): mirrored by dms_may_decide() in migration 20261220000100.
+  if (SR_ACCOUNTING_APPROVALS.includes(type)) return can(auth, "sr", "APPROVE") && can(auth, "accounting", "APPROVE");
+  if (type === "SALARY_SHEET") return can(auth, "salary", "APPROVE");
   return true;
 }
 
