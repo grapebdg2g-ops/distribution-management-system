@@ -13,7 +13,11 @@ import { refreshPaymentStatus, saleDues } from "./dues";
 type Meta = { ip?: string | null; requestId?: string | null };
 
 export type SalesPaymentArgs = {
-  customerId: string; date: string; moneyAccountId: string; amount: string;
+  customerId: string; date: string; amount: string;
+  /** The cash / bank / mobile account the money goes into; null only for a posted field collection (fieldRepId). */
+  moneyAccountId: string | null;
+  /** Phase 5 M2: a field collection the rep still holds: Dr 1250 SR/DSR Receivable (this rep) instead of a money account. */
+  fieldRepId?: string | null;
   collectedByRepId?: string | null; reference?: string | null; note?: string | null;
   /** Payment taken when this invoice was posted: allocated to it in full, never elsewhere. */
   atSaleId?: string | null;
@@ -30,8 +34,8 @@ export type SalesPaymentArgs = {
  * Callers check permissions, the walk-in rules and duplicates.
  */
 export async function createSalesPayment(tx: Tx, actor: AuthContext, a: SalesPaymentArgs, meta: Meta) {
-  const acc = await tx.moneyAccount.findUnique({ where: { id: a.moneyAccountId } });
-  if (!acc || !acc.isActive) throw new AppError("VALIDATION_ERROR", "Select an active money account", { fieldErrors: { moneyAccountId: ["Select an active account"] } });
+  const acc = a.fieldRepId ? null : a.moneyAccountId ? await tx.moneyAccount.findUnique({ where: { id: a.moneyAccountId } }) : null;
+  if (!a.fieldRepId && (!acc || !acc.isActive)) throw new AppError("VALIDATION_ERROR", "Select an active money account", { fieldErrors: { moneyAccountId: ["Select an active account"] } });
   await tx.$queryRaw`SELECT "id" FROM "customers" WHERE "id" = ${a.customerId} FOR UPDATE`;
   const customer = await tx.customer.findUnique({ where: { id: a.customerId } });
   if (!customer) throw notFound("Customer");
@@ -41,16 +45,16 @@ export async function createSalesPayment(tx: Tx, actor: AuthContext, a: SalesPay
   const paymentId = randomUUID();
   const receiptNo = await nextDocNumber(tx, "SALES_PAYMENT", a.date);
   const je = await postJournal(tx, {
-    date: a.date, source: "CUSTOMER_COLLECTION", sourceId: paymentId, userId: actor.user.id,
-    narration: `${a.atSaleId ? "Payment at sale" : "Collection"} ${receiptNo} from ${customer.name}${a.reference ? ` (ref ${a.reference})` : ""}`,
+    date: a.date, source: a.fieldRepId ? "SR_COLLECTION" : "CUSTOMER_COLLECTION", sourceId: paymentId, userId: actor.user.id,
+    narration: `${a.atSaleId ? "Payment at sale" : a.fieldRepId ? "Field collection" : "Collection"} ${receiptNo} from ${customer.name}${a.reference ? ` (ref ${a.reference})` : ""}`,
     lines: [
-      { account: { id: acc.coaId }, debit: amount },
+      a.fieldRepId ? { account: { key: "SR_RECEIVABLE" }, debit: amount, salesRepId: a.fieldRepId } : { account: { id: acc!.coaId }, debit: amount },
       { account: { key: "AR" }, credit: amount, customerId: a.customerId },
     ],
   });
   await tx.salesPayment.create({
     data: {
-      id: paymentId, receiptNo, date: isoToDbDate(a.date), customerId: a.customerId, moneyAccountId: acc.id, amount: moneyStr(amount),
+      id: paymentId, receiptNo, date: isoToDbDate(a.date), customerId: a.customerId, moneyAccountId: acc?.id ?? null, amount: moneyStr(amount),
       collectedByRepId: a.collectedByRepId ?? null, reference: a.reference ?? null, note: a.note ?? null,
       atSaleId: a.atSaleId ?? null, journalEntryId: je.id, createdById: actor.user.id,
     },
@@ -60,7 +64,7 @@ export async function createSalesPayment(tx: Tx, actor: AuthContext, a: SalesPay
   const allocated = allocations.reduce((s, x) => s.plus(x.amount), new D(0));
   await audit(tx, {
     userId: actor.user.id, action: a.atSaleId ? "PAYMENT_AT_SALE" : "CREATE", entity: "SalesPayment", entityId: paymentId,
-    after: { receiptNo, customerId: a.customerId, date: a.date, amount: moneyStr(amount), moneyAccount: acc.name, reference: a.reference ?? null, atSaleId: a.atSaleId ?? null, allocations: allocations.map((x) => ({ saleId: x.saleId, amount: moneyStr(x.amount) })), credit: moneyStr(amount.minus(allocated)) },
+    after: { receiptNo, customerId: a.customerId, date: a.date, amount: moneyStr(amount), moneyAccount: acc?.name ?? null, fieldRepId: a.fieldRepId ?? null, collectedByRepId: a.collectedByRepId ?? null, reference: a.reference ?? null, atSaleId: a.atSaleId ?? null, allocations: allocations.map((x) => ({ saleId: x.saleId, amount: moneyStr(x.amount) })), credit: moneyStr(amount.minus(allocated)) },
     ...meta,
   });
   return { id: paymentId, receiptNo, allocated: moneyStr(allocated), credit: moneyStr(amount.minus(allocated)) };

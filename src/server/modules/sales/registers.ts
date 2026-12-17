@@ -45,9 +45,9 @@ export async function collectionsRegister(f: RegisterFilter) {
   if (f.salesRepId) c.push(Prisma.sql`p."collectedByRepId" = ${f.salesRepId}`);
   if (f.search) c.push(Prisma.sql`(p."receiptNo" ILIKE ${`%${f.search}%`} OR cu."name" ILIKE ${`%${f.search}%`} OR p."reference" ILIKE ${`%${f.search}%`})`);
   const rows = await prisma.$queryRaw<{ id: string; date: Date; receiptNo: string; customer: string; account: string; rep: string | null; reference: string | null; atSale: string | null; amount: string; status: string }[]>`
-    SELECT p."id", p."date", p."receiptNo", cu."name" AS customer, a."name" AS account, e."name" AS rep, p."reference", s."invoiceNo" AS "atSale", p."amount"::text AS amount, p."status"::text AS status
+    SELECT p."id", p."date", p."receiptNo", cu."name" AS customer, COALESCE(a."name", 'SR/DSR (field collection)') AS account, e."name" AS rep, p."reference", s."invoiceNo" AS "atSale", p."amount"::text AS amount, p."status"::text AS status
     FROM "sales_payments" p
-    JOIN "customers" cu ON cu."id" = p."customerId" JOIN "accounts" a ON a."id" = p."moneyAccountId"
+    JOIN "customers" cu ON cu."id" = p."customerId" LEFT JOIN "accounts" a ON a."id" = p."moneyAccountId"
     LEFT JOIN "sales" s ON s."id" = p."atSaleId"
     LEFT JOIN "sales_representatives" r ON r."id" = p."collectedByRepId" LEFT JOIN "employees" e ON e."id" = r."employeeId"
     WHERE ${Prisma.join(c, " AND ")}

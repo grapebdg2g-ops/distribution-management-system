@@ -21,7 +21,7 @@ export const saleItemSchema = z.object({
  * P5-Q4 / B6: the SR/DSR of an order or invoice is never chosen by hand: it is the customer's assigned rep
  * (for an invoice, stamped at posting). A request naming one is refused.
  */
-const noManualRep = z.unknown()
+export const noManualRep = z.unknown()
   .refine((v) => v === undefined || v === null || v === "", { message: "The SR/DSR is taken automatically from the customer's assignment and cannot be chosen" })
   .transform(() => undefined).optional();
 
@@ -68,7 +68,8 @@ export const collectionSchema = z.object({
   customerId: id("the customer"),
   moneyAccountId: id("the account the money goes into"),
   amount: moneyInput("Amount", { positive: true }),
-  collectedByRepId: optionalId,
+  /** Phase 5 D3: the customer's active SR/DSR is recorded at posting, for reports only; it cannot be chosen. */
+  collectedByRepId: noManualRep,
   reference: optionalText(100),
   note: optionalText(300),
   /** Allocate to these invoices first (in this order), then oldest first. */

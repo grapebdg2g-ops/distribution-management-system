@@ -49,10 +49,15 @@ export function isSystemAdmin(auth: AuthContext) {
 export const ACCOUNTING_APPROVAL_ENTITIES = ["Voucher", "Expense", "Income", "JournalEntry", "FinancialYear"];
 const ACCOUNTING_ENTITIES = new Set(ACCOUNTING_APPROVAL_ENTITIES);
 
+/** Phase 5 Step 3: SR/DSR cash documents decided on the SR & DSR approvals screen. */
+export const SR_APPROVAL_ENTITIES = ["FieldCollection", "SrDeposit", "SrWriteOff", "CommissionOffset"];
+const SR_ENTITIES = new Set(SR_APPROVAL_ENTITIES);
+
 /** The approvals screen that lists requests for this kind of document. */
 export function approvalsInbox(entity: string) {
   if (entity === "Sale") return "/sales/approvals";
   if (ACCOUNTING_ENTITIES.has(entity)) return "/accounting/approvals";
+  if (SR_ENTITIES.has(entity)) return "/sr/approvals";
   return "/stock/approvals";
 }
 
@@ -69,6 +74,10 @@ export function approvalLink(entity: string, entityId: string) {
     case "Income": return `/accounting/income/${entityId}`;
     case "JournalEntry": return `/accounting/opening-balances`;
     case "FinancialYear": return `/settings/financial-years`;
+    case "FieldCollection": return `/sr/field-collections/${entityId}`;
+    case "SrDeposit": return `/sr/deposits/${entityId}`;
+    case "SrWriteOff": return `/sr/write-offs`;
+    case "CommissionOffset": return `/sr/offsets`;
     default: return "/stock/approvals";
   }
 }

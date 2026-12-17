@@ -117,7 +117,7 @@ export default async function SalePage({ params }: { params: Promise<{ id: strin
                     <tr key={a.paymentId} className={a.payment.status === "REVERSED" ? "text-zinc-400 line-through" : ""}>
                       <Td>{formatDate(a.payment.date)}</Td>
                       <Td className="font-mono text-xs">{a.payment.receiptNo}{a.payment.atSaleId === id ? " (at sale)" : ""}{a.payment.status === "REVERSED" && " (reversed)"}</Td>
-                      <Td>{a.payment.moneyAccount.name}</Td>
+                      <Td>{a.payment.moneyAccount?.name ?? "SR/DSR (field collection)"}</Td>
                       <Td align="right">{formatBDT(a.amount.toString(), { symbol: false })}</Td>
                     </tr>
                   ))}

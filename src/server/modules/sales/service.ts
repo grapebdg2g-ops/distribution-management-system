@@ -499,6 +499,7 @@ export async function reverseSale(actor: AuthContext, id: string, raw: unknown, 
 
     const atSale = await tx.salesPayment.findFirst({ where: { atSaleId: id, status: "POSTED" } });
     if (atSale) {
+      if (!atSale.moneyAccountId) throw new AppError("INTERNAL", "A payment at sale has no money account");
       await assertFundsAvailable(tx, actor, {
         date: v.date, outflows: [{ moneyAccountId: atSale.moneyAccountId, amount: dec(atSale.amount.toString()) }],
         document: `Refund of invoice ${s.invoiceNo}`, entity: "Sale", entityId: id, override: { reason: v.overdrawReason }, meta,

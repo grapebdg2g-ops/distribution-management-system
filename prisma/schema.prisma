@@ -792,15 +792,16 @@ model Customer {
   createdAt          DateTime     @default(now())
   updatedAt          DateTime     @updatedAt
 
-  sales          Sale[]
-  orders         SalesOrder[]
-  salesReturns   SalesReturn[]
-  payments       SalesPayment[]
-  specialPrices  CustomerProductPrice[]
-  repAssignments RepCustomerAssignment[]
-  assignments    CustomerRepAssignment[]
-  journalLines   JournalLine[]
-  voucherLines   VoucherLine[]
+  sales            Sale[]
+  orders           SalesOrder[]
+  salesReturns     SalesReturn[]
+  payments         SalesPayment[]
+  fieldCollections FieldCollection[]
+  specialPrices    CustomerProductPrice[]
+  repAssignments   RepCustomerAssignment[]
+  assignments      CustomerRepAssignment[]
+  journalLines     JournalLine[]
+  voucherLines     VoucherLine[]
 
   @@index([name])
   @@index([areaId])
@@ -1091,10 +1092,10 @@ model SalesPayment {
   date             DateTime             @db.Date
   customerId       String
   customer         Customer             @relation(fields: [customerId], references: [id])
-  moneyAccountId   String
-  moneyAccount     MoneyAccount         @relation(fields: [moneyAccountId], references: [id])
+  moneyAccountId   String? // null only for a field collection (Dr 1250 SR/DSR Receivable), Phase 5 M2
+  moneyAccount     MoneyAccount?        @relation(fields: [moneyAccountId], references: [id], onDelete: Restrict)
   amount           Decimal              @db.Decimal(18, 2)
-  collectedByRepId String?
+  collectedByRepId String? // Phase 5 C1 / D3: the customer's active SR/DSR at posting, set automatically
   collectedByRep   SalesRepresentative? @relation(fields: [collectedByRepId], references: [id])
   atSaleId         String?              @unique // set when this is an invoice's payment at sale
   atSale           Sale?                @relation("PaymentAtSale", fields: [atSaleId], references: [id], onDelete: Restrict)
@@ -1106,7 +1107,8 @@ model SalesPayment {
   createdById      String
   createdAt        DateTime             @default(now())
 
-  allocations SalesPaymentAllocation[]
+  allocations     SalesPaymentAllocation[]
+  fieldCollection FieldCollection?
 
   @@index([customerId, date])
   @@map("sales_payments")
@@ -1208,6 +1210,7 @@ model MoneyAccount {
   purchasePayments PurchasePayment[]
   purchaseCosts    PurchaseCost[]
   salesPayments    SalesPayment[]
+  srDeposits       SrDeposit[]
   expenses         Expense[]
   incomes          Income[]
 
@@ -1234,19 +1237,24 @@ model JournalEntry {
   /// Phase 4: the approval that allowed this entry (large or Opening-Equity JV, large reversal, year-end close).
   approvalRequestId String?       @unique
 
-  lines           JournalLine[]
-  stockMovements  StockMovement[]
-  voucher         Voucher?
-  purchase        Purchase?
-  purchaseReturn  PurchaseReturn?
-  purchasePayment PurchasePayment?
-  sale            Sale?
-  salesReturn     SalesReturn?
-  salesPayment    SalesPayment?
-  stockAdjustment StockAdjustment?
-  expense         Expense?
-  income          Income?
-  commission      Commission?
+  lines                   JournalLine[]
+  stockMovements          StockMovement[]
+  voucher                 Voucher?
+  purchase                Purchase?
+  purchaseReturn          PurchaseReturn?
+  purchasePayment         PurchasePayment?
+  sale                    Sale?
+  salesReturn             SalesReturn?
+  salesPayment            SalesPayment?
+  stockAdjustment         StockAdjustment?
+  expense                 Expense?
+  income                  Income?
+  commission              Commission?
+  srDeposit               SrDeposit?        @relation("SrDepositEntry")
+  srDepositReversal       SrDeposit?        @relation("SrDepositReversal")
+  fieldCollectionReversal FieldCollection?  @relation("FieldCollectionReversal")
+  srWriteOff              SrWriteOff?
+  commissionOffset        CommissionOffset?
 
   // one live posting per document: partial UNIQUE index in raw SQL (DATABASE.md §6)
   @@index([source, sourceId])
@@ -1437,15 +1445,19 @@ model SalesRepresentative {
   status       RecordStatus          @default(ACTIVE)
   createdAt    DateTime              @default(now())
 
-  customers       RepCustomerAssignment[]
-  assignments     CustomerRepAssignment[]
-  orders          SalesOrder[]
-  sales           Sale[]
-  collections     SalesPayment[]
-  targets         SalesTarget[]
-  commissionRules CommissionRule[]
-  commissions     Commission[]
-  journalLines    JournalLine[]
+  customers         RepCustomerAssignment[]
+  assignments       CustomerRepAssignment[]
+  orders            SalesOrder[]
+  sales             Sale[]
+  collections       SalesPayment[]
+  fieldCollections  FieldCollection[]
+  deposits          SrDeposit[]
+  writeOffs         SrWriteOff[]
+  commissionOffsets CommissionOffset[]
+  targets           SalesTarget[]
+  commissionRules   CommissionRule[]
+  commissions       Commission[]
+  journalLines      JournalLine[]
 
   @@index([areaId])
   @@map("sales_representatives")
@@ -1498,6 +1510,132 @@ model CustomerRepAssignment {
   @@index([customerId, startedAt])
   @@index([repId, endedAt])
   @@map("customer_rep_assignments")
+}
+
+enum FieldCollectionStatus {
+  PENDING
+  POSTED
+  CANCELLED
+  REVERSED
+}
+
+enum SrDocStatus {
+  PENDING
+  POSTED
+  REJECTED
+}
+
+/// Phase 5 M2: cash an SR/DSR collects in the field. Entered PENDING (no journal), posted by another user
+/// holding sr:POST (Dr 1250 SR/DSR Receivable of the rep / Cr 1200 AR) through a money receipt in
+/// sales_payments, cancelled with a reason (E2) or, once posted, reversed (E1, F1). Never deleted.
+model FieldCollection {
+  id                 String                @id @default(cuid())
+  entryNo            String                @unique
+  date               DateTime              @db.Date
+  customerId         String
+  customer           Customer              @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  amount             Decimal               @db.Decimal(18, 2)
+  entryRepId         String // the customer's assigned SR/DSR at entry (D1)
+  entryRep           SalesRepresentative   @relation(fields: [entryRepId], references: [id], onDelete: Restrict)
+  saleIds            String[]              @default([]) // invoices to settle first, in this order
+  reference          String?
+  note               String?
+  status             FieldCollectionStatus @default(PENDING)
+  createdById        String
+  createdAt          DateTime              @default(now())
+  postedById         String?
+  postedAt           DateTime?
+  paymentId          String?               @unique
+  payment            SalesPayment?         @relation(fields: [paymentId], references: [id], onDelete: Restrict)
+  cancelledById      String?
+  cancelledAt        DateTime?
+  cancelReason       String?
+  reversedById       String?
+  reversedAt         DateTime?
+  reversalReason     String?
+  reversalApprovalId String?               @unique
+  reversalEntryId    String?               @unique
+  reversalEntry      JournalEntry?         @relation("FieldCollectionReversal", fields: [reversalEntryId], references: [id], onDelete: Restrict)
+
+  @@index([entryRepId, status])
+  @@index([customerId, date])
+  @@index([createdById])
+  @@map("field_collections")
+}
+
+/// Phase 5 M2: cash an SR/DSR hands in (Dr money account / Cr 1250 of the rep), posted by sr:POST; never above the
+/// rep's open balance. Reversed only under C3 / D2.
+model SrDeposit {
+  id                 String              @id @default(cuid())
+  depositNo          String              @unique
+  date               DateTime            @db.Date
+  repId              String
+  rep                SalesRepresentative @relation(fields: [repId], references: [id], onDelete: Restrict)
+  moneyAccountId     String
+  moneyAccount       MoneyAccount        @relation(fields: [moneyAccountId], references: [id], onDelete: Restrict)
+  amount             Decimal             @db.Decimal(18, 2)
+  reference          String?
+  note               String?
+  status             JournalStatus       @default(POSTED)
+  journalEntryId     String              @unique
+  journalEntry       JournalEntry        @relation("SrDepositEntry", fields: [journalEntryId], references: [id], onDelete: Restrict)
+  createdById        String
+  createdAt          DateTime            @default(now())
+  reversedById       String?
+  reversedAt         DateTime?
+  reversalReason     String?
+  reversalApprovalId String?             @unique
+  reversalEntryId    String?             @unique
+  reversalEntry      JournalEntry?       @relation("SrDepositReversal", fields: [reversalEntryId], references: [id], onDelete: Restrict)
+
+  @@index([repId, date])
+  @@map("sr_deposits")
+}
+
+/// Phase 5 M2 (P5-Q7, B7): write-off of a rep's cash shortage. PENDING until a second person holding sr:APPROVE and
+/// accounting:APPROVE approves it; it then posts Dr SR/DSR Cash Shortage Write-off / Cr 1250 of the rep.
+model SrWriteOff {
+  id             String              @id @default(cuid())
+  writeOffNo     String              @unique
+  date           DateTime            @db.Date
+  repId          String
+  rep            SalesRepresentative @relation(fields: [repId], references: [id], onDelete: Restrict)
+  amount         Decimal             @db.Decimal(18, 2)
+  reason         String
+  status         SrDocStatus         @default(PENDING)
+  createdById    String
+  createdAt      DateTime            @default(now())
+  approvalId     String?             @unique
+  decidedById    String?
+  decidedAt      DateTime?
+  journalEntryId String?             @unique
+  journalEntry   JournalEntry?       @relation(fields: [journalEntryId], references: [id], onDelete: Restrict)
+
+  @@index([repId, date])
+  @@map("sr_write_offs")
+}
+
+/// Phase 5 M2 (P5-Q7, B3): commission set against a rep's SR Receivable, Dr 2300 / Cr 1250 of the same rep, never
+/// above either balance; posts on approval by a second person holding sr:APPROVE and accounting:APPROVE.
+model CommissionOffset {
+  id             String              @id @default(cuid())
+  offsetNo       String              @unique
+  date           DateTime            @db.Date
+  repId          String
+  rep            SalesRepresentative @relation(fields: [repId], references: [id], onDelete: Restrict)
+  amount         Decimal             @db.Decimal(18, 2)
+  reason         String
+  status         SrDocStatus         @default(PENDING)
+  createdById    String
+  createdAt      DateTime            @default(now())
+  approvalId     String?             @unique
+  decidedById    String?
+  decidedAt      DateTime?
+  journalEntryId String?             @unique
+  journalEntry   JournalEntry?       @relation(fields: [journalEntryId], references: [id], onDelete: Restrict)
+
+  @@index([repId, date])
+  @@map("commission_offsets")
 }
 
 model SalesTarget {

@@ -66,7 +66,7 @@ export default async function CollectionPage({ params }: { params: Promise<{ id:
             <hr className="border-zinc-100" />
             <dl className="space-y-1 text-xs text-zinc-500">
               <div>Customer: {p.customer.code} · {p.customer.mobile}</div>
-              <div>Received into {p.moneyAccount.name}{p.reference ? ` · ref ${p.reference}` : ""}</div>
+              <div>{p.moneyAccount ? `Received into ${p.moneyAccount.name}` : "Field collection: held by the SR/DSR (SR/DSR Receivable)"}{p.reference ? ` · ref ${p.reference}` : ""}</div>
               {p.collectedByRep && <div>Collected by {p.collectedByRep.employee.name} ({p.collectedByRep.code})</div>}
               {p.atSale && <div>Payment at sale of <Link href={`/sales/${p.atSale.id}`} className="text-brand-700 hover:underline">{p.atSale.invoiceNo}</Link></div>}
               {p.note && <div>Note: {p.note}</div>}

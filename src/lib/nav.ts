@@ -71,6 +71,11 @@ export const NAV: NavItem[] = [
     label: "SR & DSR", href: "/sr", icon: "UserCheck", module: "sr", phase: 3, selfService: true,
     children: [
       { label: "SR / DSR", href: "/sr", module: "sr", selfService: true },
+      { label: "Field Collections", href: "/sr/field-collections", module: "sr", selfService: true },
+      { label: "Deposits", href: "/sr/deposits", module: "sr", selfService: true },
+      { label: "Shortage Write-offs", href: "/sr/write-offs", module: "sr", selfService: true },
+      { label: "Commission Offsets", href: "/sr/offsets", module: "sr", selfService: true },
+      { label: "Approvals", href: "/sr/approvals", module: "approvals" },
       { label: "Areas", href: "/sr/areas", module: "sr" },
     ],
   },

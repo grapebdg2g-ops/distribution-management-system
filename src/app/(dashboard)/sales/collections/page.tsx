@@ -54,7 +54,7 @@ export default async function CollectionsPage({ searchParams }: { searchParams: 
                 <Td className="whitespace-nowrap">{formatDate(r.date)}</Td>
                 <Td><Link href={`/sales/collections/${r.id}`} className="font-medium text-brand-700 hover:underline">{r.receiptNo}</Link>{r.atSale && <div className="text-xs text-zinc-500">at sale</div>}</Td>
                 <Td>{r.customer.name}</Td>
-                <Td className="text-xs">{r.moneyAccount.name}</Td>
+                <Td className="text-xs">{r.moneyAccount?.name ?? "SR/DSR (field)"}</Td>
                 <Td className="text-xs">{r.allocations.map((a) => a.sale.invoiceNo).join(", ") || "—"}</Td>
                 <Td align="right">{formatBDT(r.amount.toString(), { symbol: false })}</Td>
                 <Td align="right">{Number(r.unallocated) ? formatBDT(r.unallocated, { symbol: false }) : "—"}</Td>

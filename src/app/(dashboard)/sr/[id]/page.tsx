@@ -5,6 +5,10 @@ import { can } from "@/server/auth/session";
 import { getRep, listReps } from "@/server/modules/sr/service";
 import { repCustomers } from "@/server/modules/sr/assignments";
 import { scopeOf } from "@/server/modules/sr/scope";
+import { repBalance, repStatement, type RepAccountKey } from "@/server/modules/sr/ledger";
+import { prisma } from "@/server/db";
+import { DateRange, FilterSelect } from "@/components/ui/filters";
+import { formatBDT } from "@/lib/money";
 import { AppError } from "@/server/errors";
 import { AccessDenied, PageHeader } from "@/components/ui/page";
 import { Card, CardBody, CardHeader } from "@/components/ui/card";
@@ -16,16 +20,29 @@ import { LinkUserDialog } from "./link-user";
 
 export const metadata = { title: "SR / DSR" };
 
-/** SR/DSR profile (M1): area, supervisor, self-service login, assigned customers and (an SR) its DSRs. */
-export default async function RepPage({ params }: { params: Promise<{ id: string }> }) {
+const SOURCE_TEXT: Record<string, string> = {
+  SR_COLLECTION: "Field collection", SR_DEPOSIT: "Deposit", SR_WRITE_OFF: "Shortage write-off", COMMISSION_OFFSET: "Commission offset", REVERSAL: "Reversal",
+};
+
+/**
+ * SR/DSR profile (M1): area, supervisor, self-service login, cash held and commission owed (from journal lines),
+ * the rep statement, assigned customers and (an SR) its DSRs.
+ */
+export default async function RepPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<Record<string, string | undefined>> }) {
   const { auth, allowed } = await pageAccess("sr", "VIEW", { selfService: true });
   if (!allowed) return <AccessDenied />;
   const { id } = await params;
+  const sp = await searchParams;
   const scope = scopeOf(auth);
+  const account: RepAccountKey = sp.account === "COMMISSION_PAYABLE" ? "COMMISSION_PAYABLE" : "SR_RECEIVABLE";
+  const iso = (x: string | undefined) => (x && /^\d{4}-\d{2}-\d{2}$/.test(x) ? x : undefined);
   const r = await getRep(id, scope).catch((e) => { if (e instanceof AppError && e.code === "NOT_FOUND") notFound(); throw e; });
-  const [customers, team] = await Promise.all([
+  const [customers, team, held, owed, statement] = await Promise.all([
     repCustomers(id),
     r.type === "SR" && !scope ? listReps({ page: 1, pageSize: 200, dir: "asc", supervisorId: id }) : Promise.resolve({ rows: [], total: 0 }),
+    repBalance(prisma, id, "SR_RECEIVABLE"),
+    repBalance(prisma, id, "COMMISSION_PAYABLE"),
+    repStatement(id, account, { from: iso(sp.from), to: iso(sp.to) }, scope),
   ]);
   const canEdit = can(auth, "sr", "EDIT") && !scope;
   return (
@@ -43,6 +60,35 @@ export default async function RepPage({ params }: { params: Promise<{ id: string
         <Card><CardBody><p className="text-xs uppercase text-zinc-500">Assigned customers</p><p className="mt-1 text-2xl font-semibold text-zinc-900">{r.customers}</p></CardBody></Card>
         <Card><CardBody><p className="text-xs uppercase text-zinc-500">Self-service login</p><p className="mt-1 text-lg font-semibold text-zinc-900">{r.user ? r.user.username : "Not linked"}</p>{r.user && r.user.status !== "ACTIVE" && <p className="text-xs text-amber-700">account {r.user.status.toLowerCase()}</p>}</CardBody></Card>
       </div>
+      <div className="mb-4 grid gap-4 sm:grid-cols-2">
+        <Card><CardBody><p className="text-xs uppercase text-zinc-500">Field cash held (SR / DSR Receivable)</p><p className="mt-1 text-2xl font-semibold text-zinc-900">{formatBDT(held.toString())}</p><p className="text-xs text-zinc-500">Posted field collections not yet deposited, written off or offset.</p></CardBody></Card>
+        <Card><CardBody><p className="text-xs uppercase text-zinc-500">Commission owed (Commission Payable)</p><p className="mt-1 text-2xl font-semibold text-zinc-900">{formatBDT(owed.toString())}</p></CardBody></Card>
+      </div>
+      <Card className="mb-4">
+        <CardHeader title="Rep statement" action={<span className="text-xs text-zinc-500">Opening {formatBDT(statement.opening)} · closing {formatBDT(statement.closing)}</span>} />
+        <div className="flex flex-wrap items-center gap-2 border-b border-zinc-100 p-3">
+          <FilterSelect name="account" label="Account" options={[{ value: "SR_RECEIVABLE", label: "SR / DSR Receivable (default)" }, { value: "COMMISSION_PAYABLE", label: "Commission Payable" }]} />
+          <DateRange />
+        </div>
+        <Table>
+          <THead><tr><Th>Date</Th><Th>Journal</Th><Th>Type</Th><Th>Narration</Th><Th align="right">Debit</Th><Th align="right">Credit</Th><Th align="right">Balance</Th></tr></THead>
+          <TBody>
+            {statement.lines.length === 0 && <EmptyRow colSpan={7}>No entries in this period.</EmptyRow>}
+            {statement.lines.map((l, i) => (
+              <tr key={`${l.entryNo}-${i}`}>
+                <Td className="text-xs">{formatDate(l.date)}</Td>
+                <Td className="font-mono text-xs">{l.entryNo}</Td>
+                <Td className="text-xs">{SOURCE_TEXT[l.source] ?? l.source.toLowerCase().replace(/_/g, " ")}</Td>
+                <Td className="max-w-md text-sm">{l.narration}</Td>
+                <Td align="right">{Number(l.debit) ? formatBDT(l.debit) : ""}</Td>
+                <Td align="right">{Number(l.credit) ? formatBDT(l.credit) : ""}</Td>
+                <Td align="right">{formatBDT(l.balance)}</Td>
+              </tr>
+            ))}
+          </TBody>
+        </Table>
+        {statement.truncated && <p className="p-3 text-xs text-amber-700">Only the first 2,000 lines are shown. Narrow the dates to see the rest.</p>}
+      </Card>
       <Card className="mb-4">
         <CardHeader title="Assigned customers" />
         <Table>
