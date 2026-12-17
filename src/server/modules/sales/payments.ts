@@ -60,7 +60,7 @@ export async function createSalesPayment(tx: Tx, actor: AuthContext, a: SalesPay
     },
   });
 
-  const allocations = await allocatePayment(tx, paymentId, a.customerId, amount, a.atSaleId ? [a.atSaleId] : (a.preferSaleIds ?? []), !!a.atSaleId || !!a.onlyPreferred);
+  const allocations = await allocatePayment(tx, paymentId, a.customerId, amount, a.atSaleId ? [a.atSaleId] : (a.preferSaleIds ?? []), !!a.atSaleId || !!a.onlyPreferred, a.date);
   const allocated = allocations.reduce((s, x) => s.plus(x.amount), new D(0));
   await audit(tx, {
     userId: actor.user.id, action: a.atSaleId ? "PAYMENT_AT_SALE" : "CREATE", entity: "SalesPayment", entityId: paymentId,
@@ -70,8 +70,12 @@ export async function createSalesPayment(tx: Tx, actor: AuthContext, a: SalesPay
   return { id: paymentId, receiptNo, allocated: moneyStr(allocated), credit: moneyStr(amount.minus(allocated)) };
 }
 
-/** Allocate up to `amount` of a payment to the customer's open invoices (preferred first, then oldest). */
-export async function allocatePayment(tx: Tx, paymentId: string, customerId: string, amount: Dec, prefer: string[], onlyPreferred: boolean) {
+/**
+ * Allocate up to `amount` of a payment to the customer's open invoices (preferred first, then oldest).
+ * `allocatedOn` (Phase 5 G8) is the day the allocation is made: the collection's date when allocated with it, the day
+ * of applying for a later allocation of customer credit. Commission counts an allocation in that month (M3).
+ */
+export async function allocatePayment(tx: Tx, paymentId: string, customerId: string, amount: Dec, prefer: string[], onlyPreferred: boolean, allocatedOn: string) {
   const dues = (await saleDues(tx, { customerId, onlyOpen: true })).map((d) => ({ ...d, dueDec: dec(d.due) }));
   const chosen = prefer.map((id) => dues.find((d) => d.id === id)).filter((d): d is (typeof dues)[number] => !!d);
   const ordered = onlyPreferred ? chosen : [...chosen, ...dues.filter((d) => !prefer.includes(d.id))];
@@ -83,7 +87,7 @@ export async function allocatePayment(tx: Tx, paymentId: string, customerId: str
     if (existing.has(d.id)) continue; // one allocation row per payment and invoice
     const take = D.min(left, d.dueDec);
     if (take.lte(0)) continue;
-    await tx.salesPaymentAllocation.create({ data: { paymentId, saleId: d.id, amount: moneyStr(take) } });
+    await tx.salesPaymentAllocation.create({ data: { paymentId, saleId: d.id, amount: moneyStr(take), allocatedOn: isoToDbDate(allocatedOn) } });
     out.push({ saleId: d.id, amount: take });
     left = left.minus(take);
   }

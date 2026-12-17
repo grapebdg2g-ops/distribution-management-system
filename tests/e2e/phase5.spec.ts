@@ -214,4 +214,82 @@ test.describe.serial("Phase 5 SR management", () => {
     await expect(done).toContainText("posted");
     await expect(done).toContainText("Notes were exchanged at the bank");
   });
+  test("Step 4: commission rules, a statement calculated after the month ends, submitted and approved by another user", async ({ page }) => {
+    // Rules are managed with sr:EDIT (the Accountant has none).
+    await signIn(page, SALMA);
+    await page.goto("/sr/commission/rules");
+    await expect(page.getByRole("button", { name: "Add rule" })).toHaveCount(0);
+
+    await signIn(page, ADMIN);
+    await page.goto("/sr");
+    await page.getByRole("link", { name: "Commission", exact: true }).first().click();
+    await expect(page).toHaveURL(/\/sr\/commission$/);
+    await page.getByRole("link", { name: "Rules", exact: true }).click();
+    for (const [rate, ok] of [["1.5", true], ["2", false]] as const) {
+      await page.getByRole("button", { name: "Add rule" }).click();
+      const dlg = page.getByRole("dialog", { name: "Add commission rule" });
+      await dlg.getByLabel("Applies to").selectOption("type");
+      await dlg.getByLabel("Rep type").selectOption("SR");
+      await dlg.getByLabel("Rate (%)").fill(rate);
+      await dlg.getByRole("button", { name: "Save rule" }).click();
+      if (ok) await expect(dlg).toBeHidden();
+      else { await expect(dlg.getByText(/covers part of this period/).first()).toBeVisible(); await dlg.getByRole("button", { name: "Cancel" }).click(); }
+    }
+    const ruleRow = page.getByRole("row", { name: /SR default.*1\.5%/ });
+    await expect(ruleRow).toContainText("not used");
+
+    // A month that has not ended is refused; the last ended month is calculated.
+    await signIn(page, SALMA);
+    await page.goto("/sr/commission");
+    await page.getByRole("button", { name: "Calculate statement" }).click();
+    const calc = page.getByRole("dialog", { name: "Calculate commission statement" });
+    await pick(calc.getByLabel("SR / DSR"), /^Nasir Uddin/);
+    const thisMonth = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Dhaka", year: "numeric", month: "2-digit" }).format(new Date()).slice(0, 7);
+    await calc.getByLabel("Month").fill(thisMonth);
+    await calc.getByRole("button", { name: "Calculate" }).click();
+    await expect(calc.getByText(/only after the month has ended/).first()).toBeVisible();
+    const [y, m] = thisMonth.split("-").map(Number);
+    const last = m === 1 ? `${y - 1}-12` : `${y}-${String(m - 1).padStart(2, "0")}`;
+    await calc.getByLabel("Month").fill(last);
+    await calc.getByRole("button", { name: "Calculate" }).click();
+    await expect(page).toHaveURL(/\/sr\/commission\/[^/]+$/);
+    await expect(page.getByText("draft", { exact: true })).toBeVisible();
+    await page.getByRole("button", { name: "Submit for approval" }).click();
+    await page.getByRole("dialog", { name: "Submit for approval" }).getByRole("button", { name: "Submit for approval" }).click();
+    await expect(page.getByText("submitted", { exact: true })).toBeVisible();
+    await expect(page.getByText(/Waiting for approval/)).toBeVisible();
+
+    // The submitter cannot approve it; another user with both approval rights does, which posts it.
+    await page.goto("/sr/approvals");
+    const req = page.getByRole("row", { name: /Commission statement.*Nasir Uddin/ });
+    await expect(req.getByRole("button", { name: "Approve" })).toHaveCount(0);
+    await expect(req).toContainText("Your request: another user must decide");
+
+    await signIn(page, ADMIN);
+    await page.goto("/sr/approvals");
+    await page.getByRole("row", { name: /Commission statement.*Nasir Uddin/ }).getByRole("button", { name: "Approve" }).click();
+    await page.getByRole("dialog").getByRole("button", { name: "Approve" }).click();
+    await expect(page.getByRole("dialog")).toBeHidden();
+    await page.goto("/sr/commission");
+    const st = page.getByRole("row", { name: /Nasir Uddin/ });
+    await expect(st).toContainText("posted");
+    await st.getByRole("link").first().click();
+    await expect(page.getByText("Salma", { exact: false }).first()).toBeVisible();
+    await expect(page.getByRole("button", { name: "Recalculate" })).toHaveCount(0);
+    await page.getByRole("link", { name: "All statements" }).click();
+    await page.getByRole("link", { name: "Payments", exact: true }).click();
+    await expect(page.getByRole("button", { name: "Pay commission" })).toBeVisible();
+  });
+
+  test("Step 4: the SR sees its own commission statements, never the rules", async ({ page }) => {
+    await signIn(page, NASIR);
+    await page.goto("/sr/commission");
+    await expect(page.getByRole("button", { name: "Calculate statement" })).toHaveCount(0);
+    await expect(page.getByRole("row", { name: /Nasir Uddin/ })).toHaveCount(1);
+    await expect(page.getByRole("link", { name: "Rules", exact: true })).toHaveCount(0);
+    await page.goto("/sr/commission/rules");
+    await expect(page.getByRole("heading", { name: "Access denied" })).toBeVisible();
+    await page.goto("/sr/commission/payments");
+    await expect(page.getByRole("button", { name: "Pay commission" })).toHaveCount(0);
+  });
 });

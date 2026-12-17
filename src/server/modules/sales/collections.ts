@@ -11,7 +11,7 @@ import { activeRepId } from "../sr/assignments";
 import { docScope, type RepScope } from "../sr/scope";
 import { assertNotFuture } from "../purchases/service";
 import { D, dec, money, moneyStr } from "@/lib/money";
-import { dbDateToISO, isoToDbDate } from "@/lib/dates";
+import { dbDateToISO, isoToDbDate, todayISO } from "@/lib/dates";
 import { allocateCreditSchema, collectionReverseSchema, collectionSchema } from "@/lib/validation/sales";
 import { allocatePayment, createSalesPayment } from "./payments";
 import { refreshPaymentStatus, saleDues } from "./dues";
@@ -85,7 +85,7 @@ export async function allocateCustomerCredit(actor: AuthContext, customerId: str
     if (!credits.length) throw rule("This customer has no unallocated collection to apply");
     const out: { receiptNo: string; saleId: string; amount: string }[] = [];
     for (const p of credits) {
-      const done = await allocatePayment(tx, p.id, customerId, dec(p.left), v.saleIds, false);
+      const done = await allocatePayment(tx, p.id, customerId, dec(p.left), v.saleIds, false, todayISO()); // G8: applied today
       out.push(...done.map((d) => ({ receiptNo: p.receiptNo, saleId: d.saleId, amount: moneyStr(d.amount) })));
     }
     if (!out.length) throw rule("This customer has no open invoice to apply the credit to");

@@ -12,6 +12,7 @@ import { decideClose, decideUnlock } from "../accounting/period";
 import { decideFieldCollectionReversal, FIELD_COLLECTION_ENTITY } from "../sr/field-collections";
 import { decideDepositReversal, DEPOSIT_ENTITY } from "../sr/deposits";
 import { ADJUSTMENT_ENTITIES, decideAdjustment as decideSrAdjustment, decideAdjustmentReversal } from "../sr/adjustments";
+import { COMMISSION_STATEMENT_ENTITY, decideStatement } from "../sr/commission";
 
 type Meta = { ip?: string | null; requestId?: string | null };
 
@@ -36,5 +37,7 @@ export async function decide(actor: AuthContext, id: string, decision: "APPROVED
   if (r.type === "SR_DEPOSIT_REVERSAL" && r.entity === DEPOSIT_ENTITY) return decideDepositReversal(actor, id, decision, note, meta);
   if ((r.type === "SR_WRITE_OFF_REVERSAL" || r.type === "COMMISSION_OFFSET_REVERSAL") && ADJUSTMENT_ENTITIES[r.entity]) return decideAdjustmentReversal(actor, id, decision, note, meta);
   if ((r.type === "SR_SHORTAGE_WRITE_OFF" || r.type === "COMMISSION_OFFSET") && ADJUSTMENT_ENTITIES[r.entity]) return decideSrAdjustment(actor, id, decision, note, meta);
+  // Phase 5 Step 4: a commission statement posts (or returns to draft) in the approval's transaction.
+  if (r.type === "COMMISSION_STATEMENT" && r.entity === COMMISSION_STATEMENT_ENTITY) return decideStatement(actor, id, decision, note, meta);
   return decideApproval(actor, id, decision, note ?? undefined, meta);
 }

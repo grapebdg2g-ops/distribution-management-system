@@ -80,7 +80,7 @@ export function toAppError(err: unknown): AppError {
   if (msg.includes("DMS_IMMUTABLE")) return new AppError("CONFLICT", "Posted records cannot be changed or deleted. Use a reversal.");
   // Phase 3 sales rules (walk-in, below-cost, returns...) and Phase 4 accounting rules carry user-facing text:
   // show it. Other DMS_ errors (integrity alarms, whose text names internal ids) stay INTERNAL, so they are logged.
-  const dbRule = /DMS_(?:SALE_INVALID|WALKIN|BELOW_COST|CREDIT_OVERRIDE|RETURN_INVALID|RETURN_EXCEEDS|ALLOCATION_INVALID|ACCOUNT_RESTRICTED|ACCOUNT_PROTECTED|ACCOUNT_INVALID|CATEGORY_INVALID|APPROVAL_REQUIRED|ADMIN_ONLY|FY_CLOSED_FINAL|FY_PROTECTED|ROLE_PROTECTED|LOCK_BLOCKED|CLOSE_INCOMPLETE|SR_INVALID|FORBIDDEN): ([^\n"]+)/.exec(msg);
+  const dbRule = /DMS_(?:SALE_INVALID|WALKIN|BELOW_COST|CREDIT_OVERRIDE|RETURN_INVALID|RETURN_EXCEEDS|ALLOCATION_INVALID|ACCOUNT_RESTRICTED|ACCOUNT_PROTECTED|ACCOUNT_INVALID|CATEGORY_INVALID|APPROVAL_REQUIRED|ADMIN_ONLY|FY_CLOSED_FINAL|FY_PROTECTED|ROLE_PROTECTED|LOCK_BLOCKED|CLOSE_INCOMPLETE|SR_INVALID|COMMISSION_ORDER|COMMISSION_STALE|COMMISSION_USED_PERIOD|COMMISSION_OVERLAP|FORBIDDEN): ([^\n"]+)/.exec(msg);
   if (dbRule) {
     const text = dbRule[1].trim().replace(/^./, (c) => c.toUpperCase());
     if (/DMS_(?:ADMIN_ONLY|ROLE_PROTECTED|FORBIDDEN)/.test(msg)) return new AppError("FORBIDDEN", text);

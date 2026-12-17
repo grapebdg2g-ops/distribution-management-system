@@ -1053,11 +1053,13 @@ model Sale {
   createdAt           DateTime             @default(now())
   updatedAt           DateTime             @updatedAt
 
-  paymentAtSale SalesPayment?            @relation("PaymentAtSale")
-  items         SaleItem[]
-  returns       SalesReturn[]
-  allocations   SalesPaymentAllocation[]
-  commissions   Commission[]
+  paymentAtSale    SalesPayment?              @relation("PaymentAtSale")
+  items            SaleItem[]
+  returns          SalesReturn[]
+  allocations      SalesPaymentAllocation[]
+  commissions      Commission[]
+  commissionLines  CommissionStatementLine[]
+  commissionEvents CommissionStatementEvent[]
 
   @@index([date, channel])
   @@index([customerId, date])
@@ -1109,19 +1111,21 @@ model SalesPayment {
   createdById      String
   createdAt        DateTime             @default(now())
 
-  allocations     SalesPaymentAllocation[]
-  fieldCollection FieldCollection?
+  allocations      SalesPaymentAllocation[]
+  fieldCollection  FieldCollection?
+  commissionEvents CommissionStatementEvent[]
 
   @@index([customerId, date])
   @@map("sales_payments")
 }
 
 model SalesPaymentAllocation {
-  paymentId String
-  saleId    String
-  payment   SalesPayment @relation(fields: [paymentId], references: [id])
-  sale      Sale         @relation(fields: [saleId], references: [id])
-  amount    Decimal      @db.Decimal(18, 2)
+  paymentId   String
+  saleId      String
+  payment     SalesPayment @relation(fields: [paymentId], references: [id])
+  sale        Sale         @relation(fields: [saleId], references: [id])
+  amount      Decimal      @db.Decimal(18, 2)
+  allocatedOn DateTime?    @db.Date // Phase 5 G8: the day it was allocated; null (older rows) = the collection's date
 
   @@id([paymentId, saleId])
   @@map("sales_payment_allocations")
@@ -1149,7 +1153,8 @@ model SalesReturn {
   createdById     String
   createdAt       DateTime      @default(now())
 
-  items SalesReturnItem[]
+  items            SalesReturnItem[]
+  commissionEvents CommissionStatementEvent[]
 
   @@map("sales_returns")
 }
@@ -1209,12 +1214,13 @@ model MoneyAccount {
   isActive      Boolean          @default(true)
   createdAt     DateTime         @default(now())
 
-  purchasePayments PurchasePayment[]
-  purchaseCosts    PurchaseCost[]
-  salesPayments    SalesPayment[]
-  srDeposits       SrDeposit[]
-  expenses         Expense[]
-  incomes          Income[]
+  purchasePayments   PurchasePayment[]
+  purchaseCosts      PurchaseCost[]
+  salesPayments      SalesPayment[]
+  srDeposits         SrDeposit[]
+  commissionPayments CommissionPayment[]
+  expenses           Expense[]
+  incomes            Income[]
 
   @@map("accounts")
 }
@@ -1258,6 +1264,8 @@ model JournalEntry {
   srWriteOff              SrWriteOff?
   commissionOffset        CommissionOffset?
   srAdjustmentReversal    SrAdjustmentReversal? @relation("SrAdjustmentReversalEntry")
+  commissionStatement     CommissionStatement?  @relation("CommissionStatementEntry")
+  commissionPayment       CommissionPayment?    @relation("CommissionPaymentEntry")
 
   // one live posting per document: partial UNIQUE index in raw SQL (DATABASE.md §6)
   @@index([source, sourceId])
@@ -1448,20 +1456,22 @@ model SalesRepresentative {
   status       RecordStatus          @default(ACTIVE)
   createdAt    DateTime              @default(now())
 
-  customers           RepCustomerAssignment[]
-  assignments         CustomerRepAssignment[]
-  orders              SalesOrder[]
-  sales               Sale[]
-  collections         SalesPayment[]
-  fieldCollections    FieldCollection[]
-  deposits            SrDeposit[]
-  writeOffs           SrWriteOff[]
-  commissionOffsets   CommissionOffset[]
-  adjustmentReversals SrAdjustmentReversal[]
-  targets             SalesTarget[]
-  commissionRules     CommissionRule[]
-  commissions         Commission[]
-  journalLines        JournalLine[]
+  customers            RepCustomerAssignment[]
+  assignments          CustomerRepAssignment[]
+  orders               SalesOrder[]
+  sales                Sale[]
+  collections          SalesPayment[]
+  fieldCollections     FieldCollection[]
+  deposits             SrDeposit[]
+  writeOffs            SrWriteOff[]
+  commissionOffsets    CommissionOffset[]
+  adjustmentReversals  SrAdjustmentReversal[]
+  targets              SalesTarget[]
+  commissionRules      CommissionRule[]
+  commissions          Commission[]
+  commissionStatements CommissionStatement[]
+  commissionPayments   CommissionPayment[]
+  journalLines         JournalLine[]
 
   @@index([areaId])
   @@map("sales_representatives")
@@ -1690,8 +1700,121 @@ model CommissionRule {
   rate          Decimal              @db.Decimal(18, 4) // percent, e.g. 1.5000 = 1.5 %
   effectiveFrom DateTime             @db.Date
   effectiveTo   DateTime?            @db.Date
+  // Phase 5 Step 4 (G6): managed with sr:EDIT; used rules are never changed, only ended; never deleted.
+  note          String?
+  createdById   String?
+  createdAt     DateTime             @default(now())
+  updatedAt     DateTime?
 
+  lines CommissionStatementLine[]
+
+  @@index([repId])
+  @@index([repType])
   @@map("commission_rules")
+}
+
+enum CommissionStatementStatus {
+  DRAFT
+  SUBMITTED
+  POSTED
+}
+
+/// Phase 5 Step 4 (M3, §19 G1–G9): one statement per SR/DSR and month, calculated after the month has ended, in
+/// month order. Posted only when another user holding sr:APPROVE and accounting:APPROVE approves it (P5-Q8, B3):
+/// Dr 6800 Commission Expense / Cr 2300 Commission Payable (rep), dated the month's last day. Never changed once
+/// posted; later changes appear as prior-period lines of the next statement. Never deleted.
+model CommissionStatement {
+  id             String                    @id @default(cuid())
+  statementNo    String                    @unique
+  repId          String
+  rep            SalesRepresentative       @relation(fields: [repId], references: [id], onDelete: Restrict)
+  month          DateTime                  @db.Date // first day of the month
+  periodEnd      DateTime                  @db.Date // last day of the month (journal date)
+  status         CommissionStatementStatus @default(DRAFT)
+  base           Decimal                   @default(0) @db.Decimal(18, 2)
+  amount         Decimal                   @default(0) @db.Decimal(18, 2)
+  createdById    String
+  createdAt      DateTime                  @default(now())
+  calculatedById String
+  calculatedAt   DateTime                  @default(now())
+  submittedById  String?
+  submittedAt    DateTime?
+  approvalId     String?                   @unique
+  decidedById    String?
+  decidedAt      DateTime?
+  journalEntryId String?                   @unique
+  journalEntry   JournalEntry?             @relation("CommissionStatementEntry", fields: [journalEntryId], references: [id], onDelete: Restrict)
+
+  lines  CommissionStatementLine[]
+  events CommissionStatementEvent[]
+
+  @@unique([repId, month])
+  @@map("commission_statements")
+}
+
+/// One line per invoice and date: the change of the invoice's commissionable collected value on that date that
+/// no earlier posted statement counted (G1, G2), at the rule in force on that date (G3), rounded half up (G9).
+model CommissionStatementLine {
+  id          String              @id @default(cuid())
+  statementId String
+  statement   CommissionStatement @relation(fields: [statementId], references: [id], onDelete: Restrict)
+  saleId      String
+  sale        Sale                @relation(fields: [saleId], references: [id], onDelete: Restrict)
+  date        DateTime            @db.Date
+  priorPeriod Boolean // dated before the statement's month (clawback / late change)
+  base        Decimal             @db.Decimal(18, 2)
+  ruleId      String
+  rule        CommissionRule      @relation(fields: [ruleId], references: [id], onDelete: Restrict)
+  rate        Decimal             @db.Decimal(18, 4)
+  amount      Decimal             @db.Decimal(18, 2)
+
+  @@unique([statementId, saleId, date])
+  @@index([saleId])
+  @@index([ruleId])
+  @@map("commission_statement_lines")
+}
+
+/// The allocation, allocation-reversal and return events a statement counted; each event is counted once.
+model CommissionStatementEvent {
+  id          String              @id @default(cuid())
+  statementId String
+  statement   CommissionStatement @relation(fields: [statementId], references: [id], onDelete: Restrict)
+  eventKey    String              @unique
+  kind        String // ALLOCATION | ALLOCATION_REVERSAL | RETURN
+  saleId      String
+  sale        Sale                @relation(fields: [saleId], references: [id], onDelete: Restrict)
+  date        DateTime            @db.Date
+  paymentId   String?
+  payment     SalesPayment?       @relation(fields: [paymentId], references: [id], onDelete: Restrict)
+  returnId    String?
+  salesReturn SalesReturn?        @relation(fields: [returnId], references: [id], onDelete: Restrict)
+  amount      Decimal             @db.Decimal(18, 2)
+
+  @@index([statementId])
+  @@index([saleId])
+  @@map("commission_statement_events")
+}
+
+/// Commission paid to an SR/DSR (G7): Dr 2300 Commission Payable (rep) / Cr money account. sr:POST; never above the
+/// rep's Commission Payable; never changed or deleted.
+model CommissionPayment {
+  id             String              @id @default(cuid())
+  paymentNo      String              @unique
+  date           DateTime            @db.Date
+  repId          String
+  rep            SalesRepresentative @relation(fields: [repId], references: [id], onDelete: Restrict)
+  moneyAccountId String
+  moneyAccount   MoneyAccount        @relation(fields: [moneyAccountId], references: [id], onDelete: Restrict)
+  amount         Decimal             @db.Decimal(18, 2)
+  reference      String?
+  note           String?
+  createdById    String
+  createdAt      DateTime            @default(now())
+  journalEntryId String              @unique
+  journalEntry   JournalEntry        @relation("CommissionPaymentEntry", fields: [journalEntryId], references: [id], onDelete: Restrict)
+
+  @@index([repId, date])
+  @@map("commission_payments")
 }
 
 /// Period commission statement. For NET_COLLECTED_SALES:

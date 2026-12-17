@@ -13,6 +13,8 @@ import { createSale, postSale } from "@/server/modules/sales/service";
 import { createFieldCollection, postFieldCollection } from "@/server/modules/sr/field-collections";
 import { createDeposit } from "@/server/modules/sr/deposits";
 import { requestAdjustment, reverseAdjustment, type AdjustmentKind } from "@/server/modules/sr/adjustments";
+import { calculateStatement, createRule, submitStatement } from "@/server/modules/sr/commission";
+import { createCollection } from "@/server/modules/sales/collections";
 import { repBalance } from "@/server/modules/sr/ledger";
 import { decide } from "@/server/modules/approvals/decide";
 import { lockPeriod } from "@/server/modules/accounting/period";
@@ -292,8 +294,17 @@ describe("database guards (direct SQL) and the closed raw-reversal gap (§18.3 p
 describe("db:verify (R1 checks)", () => {
   it("passes on reversals written by the services and names a forged state", async () => {
     await setThreshold("50");
+    // Commission earned through a real posted statement (Step 4): db:verify reconciles Commission Payable with its
+    // documents, so a plain test journal would be reported there.
+    await createRule(admin, { repType: "SR", rate: "2", effectiveFrom: "2026-07-01" }, meta);
+    const inv = await createSale(admin, { date: "2026-11-25", customerId: rahim.id, channel: "WHOLESALE", items: [{ productId: soap.id, qty: "60" }] }, meta);
+    await postSale(admin, inv.id, {}, meta);
+    await createCollection(admin, { date: "2026-11-26", customerId: rahim.id, moneyAccountId: cashId, amount: "5400", saleIds: [inv.id], onlyChosen: true }, meta);
+    const st = await calculateStatement(requester.auth, { repId: kamal.id, month: "2026-11" }, meta);
+    const sub = await submitStatement(requester.auth, st.id, meta);
+    await decide(checker.auth, sub.approvalId, "APPROVED", null, meta);
+    expect(await owed()).toBe("108.00");
     await fieldCash("2");
-    await earnCommission("100");
     const w = await posted("writeOff", "30");
     await reverseAdjustment(third.auth, "writeOff", w.id, { reason: "Cash was found" }, meta);
     const o = await posted("offset", "60");

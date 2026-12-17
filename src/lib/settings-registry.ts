@@ -197,6 +197,8 @@ export const DOC_TYPES = {
   COMMISSION_OFFSET: { label: "Commission offset", prefix: "COF" },
   SR_WRITE_OFF_REVERSAL: { label: "SR/DSR shortage write-off reversal", prefix: "SWR" },
   COMMISSION_OFFSET_REVERSAL: { label: "Commission offset reversal", prefix: "COR" },
+  COMMISSION_STATEMENT: { label: "Commission statement", prefix: "CMS" },
+  COMMISSION_PAYMENT: { label: "Commission payment", prefix: "CMP" },
 } as const;
 export type DocType = keyof typeof DOC_TYPES;
 

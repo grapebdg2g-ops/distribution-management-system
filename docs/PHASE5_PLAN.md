@@ -116,6 +116,7 @@
 | Final | 17-12-2026 | Finalised from Draft rev. 7 without changing any decision: O1 recorded as **CONFIRMED — NO CHANGE REQUIRED** (owner, 17-12-2026); all wording suggesting a pending owner decision removed; title set to "Phase 5 Final Plan — Awaiting Separate Implementation Authorization"; full consistency review |
 | Final, corr. 1 | 17-12-2026 | Two technical consistency corrections, no decision changed: (1) `db:verify` check 5 now fully reconciles field-collection reversals with SR deposit reversals (direct: both permissions, reverser ≠ original poster; above threshold: approved request, requester ≠ approver, approver holds both permissions; O1 preserved), check 2 points to it; (2) P5-Q20 parameter-logging verification explicitly covers both `log_parameter_max_length` and `log_parameter_max_length_on_error` (§6, §9, §10, §11, §13, §16) |
 | Final, corr. 1 + S1 | 17-12-2026 | Owner decision S1 recorded at the Step 1 review (salary accounts, option B: 2400 unchanged, new 2410 for salary documents, 6100 system account; implemented in Step 6). No other decision changed |
+| Final, corr. 1 + S1 + R1 + §18 + §19 approved, Step 4 built | 17-12-2026 | Step 4 implemented as approved; as-built notes and implementation interpretations recorded in §19.1 for the owner's review. No decision changed |
 | Final, corr. 1 + S1 + R1 + §18 + §19 approved | 17-12-2026 | G1–G9 approved as recommended with the owner's clarifications (§19); M3 aligned; no implementation conflict; no earlier decision changed |
 | Final, corr. 1 + S1 + R1 + §18 + §19 | 17-12-2026 | Step 4 authorized (owner, on `88acf80`); implementation points G1–G9 awaiting the owner (§19). No decision changed |
 | Final, corr. 1 + S1 + R1 + §18 | 17-12-2026 | §18.3 points 1–5 approved as proposed (owner); Step 3R authorized and implemented; Phase 2–3 raw-reversal gap added to the Phase 6 open items (§9.2). No other decision changed |
@@ -527,3 +528,20 @@ Notation for one posted invoice: **N** = its net goods value (subtotal − invoi
 **Database impact:** forward-only migrations after `20261220000500` — rule constraints (no overlap per rep / per type default, rate ≥ 0, used rules not edited); statements (one per rep and month, posted immutable, maker ≠ checker); statement lines and the collection / return / reversal events each statement counted (each event counted by at most one posted statement), so `db:verify` can recompute every posted statement exactly; commission payments; the allocation date of G8. Existing migrations, rows and Phase 1–4 behaviour unchanged. The §4.1 worked example gives the stated figures under every option.
 
 **Not affected by these points:** NET_COLLECTED_SALES basis, invoice-rep attribution (B5, B6, C1), monthly statements, per-rep and default rates with no overlap, immutable posted statements, clawback in the next statement, independent approval (P5-Q8, B3), the 1250 / 2300 restrictions (D10) and the Step 3 / 3R offset workflows.
+
+### 19.1 Step 4 as built (17-12-2026) — for the owner's review
+
+Implemented exactly as §19 G1–G9 and M3; migration `20261220000600_phase5_commission` (docs/DATABASE.md §12). Points where the approved text left a detail open, decided only as far as needed to implement it and reported for review (no business rule changed):
+
+1. **Negative and zero statements.** A month whose clawbacks exceed new commission gives a negative statement; it posts the mirror journal (Dr 2300 (rep) / Cr 6800), which may leave the rep's Commission Payable below zero (the rep owes it; later commission nets it). Payments and commission offsets still require a positive balance. A zero statement posts with no journal.
+2. **Rule added after a statement.** A rep's own rule may not be added over dates that a submitted or posted statement of that rep already calculated with another rule (otherwise "the rule in force on each date" would change after approval). A draft calculated before a rule change is refused at submission until it is recalculated.
+3. **"Used" rule.** A rule counts as used once any statement line refers to it (a draft included), so it is then only ended.
+4. **Collections allocated later.** An allocation made by a back-dated collection carries the collection's date; a later allocation of customer credit carries the day it is applied (G8).
+5. **Rep type change.** Default-rule resolution follows the rep's current type; a type change after statements were posted does not change any posted line (rule and rate are stored on each line).
+6. **Truncate protection.** `dms_no_truncate` is added now on the five commission tables (the Step 3 tables still await the plan's "Last" migration).
+7. **Legacy table.** The Phase 1 `commissions` table stays unused and unchanged.
+8. **Target freeze** after a posted statement belongs to the Targets step and is not built here.
+9. **`db:verify` fixture.** The new reconciliation reports any 2300 line outside the commission documents; the Step 3R `db:verify` test therefore earns its commission through a real posted statement instead of a plain test journal (the test is not weakened).
+10. **Step numbering.** The owner's authorization names Step 5 "Employee and Salary" and Step 6 "Remaining Phase 5 scope"; §15 numbers Targets as Step 5 and Staff / salary as Step 6. Nothing in Step 4 depends on it; the owner's numbering will be followed once confirmed.
+
+Open items: reversal of a posted commission payment (G7, not in the plan); the Phase 2–3 raw-reversal gap (Phase 6, unchanged).
