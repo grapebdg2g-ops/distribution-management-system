@@ -329,3 +329,76 @@ describe("API: request then reverse", () => {
     expect((list.json.data as { rows: { reversal: unknown }[] }).rows[0].reversal).not.toBeNull();
   });
 });
+
+describe("authorization evidence in the reversal audit entry (owner approval of 17-12-2026)", () => {
+  type Evidence = { actorId: string; at: string; threshold: string; permissions: { "sr:APPROVE": boolean; "accounting:APPROVE": boolean; superAdmin: boolean } };
+  const entry = async (entityId: string, action: string) => {
+    const a = await prisma.auditLog.findFirstOrThrow({ where: { entityId, action } });
+    return { row: a, ev: (a.after as { authorization: Evidence }).authorization };
+  };
+  const near = (ev: Evidence, createdAt: Date) => expect(Math.abs(new Date(ev.at).getTime() - createdAt.getTime())).toBeLessThan(60_000);
+
+  it("direct: the reverser, the time, the threshold in force and both permissions are stored and never re-derived", async () => {
+    await setThreshold("90");
+    await fieldCash("2");
+    const w = await posted("writeOff", "90");
+    const reverser = await userWithCustomRole("SR_REVERSER", [["sr", "VIEW"], ["sr", "APPROVE"], ["accounting", "APPROVE"]]);
+    const before = Date.now();
+    const out = await reverseAdjustment(reverser.auth, "writeOff", w.id, { reason: "Cash was found in the van" }, meta);
+    expect(out.status).toBe("REVERSED");
+    const { row, ev } = await entry(w.id, "REVERSE");
+    expect(row.userId).toBe(reverser.user.id);
+    expect(ev).toEqual({
+      actorId: reverser.user.id, at: expect.any(String), threshold: "90.00",
+      permissions: { "sr:APPROVE": true, "accounting:APPROVE": true, superAdmin: false },
+    });
+    expect(new Date(ev.at).getTime()).toBeGreaterThanOrEqual(before - 1000);
+    near(ev, row.createdAt);
+    expect((row.after as { path: string }).path).toBe("direct");
+
+    // Later changes of the setting or of the role do not change the stored evidence.
+    await setThreshold("10");
+    const role = await prisma.role.findFirstOrThrow({ where: { code: "SR_REVERSER" } });
+    const acc = await prisma.permission.findFirstOrThrow({ where: { module: "accounting", action: "APPROVE" } });
+    await prisma.rolePermission.deleteMany({ where: { roleId: role.id, permissionId: acc.id } });
+    expect((await entry(w.id, "REVERSE")).ev).toEqual(ev);
+    // The audit entry itself is immutable.
+    expect(await fail(prisma.$executeRaw`UPDATE "audit_logs" SET "after" = '{}'::jsonb WHERE "id" = ${row.id}`)).toMatch(/DMS_IMMUTABLE/);
+    expect(await fail(prisma.$executeRaw`DELETE FROM "audit_logs" WHERE "id" = ${row.id}`)).toMatch(/DMS_IMMUTABLE/);
+  });
+
+  it("above the threshold: the request stores the requester's snapshot; the reversal stores the approver's", async () => {
+    await setThreshold("50");
+    await fieldCash("1");
+    await earnCommission("100");
+    const o = await posted("offset", "50.01");
+    const r = await reverseAdjustment(third.auth, "offset", o.id, { reason: "Offset entered twice" }, meta);
+    expect(r.status).toBe("PENDING_APPROVAL");
+    const req = await entry(o.id, "REVERSE_REQUESTED");
+    expect(req.row.userId).toBe(third.user.id);
+    expect(req.ev).toMatchObject({ actorId: third.user.id, threshold: "50.00", permissions: { "sr:APPROVE": true, "accounting:APPROVE": true, superAdmin: false } });
+    near(req.ev, req.row.createdAt);
+
+    // The threshold changes between request and decision: the reversal records the value in force when it is applied.
+    await setThreshold("40");
+    await decide(admin, (r as { approvalId: string }).approvalId, "APPROVED", "Checked", meta);
+    const rev = await entry(o.id, "REVERSE");
+    expect(rev.row.userId).toBe(admin.user.id);
+    expect(rev.ev).toMatchObject({ actorId: admin.user.id, threshold: "40.00", permissions: { "sr:APPROVE": true, "accounting:APPROVE": true, superAdmin: true } });
+    near(rev.ev, rev.row.createdAt);
+    expect(rev.row.after).toMatchObject({ path: "request", approvalRequestId: (r as { approvalId: string }).approvalId });
+    // The request entry is unchanged.
+    expect((await entry(o.id, "REVERSE_REQUESTED")).ev).toEqual(req.ev);
+  });
+
+  it("a rejection stores the deciding user's snapshot", async () => {
+    await setThreshold("10");
+    await fieldCash("1");
+    const w = await posted("writeOff", "40");
+    const r = await reverseAdjustment(requester.auth, "writeOff", w.id, { reason: "Cash was found" }, meta);
+    await decide(third.auth, (r as { approvalId: string }).approvalId, "REJECTED", "The write-off was right", meta);
+    const { row, ev } = await entry(w.id, "REVERSE_REJECTED");
+    expect(row.userId).toBe(third.user.id);
+    expect(ev).toMatchObject({ actorId: third.user.id, threshold: "10.00", permissions: { "sr:APPROVE": true, "accounting:APPROVE": true, superAdmin: false } });
+  });
+});

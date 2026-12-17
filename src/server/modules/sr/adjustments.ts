@@ -1,5 +1,5 @@
 import "server-only";
-import { prisma, withTx, type Tx } from "../../db";
+import { prisma, withTx, type Db, type Tx } from "../../db";
 import { AppError, forbidden, notFound, rule } from "../../errors";
 import { audit } from "../../audit";
 import { parseInput } from "../../validate";
@@ -204,12 +204,32 @@ export async function reverseAdjustment(actor: AuthContext, kind: AdjustmentKind
         reason: `Reverse ${c.label.toLowerCase()} ${d.no} (${formatBDT(moneyStr(amount))}): ${v.reason}`,
         payload: { reason: v.reason, amount: moneyStr(amount), docNo: d.no },
       }, meta);
-      await audit(prisma, { userId: actor.user.id, action: "REVERSE_REQUESTED", entity: c.entity, entityId: id, after: { no: d.no, reason: v.reason, approvalId: r.id, threshold: moneyStr(threshold) }, ...meta });
+      await audit(prisma, { userId: actor.user.id, action: "REVERSE_REQUESTED", entity: c.entity, entityId: id, after: { no: d.no, reason: v.reason, approvalId: r.id, threshold: moneyStr(threshold), authorization: await authorizationEvidence(prisma, actor.user.id) }, ...meta });
       return { status: "PENDING_APPROVAL" as const, id, approvalId: r.id, threshold: moneyStr(threshold) };
     }
     if (d.decidedById === actor.user.id) throw forbidden(`You posted ${d.no} (your approval posted it), so another entitled user must reverse it (decision R1)`);
     return withTx(async (tx) => ({ status: "REVERSED" as const, id, ...(await applyAdjustmentReversal(tx, actor, kind, id, { reason: v.reason, approvalRequestId: null }, meta)) }));
   });
+}
+
+/**
+ * Authorization evidence for a reversal audit entry (owner approval of 17-12-2026, Step 3R follow-up): the values in
+ * force at the moment of the action, read in the acting transaction with the same database functions the reversal
+ * guard uses (migration 20261220000500). Stored once in the immutable audit entry; never reconstructed later.
+ */
+async function authorizationEvidence(db: Db, userId: string) {
+  const [r] = await (db as Tx).$queryRaw<{ threshold: string; sr: boolean; acc: boolean; admin: boolean; at: Date }[]>`
+    SELECT dms_approval_threshold()::text AS threshold,
+           dms_approver_can(${userId}, 'sr', 'APPROVE') AS sr,
+           dms_approver_can(${userId}, 'accounting', 'APPROVE') AS acc,
+           EXISTS (SELECT 1 FROM "users" u JOIN "roles" r ON r."id" = u."roleId" WHERE u."id" = ${userId} AND r."code" = 'SUPER_ADMIN') AS admin,
+           clock_timestamp() AS at`;
+  return {
+    actorId: userId,
+    at: r.at.toISOString(),
+    threshold: moneyStr(money(r.threshold)),
+    permissions: { "sr:APPROVE": r.sr, "accounting:APPROVE": r.acc, superAdmin: r.admin },
+  };
 }
 
 export async function applyAdjustmentReversal(tx: Tx, actor: AuthContext, kind: AdjustmentKind, id: string, opts: { reason: string; approvalRequestId: string | null }, meta: Meta) {
@@ -237,7 +257,9 @@ export async function applyAdjustmentReversal(tx: Tx, actor: AuthContext, kind: 
   });
   await audit(tx, {
     userId: actor.user.id, action: "REVERSE", entity: c.entity, entityId: id,
-    after: { no: d.no, reversalId: row.id, reversalNo, date, reason: opts.reason, reversalEntryNo: rev.entryNo, path: opts.approvalRequestId ? "request" : "direct", approvalRequestId: opts.approvalRequestId, originalPosterId: d.decidedById, originalDate: dbDateToISO(d.date) },
+    after: { no: d.no, reversalId: row.id, reversalNo, date, reason: opts.reason, reversalEntryNo: rev.entryNo, path: opts.approvalRequestId ? "request" : "direct", approvalRequestId: opts.approvalRequestId, originalPosterId: d.decidedById, originalDate: dbDateToISO(d.date),
+      // The reverser; on the request path the approver whose decision applies the reversal.
+      authorization: await authorizationEvidence(tx, actor.user.id) },
     ...meta,
   });
   return { date, reversalId: row.id, reversalNo };
@@ -255,7 +277,7 @@ export async function decideAdjustmentReversal(actor: AuthContext, approvalId: s
       const payload = (updated.payload ?? {}) as { reason?: string };
       await applyAdjustmentReversal(tx, actor, kind, updated.entityId, { reason: payload.reason || updated.reason, approvalRequestId: updated.id }, meta);
     } else {
-      await audit(tx, { userId: actor.user.id, action: "REVERSE_REJECTED", entity: CONF[kind].entity, entityId: updated.entityId, after: { approvalId: updated.id, note }, ...meta });
+      await audit(tx, { userId: actor.user.id, action: "REVERSE_REJECTED", entity: CONF[kind].entity, entityId: updated.entityId, after: { approvalId: updated.id, note, authorization: await authorizationEvidence(tx, actor.user.id) }, ...meta });
     }
     return updated;
   }));
