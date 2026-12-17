@@ -450,3 +450,96 @@ describe("db:verify (Step 4 checks)", () => {
     expect(bad[0].problems.join("\n")).toMatch(/without a commission document/);
   });
 });
+
+describe("G2 correction (17-12-2026): F = cash refunds only, value = max(0, min(A − F, N − C))", () => {
+  beforeEach(async () => { await rule({ repType: "SR", rate: "2.5" }); });
+  const ret = async (s: Awaited<ReturnType<typeof invoice>>, date: string, qty: string, refund: boolean) => {
+    const r = await createSalesReturn(admin, { date, saleId: s.id, items: [{ saleItemId: s.items[0].id, qty }], ...(refund ? { refundAccountId: cashId } : {}) }, meta);
+    await postSalesReturn(admin, r.id, {}, meta);
+    return prisma.salesReturn.findUniqueOrThrow({ where: { id: r.id } });
+  };
+  const pay = (date: string, amount: string) => createCollection(admin, { date, customerId: x.id, moneyAccountId: cashId, amount }, meta);
+
+  it("AR-only return (even with a refund account chosen while money is still owed): F stays 0, base ৳800", async () => {
+    const s = await invoice("2026-10-02", "10");
+    await pay("2026-10-03", "500");
+    const r = await ret(s, "2026-10-04", "2", true); // ৳500 still owed: the ৳200 credit reduces it, nothing is refunded
+    expect([r.total.toFixed(2), r.refundAmount.toFixed(2)]).toEqual(["200.00", "0.00"]);
+    await pay("2026-10-05", "300");
+    const st = await postStatement(repA.id, "2026-10");
+    expect(lines(st)).toEqual([[s.invoiceNo, "2026-10-03", "500.00", "2.5", "12.50", false], [s.invoiceNo, "2026-10-05", "300.00", "2.5", "7.50", false]]);
+    expect(st.base.toFixed(2)).toBe("800.00");
+  });
+
+  it("actual cash refund of collected goods reduces the base exactly once", async () => {
+    const s = await invoice("2026-10-02", "10");
+    await pay("2026-10-03", "1000");
+    const r = await ret(s, "2026-10-06", "2", true);
+    expect(r.refundAmount.toFixed(2)).toBe("200.00");
+    const st = await postStatement(repA.id, "2026-10");
+    expect(lines(st)).toEqual([[s.invoiceNo, "2026-10-03", "1000.00", "2.5", "25.00", false], [s.invoiceNo, "2026-10-06", "-200.00", "2.5", "-5.00", false]]);
+    expect([st.base.toFixed(2), st.amount.toFixed(2)]).toEqual(["800.00", "20.00"]);
+  });
+
+  it("refund followed by reversal of another collection: the refund stays deducted; db:verify recomputes it", async () => {
+    const s = await invoice("2026-10-01", "10");
+    await pay("2026-10-01", "500");
+    const p2 = await pay("2026-10-02", "500");
+    await ret(s, "2026-10-03", "2", true); // fully paid: ৳200 refunded in cash
+    await reverseCollection(admin, p2.id, { date: "2026-10-04", reason: "Cheque bounced" }, meta); // allowed: ৳500 still covers the refund
+    await pay("2026-10-05", "300");
+    const st = await postStatement(repA.id, "2026-10");
+    expect(lines(st)).toEqual([
+      [s.invoiceNo, "2026-10-01", "500.00", "2.5", "12.50", false],
+      [s.invoiceNo, "2026-10-02", "500.00", "2.5", "12.50", false],
+      [s.invoiceNo, "2026-10-03", "-200.00", "2.5", "-5.00", false],
+      [s.invoiceNo, "2026-10-04", "-500.00", "2.5", "-12.50", false], // net money 1,000 − 200 − 500 = 300
+      [s.invoiceNo, "2026-10-05", "300.00", "2.5", "7.50", false],
+    ]);
+    expect([st.base.toFixed(2), st.amount.toFixed(2)]).toEqual(["600.00", "15.00"]); // ৳800 collected − ৳200 refunded
+    expect((await runChecks(process.env.DATABASE_URL!)).filter((r) => !r.ok)).toEqual([]);
+  });
+
+  it("return exceeding the outstanding balance creates account credit: not in F, deducted once through N − C, never twice after a reversal", async () => {
+    const s = await invoice("2026-10-01", "10");
+    await pay("2026-10-01", "500");
+    const p2 = await pay("2026-10-02", "400"); // ৳100 still owed
+    const r = await ret(s, "2026-10-03", "2", false); // ৳100 reduces what is owed, ৳100 becomes account credit
+    expect([r.total.toFixed(2), r.refundAmount.toFixed(2)]).toEqual(["200.00", "0.00"]);
+    await reverseCollection(admin, p2.id, { date: "2026-10-04", reason: "Cheque bounced" }, meta);
+    await pay("2026-10-05", "300"); // what the invoice owes now: 1,000 − 500 − 200
+    const st = await postStatement(repA.id, "2026-10");
+    expect(lines(st)).toEqual([
+      [s.invoiceNo, "2026-10-01", "500.00", "2.5", "12.50", false],
+      [s.invoiceNo, "2026-10-02", "400.00", "2.5", "10.00", false],
+      [s.invoiceNo, "2026-10-03", "-100.00", "2.5", "-2.50", false],
+      [s.invoiceNo, "2026-10-04", "-300.00", "2.5", "-7.50", false],
+      [s.invoiceNo, "2026-10-05", "300.00", "2.5", "7.50", false],
+    ]);
+    expect(st.base.toFixed(2)).toBe("800.00"); // ৳800 paid in cash for the ৳800 of goods kept
+  });
+
+  it("multiple and partial returns across months, with and without refund; posted months never change", async () => {
+    const s = await invoice("2026-09-10", "10");
+    await pay("2026-09-11", "600");
+    await ret(s, "2026-09-20", "2", false); // ৳400 owed → AR only
+    const sep = await postStatement(repA.id, "2026-09");
+    expect(lines(sep)).toEqual([[s.invoiceNo, "2026-09-11", "600.00", "2.5", "15.00", false]]);
+    const sepBefore = await prisma.commissionStatement.findUniqueOrThrow({ where: { id: sep.id }, include: { lines: true, events: true } });
+
+    await pay("2026-10-02", "200"); // clears the invoice (1,000 − 600 − 200)
+    const r2 = await ret(s, "2026-10-15", "3", true); // nothing owed: ৳300 refunded
+    expect(r2.refundAmount.toFixed(2)).toBe("300.00");
+    const oct = await postStatement(repA.id, "2026-10");
+    expect(lines(oct)).toEqual([[s.invoiceNo, "2026-10-02", "200.00", "2.5", "5.00", false], [s.invoiceNo, "2026-10-15", "-300.00", "2.5", "-7.50", false]]);
+
+    const r3 = await ret(s, "2026-11-05", "1", true);
+    expect(r3.refundAmount.toFixed(2)).toBe("100.00");
+    const nov = await postStatement(repA.id, "2026-11");
+    expect(lines(nov)).toEqual([[s.invoiceNo, "2026-11-05", "-100.00", "2.5", "-2.50", false]]);
+    // ৳800 collected − ৳400 refunded = ৳400 kept for ৳400 of goods kept: ৳10.00 in total.
+    expect(await owed(repA.id)).toBe("10.00");
+    expect(await prisma.commissionStatement.findUniqueOrThrow({ where: { id: sep.id }, include: { lines: true, events: true } })).toEqual(sepBefore);
+    expect((await runChecks(process.env.DATABASE_URL!)).filter((r) => !r.ok)).toEqual([]);
+  });
+});

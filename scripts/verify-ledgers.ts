@@ -446,16 +446,19 @@ export const CHECKS: Check[] = [
     describe: (r) => `${r.no}: ${r.problem}`,
   },
   {
-    // G1 / G2: per invoice, the commissionable collected value on a date is min(A, N − C) (never below zero), from the
-    // events the posted statements counted; posted lines for each invoice and date add up to its change on that date.
+    // G1 / G2: per invoice, the commissionable collected value on a date is max(0, min(A − F, N − C)) — F = cash refunded
+    // by the counted returns (their posted `refundAmount`) — from the events the posted statements counted; posted lines
+    // for each invoice and date add up to its change on that date.
     name: "Posted commission statements recompute exactly from the collections, reversals and returns they counted",
     sql: `WITH ev AS (
             SELECT e."saleId", e."date",
-                   SUM(CASE WHEN e."kind" = 'RETURN' THEN 0 ELSE e."amount" END) da, SUM(CASE WHEN e."kind" = 'RETURN' THEN e."amount" ELSE 0 END) dc
+                   SUM(CASE WHEN e."kind" = 'RETURN' THEN 0 ELSE e."amount" END) da, SUM(CASE WHEN e."kind" = 'RETURN' THEN e."amount" ELSE 0 END) dc,
+                   SUM(CASE WHEN e."kind" = 'RETURN' THEN COALESCE(rt."refundAmount", 0) ELSE 0 END) df
               FROM "commission_statement_events" e JOIN "commission_statements" s ON s."id" = e."statementId"
+              LEFT JOIN "sales_returns" rt ON rt."id" = e."returnId"
              WHERE s."status" = 'POSTED' GROUP BY 1, 2),
-          cum AS (SELECT "saleId", "date", SUM(da) OVER w a, SUM(dc) OVER w c FROM ev WINDOW w AS (PARTITION BY "saleId" ORDER BY "date")),
-          val AS (SELECT cum."saleId", cum."date", GREATEST(LEAST(cum.a, sa."subtotal" - sa."invoiceDiscount" - cum.c), 0) v
+          cum AS (SELECT "saleId", "date", SUM(da) OVER w a, SUM(dc) OVER w c, SUM(df) OVER w f FROM ev WINDOW w AS (PARTITION BY "saleId" ORDER BY "date")),
+          val AS (SELECT cum."saleId", cum."date", GREATEST(LEAST(cum.a - cum.f, sa."subtotal" - sa."invoiceDiscount" - cum.c), 0) v
                     FROM cum JOIN "sales" sa ON sa."id" = cum."saleId"),
           dv AS (SELECT "saleId", "date", v - COALESCE(LAG(v) OVER (PARTITION BY "saleId" ORDER BY "date"), 0) d FROM val),
           ln AS (SELECT l."saleId", l."date", SUM(l."base") b

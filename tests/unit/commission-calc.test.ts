@@ -23,6 +23,44 @@ describe("commission-calc (§19 G1, G2, G9)", () => {
     expect(fmt(v)).toEqual([["2026-10-03", "1000.00"], ["2026-11-03", "800.00"], ["2026-11-04", "0.00"]]);
   });
 
+  describe("G2 correction (17-12-2026): F = cash refunds only, value = max(0, min(A − F, N − C))", () => {
+    const ret = (date: string, total: string, refund: string): CommissionEvent => ({ saleId: "s1", date, kind: "RETURN", amount: total, refund });
+    it("AR-only return: F unchanged, value unchanged", () => {
+      expect(fmt(collectedValueByDate("1000", [ev("2026-10-03", "ALLOCATION", "500"), ret("2026-10-04", "200", "0"), ev("2026-10-05", "ALLOCATION", "300")])))
+        .toEqual([["2026-10-03", "500.00"], ["2026-10-04", "500.00"], ["2026-10-05", "800.00"]]);
+    });
+    it("cash refund of collected goods lowers the value once", () => {
+      expect(fmt(collectedValueByDate("1000", [ev("2026-10-03", "ALLOCATION", "1000"), ret("2026-10-06", "200", "200")])))
+        .toEqual([["2026-10-03", "1000.00"], ["2026-10-06", "800.00"]]);
+    });
+    it("a refund stays deducted when another collection is reversed later (no refund forgotten, none deducted twice)", () => {
+      const v = collectedValueByDate("1000", [
+        ev("2026-10-01", "ALLOCATION", "500"), ev("2026-10-02", "ALLOCATION", "500"), ret("2026-10-03", "200", "200"),
+        ev("2026-10-04", "ALLOCATION_REVERSAL", "-500"), ev("2026-10-05", "ALLOCATION", "300"),
+      ]);
+      expect(fmt(v)).toEqual([["2026-10-01", "500.00"], ["2026-10-02", "1000.00"], ["2026-10-03", "800.00"], ["2026-10-04", "300.00"], ["2026-10-05", "600.00"]]);
+    });
+    it("account credit beyond the unpaid balance is not in F: it lowers the value through N − C only, and only once", () => {
+      // ৳500 + ৳400 paid; a ৳200 return without refund: ৳100 reduces the unpaid balance, ৳100 becomes account credit.
+      const v = collectedValueByDate("1000", [
+        ev("2026-10-01", "ALLOCATION", "500"), ev("2026-10-02", "ALLOCATION", "400"), ret("2026-10-03", "200", "0"),
+        ev("2026-10-04", "ALLOCATION_REVERSAL", "-400"), ev("2026-10-05", "ALLOCATION", "300"),
+      ]);
+      expect(fmt(v)).toEqual([["2026-10-01", "500.00"], ["2026-10-02", "900.00"], ["2026-10-03", "800.00"], ["2026-10-04", "500.00"], ["2026-10-05", "800.00"]]);
+    });
+    it("multiple and partial returns, with and without refund", () => {
+      const v = collectedValueByDate("1000", [
+        ev("2026-09-05", "ALLOCATION", "600"), ret("2026-09-20", "200", "0"), ev("2026-10-02", "ALLOCATION", "200"),
+        ret("2026-10-15", "300", "300"), ret("2026-11-05", "100", "100"),
+      ]);
+      expect(fmt(v)).toEqual([["2026-09-05", "600.00"], ["2026-09-20", "600.00"], ["2026-10-02", "800.00"], ["2026-10-15", "500.00"], ["2026-11-05", "400.00"]]);
+    });
+    it("never below zero (a refund event dated before the collection that funded it)", () => {
+      expect(fmt(collectedValueByDate("1000", [ret("2026-10-01", "200", "200"), ev("2026-10-02", "ALLOCATION", "1000")])))
+        .toEqual([["2026-10-01", "0.00"], ["2026-10-02", "800.00"]]);
+    });
+  });
+
   it("G9: base × rate ÷ 100, half up to 0.01, signed", () => {
     expect(commissionAmount(dec("0.60"), "1.25").toFixed(2)).toBe("0.01"); // 0.0075
     expect(commissionAmount(dec("-0.60"), "1.25").toFixed(2)).toBe("-0.01");

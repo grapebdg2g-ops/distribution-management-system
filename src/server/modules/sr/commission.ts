@@ -141,8 +141,8 @@ async function sourceEvents(db: Db, repId: string, periodEnd: string): Promise<S
       JOIN "sales" s ON s."id" = a."saleId"
      WHERE s."salesRepId" = ${repId} AND s."journalEntryId" IS NOT NULL
        AND COALESCE(a."allocatedOn", p."date") <= ${periodEnd}::date`;
-  const rets = await db.$queryRaw<{ id: string; saleId: string; total: string; date: Date }[]>`
-    SELECT r."id", r."saleId", r."total"::text AS total, r."date"
+  const rets = await db.$queryRaw<{ id: string; saleId: string; total: string; refund: string; date: Date }[]>`
+    SELECT r."id", r."saleId", r."total"::text AS total, r."refundAmount"::text AS refund, r."date"
       FROM "sales_returns" r JOIN "sales" s ON s."id" = r."saleId"
      WHERE s."salesRepId" = ${repId} AND s."journalEntryId" IS NOT NULL AND r."status" = 'POSTED' AND r."date" <= ${periodEnd}::date`;
   const out: SourceEvent[] = [];
@@ -152,7 +152,7 @@ async function sourceEvents(db: Db, repId: string, periodEnd: string): Promise<S
       out.push({ eventKey: `X:${a.paymentId}:${a.saleId}`, kind: "ALLOCATION_REVERSAL", saleId: a.saleId, date: dbDateToISO(a.reversedOn), amount: dec(a.amount).negated().toFixed(2), paymentId: a.paymentId, returnId: null });
     }
   }
-  for (const r of rets) out.push({ eventKey: `R:${r.id}`, kind: "RETURN", saleId: r.saleId, date: dbDateToISO(r.date), amount: r.total, paymentId: null, returnId: r.id });
+  for (const r of rets) out.push({ eventKey: `R:${r.id}`, kind: "RETURN", saleId: r.saleId, date: dbDateToISO(r.date), amount: r.total, refund: r.refund, paymentId: null, returnId: r.id });
   return out;
 }
 
@@ -162,13 +162,15 @@ export async function computeStatement(db: Db, repId: string, month: string) {
   const rep = await db.salesRepresentative.findUniqueOrThrow({ where: { id: repId }, select: { type: true, code: true, employee: { select: { name: true } } } });
   const posted = await db.commissionStatement.findMany({ where: { repId, status: "POSTED" }, select: { id: true } });
   const postedIds = posted.map((p) => p.id);
-  const knownEvents = await db.commissionStatementEvent.findMany({ where: { statementId: { in: postedIds } } });
+  // A RETURN event's cash refund comes from its posted return (`refundAmount`, never changed after posting), so events
+  // counted by earlier statements give the same value as when they were counted (G2 correction).
+  const knownEvents = await db.commissionStatementEvent.findMany({ where: { statementId: { in: postedIds } }, include: { salesReturn: { select: { refundAmount: true } } } });
   const counted: CountedLine[] = (await db.commissionStatementLine.findMany({ where: { statementId: { in: postedIds } }, select: { saleId: true, date: true, base: true } }))
     .map((l) => ({ saleId: l.saleId, date: dbDateToISO(l.date), base: l.base.toString() }));
   const knownKeys = new Set(knownEvents.map((e) => e.eventKey));
   const fresh = (await sourceEvents(db, repId, periodEnd)).filter((e) => !knownKeys.has(e.eventKey));
   const events: CommissionEvent[] = [
-    ...knownEvents.map((e) => ({ saleId: e.saleId, date: dbDateToISO(e.date), kind: e.kind as CommissionEventKind, amount: e.amount.toString() })),
+    ...knownEvents.map((e) => ({ saleId: e.saleId, date: dbDateToISO(e.date), kind: e.kind as CommissionEventKind, amount: e.amount.toString(), refund: e.salesReturn?.refundAmount.toString() })),
     ...fresh,
   ];
   const saleIds = [...new Set(events.map((e) => e.saleId))];
