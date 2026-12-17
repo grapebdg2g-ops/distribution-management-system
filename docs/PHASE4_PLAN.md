@@ -631,5 +631,6 @@ Every owner decision (D1–D20), requirement (M1–M7) and interpretation point 
 **Known limitations (reported to the owner, not changed without approval):**
 - ~~Posted Phase 2 documents protected by the service only~~: fixed by migration `…001000` (owner's approval of 16-12-2026).
 - **Database protection is not tamper-proof.** The application's database role owns the tables, so anyone with that role's credentials (or a superuser) can disable triggers or replace `dms_app_key_hash()` with DDL. ~~Direct SQL can insert an already-approved approval request~~: fixed by migration `…001100` (no key, no approval or audit write); whoever holds both the server's write key and the database login can still act in an entitled user's name. Phase 6: a separate migration-owner role and a runtime role with data-only grants. Details: docs/DATABASE.md §11, "Limits of the database protection".
+- **Write key in logs:** `DMS_DB_WRITE_KEY` travels as a bound query parameter; if PostgreSQL logs query parameters it would be written to the log. Production must keep parameter logging off.
 - No Content-Security-Policy and no HSTS header yet (Phase 6; HSTS belongs on the HTTPS reverse proxy).
 - Unlock and year-end close need two Admin / Super Admin users (§14).
