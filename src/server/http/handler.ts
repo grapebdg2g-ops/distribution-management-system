@@ -67,12 +67,18 @@ export function toAppError(err: unknown): AppError {
   const e = err as { code?: string; message?: string; meta?: { target?: unknown; modelName?: string; driverAdapterError?: { cause?: { constraint?: { fields?: string[] } } } } };
   const msg = e?.message ?? "";
   if (msg.includes("DMS_UNBALANCED_JOURNAL") || msg.includes("DMS_JOURNAL_HEADER_MISMATCH")) return new AppError("UNBALANCED_JOURNAL", "Journal entry is not balanced");
-  if (msg.includes("DMS_FY_CLOSED") || msg.includes("DMS_DATE_OUTSIDE_FY")) return new AppError("PERIOD_CLOSED", "The date is outside an open financial year");
+  if (/DMS_FY_CLOSED(?!_FINAL)/.test(msg) || msg.includes("DMS_DATE_OUTSIDE_FY")) return new AppError("PERIOD_CLOSED", "The date is outside an open financial year");
+  const locked = /DMS_PERIOD_LOCKED: ([^\n"]+)/.exec(msg);
+  if (locked) return new AppError("PERIOD_CLOSED", locked[1].trim(), { code: "PERIOD_LOCKED" });
   if (msg.includes("DMS_IMMUTABLE")) return new AppError("CONFLICT", "Posted records cannot be changed or deleted. Use a reversal.");
-  // Phase 3 sales rules (walk-in, below-cost, returns...) carry user-facing text: show it. Other DMS_ errors
-  // (Phase 1/2 integrity alarms, whose text names internal ids) stay INTERNAL, so they are logged.
-  const dbRule = /DMS_(?:SALE_INVALID|WALKIN|BELOW_COST|CREDIT_OVERRIDE|RETURN_INVALID|RETURN_EXCEEDS|ALLOCATION_INVALID): ([^\n"]+)/.exec(msg);
-  if (dbRule) return new AppError("BUSINESS_RULE", dbRule[1].trim().replace(/^./, (c) => c.toUpperCase()));
+  // Phase 3 sales rules (walk-in, below-cost, returns...) and Phase 4 accounting rules carry user-facing text:
+  // show it. Other DMS_ errors (integrity alarms, whose text names internal ids) stay INTERNAL, so they are logged.
+  const dbRule = /DMS_(?:SALE_INVALID|WALKIN|BELOW_COST|CREDIT_OVERRIDE|RETURN_INVALID|RETURN_EXCEEDS|ALLOCATION_INVALID|ACCOUNT_RESTRICTED|ACCOUNT_PROTECTED|ACCOUNT_INVALID|CATEGORY_INVALID|APPROVAL_REQUIRED|ADMIN_ONLY|FY_CLOSED_FINAL|FY_PROTECTED|ROLE_PROTECTED|LOCK_BLOCKED|CLOSE_INCOMPLETE|FORBIDDEN): ([^\n"]+)/.exec(msg);
+  if (dbRule) {
+    const text = dbRule[1].trim().replace(/^./, (c) => c.toUpperCase());
+    if (/DMS_(?:ADMIN_ONLY|ROLE_PROTECTED|FORBIDDEN)/.test(msg)) return new AppError("FORBIDDEN", text);
+    return new AppError("BUSINESS_RULE", text);
+  }
   if (msg.includes("fy_no_overlap")) return new AppError("CONFLICT", "Financial years cannot overlap");
   if (e?.code === "P2002") {
     const fields = (e.meta?.target as string[] | undefined) ?? e.meta?.driverAdapterError?.cause?.constraint?.fields ?? [];

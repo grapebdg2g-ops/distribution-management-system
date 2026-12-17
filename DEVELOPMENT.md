@@ -3,7 +3,7 @@
 Project: Distribution Management System (wholesale + retail, Bangladesh, BDT)
 
 ## Current status
-**Stage:** Phase 2 merged into `main` (merge commit `babd16f`, 15-12-2026). **Phase 3 (Sales, Customers & Orders) implemented** on branch `phase-3` under the approved plan docs/PHASE3_PLAN.md (decisions Q1–Q10), delivered through a draft pull request and **waiting for the owner's review**. Not to be merged without the owner's approval. Phase 4 not started.
+**Stage:** Phase 3 (Sales, Customers & Orders) **completed and merged into `main`** (merge commit `7626619`, approved commit `debb4d1`, 16-12-2026; both CI jobs passed). **Phase 4 (Accounting): implementation complete (Steps 0–11) on branch `phase-4`, awaiting the owner's final review.** It is delivered through the draft pull request #3 and is **not merged**; it is merged only with the owner's separate approval. Plan: docs/PHASE4_PLAN.md (decisions D1–D20, requirements M1–M7, interpretation points C1–C6).
 
 ## Phases
 | Phase | Scope | Status |
@@ -11,8 +11,8 @@ Project: Distribution Management System (wholesale + retail, Bangladesh, BDT)
 | 0 | Design documents | ✅ Approved 15-12-2026 |
 | 1 | Foundation: setup, DB, auth, RBAC, layout, settings, tests | ✅ Complete (pushed, commit 74a19b5) |
 | 2 | Products & Inventory, Purchase (landed cost), imports | ✅ Merged into `main` 15-12-2026 |
-| 3 | Sales & Customers (wholesale/retail, delivery, returns, collections, orders, counts) | ✅ Implemented — awaiting owner review (draft PR, branch `phase-3`) |
-| 4 | Accounting (vouchers, expenses/income, statements, opening balances) | Pending |
+| 3 | Sales & Customers (wholesale/retail, delivery, returns, collections, orders, counts) | ✅ Merged into `main` 16-12-2026 (merge commit `7626619`) |
+| 4 | Accounting (vouchers, expenses/income, statements, opening balances, period lock, year-end close) | ✅ Implemented and verified on branch `phase-4` (Steps 0–11); ⏳ awaiting owner review — draft PR #3, **not merged** |
 | 5 | Business operations (SR/DSR, commission, SMS/email, reports) | Pending |
 | 6 | Hardening, performance, deployment | Pending |
 
@@ -72,7 +72,7 @@ Project: Distribution Management System (wholesale + retail, Bangladesh, BDT)
 
 ### Operations
 - `scripts/backup.sh` (pg_dump with retention, archive verified), `scripts/restore.sh` (confirmation, single transaction, migrate, verify).
-- `scripts/verify-ledgers.ts` (`npm run db:verify`): 8 ledger integrity checks.
+- `scripts/verify-ledgers.ts` (`npm run db:verify`): 27 ledger integrity checks (8 from Phase 1–2, 9 from Phase 3, 10 from Phase 4 Step 10). Each failure names the records it found; the year-end close check shows the first one.
 - In-app backup (Settings → Backup).
 - README with local setup, tests, backup/restore and go-live security notes.
 
@@ -391,21 +391,23 @@ Unit tests: `tests/unit/migration-order.test.ts`.
 - Build-tracing warnings for runtime-configured upload and backup folders. Fixed.
 
 ## Carried over to later phases
-- More cash accounts (petty cash etc.), editing money-account details and transfers between accounts: Phase 4 (account management and contra vouchers). Opening balances of cash, bank and mobile-banking accounts can already be imported.
-- Correcting a posted opening balance (by reversal): Phase 4, with journal vouchers. Until then the approval step is the safeguard.
+- ~~More cash accounts (petty cash etc.), editing money-account details and transfers between accounts~~: done in Phase 4 (money accounts, contra vouchers). Opening balances of cash, bank and mobile-banking accounts can already be imported.
+- ~~Correcting a posted opening balance (by reversal)~~: done in Phase 4 (Accounting → Opening Balances).
 - ~~Sales must refuse to sell more than is in stock~~: done in Phase 3 (the stock engine and the database refuse it).
 - ~~Physical stock count sheets~~, ~~low-stock notifications~~, ~~customer screens~~, ~~credit-override approvals~~: done in Phase 3.
-- Approval screens for reversals and journal vouchers: Phase 4.
+- ~~Approval screens for reversals and journal vouchers~~: done in Phase 4 (Accounting → Approvals).
 - A Sales Representative's dashboard limited to their own customers: Phase 5, when SR/DSR records exist.
 - Content-Security-Policy with nonces and HSTS: Phase 6 (HSTS belongs on the HTTPS reverse proxy).
 - Dark mode: not planned unless requested.
-- Back-dated stock documents are refused (Option A). Exact restating of old costs (Option B) is not planned unless needed. Closed-period protection comes with period locking in Phase 4.
+- Back-dated stock documents are refused (Option A). Exact restating of old costs (Option B) is not planned unless needed. Closed-period protection: done in Phase 4 (period lock, enforced by the database on every posting path).
 - Movements posted before 15-12-2026 may already be out of date order (back-dated with the old Admin approval); the rule applies to new documents.
 - Purchases posted before 15-12-2026 (second review) have no recorded landed-cost basis; they show "not recorded".
-- Phase 4: the voucher screens must not offer the Inventory account (already refused by the engine and the database), plus the other controls in WORKFLOWS §2.6.
+- ~~Phase 4: the voucher screens must not offer the Inventory account, plus the other controls in WORKFLOWS §2.6~~: done in Phase 4 (and checked by `db:verify`).
 - The E2E suite must run as a whole (Phase 2 tests use users and passwords created by Phase 1 tests).
 
-## Phase 3 — implemented (15-12-2026), awaiting owner review
+## Phase 3 — completed and merged (16-12-2026)
+Approved by the owner and merged into `main` with merge commit `7626619` (tree identical to the approved commit `debb4d1`); both CI jobs passed on `main`.
+
 Scope and decisions: docs/PHASE3_PLAN.md (Q1–Q10). Built in seven steps on branch `phase-3`, each tested and pushed:
 
 | Step | Commit | What |
@@ -480,6 +482,62 @@ Invoice AR = grand total less payment at sale · allocations within receipt and 
 | `npm run db:check-migrations` | ✅ existing 8 unchanged, 3 new in order |
 
 
+## Phase 4 — implemented, awaiting owner review (16-12-2026)
+Branch `phase-4`, draft PR #3 (**not merged**). Plan and as-built notes: docs/PHASE4_PLAN.md (§16 lists the deviations). Workflows: docs/WORKFLOWS.md §9. Database: docs/DATABASE.md §11.
+
+| Step | Commit | Delivered |
+|---|---|---|
+| 0 | `9d96276` | Docs: Phase 3 completed; approved plan added |
+| 1 | `670a854` | Migrations A–D; posting-engine guards (period lock, inactive and restricted accounts); approval limit Admin-only (C2) |
+| 2–3 | `2cf3f22` | Chart of Accounts management (D3, C5); money accounts and petty cash (D4) |
+| 4–6 | `90f03e3` | Expenses and other income (D5, EX / IN); vouchers RV / PV / CV / JV with JV approval (D1, C1, D9, D10, C3); reversals (D7, D8) and the accounting approvals inbox |
+| 7 | `1ff4caf` | Statements (TB, GL, P&L, BS, Cash Flow with Unclassified, Cashbook, cash position, supplier statement, registers), CSV and print (D16, D17) |
+| 8 | `f0cf04f` | Opening balances review, correction by reversal, 3900 → Capital (D12) |
+| 9 | `4f1dea8` | Period lock, unlock (two Admins), year-end close (D13, D15, C4, C6) |
+| 10 | `1f2040b` | 10 new `db:verify` checks (27 in all); dashboard accounting widgets with permission scoping |
+| 11 | `2fa1bed` + this commit | Upgrade test from a Phase 3 database, security scan, migration `…000900_phase4_no_truncate`, `scripts/restore.sh` fix, `effect` override, docs; then (owner's approval of 16-12-2026) migration `…001000_phase4_document_guards`: database guards for posted purchases, purchase returns, supplier payments, stock adjustments and stock counts |
+| Final review | this commit | Security remediation (owner's approval of 16-12-2026): migration `…001100_phase4_approval_audit_integrity` — approval requests and audit entries only through the application (write key `DMS_DB_WRITE_KEY`), approval workflow rules in the database; `npm run db:register-write-key`; 17 direct-SQL attack tests (`phase4-approval-integrity`) |
+
+**Migrations:** 12 new, forward-only (`20261219000000` … `20261219001100`); the 11 earlier ones are unchanged (`npm run db:check-migrations`).
+
+### Step 11 security scan (16-12-2026)
+| Area | Result |
+|---|---|
+| Authentication, sessions, CSRF (same origin + token on every unsafe request), login rate limit | ✅ tested (`phase4-security`, Phase 1 suites) |
+| Authorization: every Phase 4 route declares its permission or checks it in the handler; Admin-only unlock / close in API, service and DB; custom roles cannot become Admin; maker ≠ checker in service and DB | ✅ |
+| Period lock and closed year on every posting path; approval and reversal rules in the database | ✅ (`accounting-period`, `phase4-db-guards`) |
+| SQL injection: Prisma parameters everywhere; raw SQL only with fixed strings; hostile parameters return 422 / 404 | ✅ |
+| XSS: React escaping, no `dangerouslySetInnerHTML`; CSV formula cells neutralised | ✅ |
+| Secrets: gitleaks over all 29 commits and the working tree — no leaks (only git-ignored `.next/` build output); `.env` ignored; test data synthetic | ✅ |
+| Dependencies: `npm audit` reported 3 **high** (GHSA-7589-6fvf-x4pw, ReDoS in `effect` ≤ 3.22.0 via Prisma 7.10.1's CLI config, also on `main`) | ✅ **fixed**: `overrides.effect = 3.22.6`; `npm audit` 0 vulnerabilities |
+| Audit log / ledger tampering: row triggers block UPDATE / DELETE, but **TRUNCATE** bypassed them (Medium) | ✅ **fixed**: migration `…000900` refuses TRUNCATE on 23 protected tables; tested |
+| Failed upgrade: a migration that fails part-way stays half-applied; `restore.sh` could not restore over it (Low / operational) | ✅ **fixed**: restore empties the schema inside its single transaction; tested on a broken upgrade |
+| Posted Phase 2 documents (purchase returns, stock adjustments, stock counts; purchases / supplier payments) had no database row guard — plain SQL could change them (Medium, since Phase 2) | ✅ **fixed** (owner's approval of 16-12-2026): migration `…001000_phase4_document_guards`; 24 direct-SQL attack tests (`phase4-document-guards`) |
+| **Database protection is not tamper-proof:** the application's database role owns the tables, so anyone with its credentials (or a superuser) can `ALTER TABLE … DISABLE TRIGGER`; its sessions cannot use `session_replication_role` (tested) (Medium, deployment) | ⚠️ open until Phase 6: separate migration-owner and runtime roles (docs/DATABASE.md §11, "Limits of the database protection") |
+| Direct SQL could insert an approval request already APPROVED naming two real users, decide a pending one, or add audit entries (Medium, needs direct database write access) | ✅ **fixed** (owner's approval of 16-12-2026, Phase 4 final review): migration `…001100_phase4_approval_audit_integrity`. Approval and audit writes need the application's write key (the database keeps only its SHA-256); a request starts PENDING; only an active second user with the type's permissions decides (SQL copy of `canDecide`); type / document / reason / payload / requester never change; a decided request never changes; no request is deleted; server timestamps. 17 direct-SQL attack tests (`phase4-approval-integrity`). **Remaining (Medium, deployment):** whoever holds both the server's `DMS_DB_WRITE_KEY` and the database login can act in any entitled user's name; the owner role can replace `dms_app_key_hash()` with DDL — both close with the Phase 6 database roles (docs/DATABASE.md §11) |
+| The write key reaches PostgreSQL as a bound parameter: it is not in `pg_stat_activity` or ordinary statement logs, but a server that logs query parameters (`log_parameter_max_length`, `log_parameter_max_length_on_error`, `auto_explain` with parameters) would write it to the log (Medium, operational) | ⚠️ open: production must keep parameter logging off (docs/DATABASE.md §11) |
+| No CSP / HSTS headers; cookie `secure` only in production (Low) | ⚠️ Phase 6 (HSTS at the reverse proxy) |
+
+No Critical or High issue remains. The open limits above (table-owner role, holder of both the write key and the database login, parameter logging, CSP / HSTS) are **not** solved; they are documented and, except for the logging setting, deferred to Phase 6.
+
+## Phase 4 test results (16-12-2026)
+**Final result** (code and migrations at commit `5f75699`; later commits change documentation only): unit + integration **476 / 476** (50 files), E2E **42 / 42**, migrations **23 / 23** in order with the 11 existing unchanged, `db:verify` **27 / 27** (fresh, upgraded and E2E databases), typecheck, lint and build clean, CI green on both jobs. Rows marked "before the final review" are earlier results kept for the record.
+
+| Suite | Result |
+|---|---|
+| `tsc --noEmit`, `eslint .` | ✅ clean |
+| Before the final review (at `2b9f4d1`): unit + integration on real PostgreSQL (`vitest run`): Phase 1–3 suites unchanged in intent, plus CoA, expenses / income, vouchers, reversals, statements, opening balances, period lock / unlock / close, database guards, `db:verify` tampering tests, dashboard scoping, security (CSRF, 401 / 403, injection, TRUNCATE, audit log), 24 direct-SQL attacks on posted purchases, purchase returns, supplier payments, stock adjustments and stock counts (`phase4-document-guards`) | ✅ **456 / 456** (48 files; 317 at the end of Phase 3) |
+| Final review (migration `…001100`): the suites above plus `phase4-approval-integrity` (17 direct-SQL attacks: decided inserts, SQL decisions, self-approval, forged identity, wrong or missing key, changed document / amount / type, reuse for another voucher, edits and deletes of decided requests, forged audit entries, server timestamps, the application workflow, simultaneous requests and decisions) and `write-key` unit tests (3); test fixtures that wrote approval or audit rows directly now write them through the application's keyed transactions, with the same assertions | ✅ **476 / 476** (50 files) |
+| E2E (Playwright, production build): Phase 1–3 (32) unchanged, Phase 4 (10) | ✅ **42 / 42** (also after migration `…001100`) |
+| `next build` | ✅ |
+| `npm run db:check-migrations` | ✅ 23 in order; existing 11 unchanged |
+| Fresh database: `migrate deploy` (23), `migrate status` up to date, schema diff empty, seed twice (write key registered, then unchanged; a missing key or a different key is refused), `db:verify` | ✅ 27 / 27 |
+| **Upgrade from Phase 3, before the final review** (`main` @ `7626619` built and its E2E run to fill a database with real Phase 3 flows; `db:verify` 17 / 17): `migrate deploy` 11 → 22 (repeated after migration `…001000` on a newly filled Phase 3 database: 2 purchases, 1 return, 1 supplier payment, 2 adjustments, 1 count), schema diff empty, seed twice, `db:verify` 27 / 27; every table compared with the pre-upgrade copy — only change the intended EXP- / INC- → EX- / IN- sequence prefixes; the app on the upgraded database: login, dashboard, expense EX-…-000001, balanced trial balance and balance sheet, lock, close-check, permission refusals; after `…001000`: direct-SQL UPDATE / DELETE / TRUNCATE on the existing Phase 3 purchases, return, payment, adjustments and count all refused, and a new purchase, a payment and its reversal, and a maker-checker adjustment all work, then `db:verify` 27 / 27 | ✅ |
+| **Failed upgrade**: migration 000700 made to fail → partial state confirmed and Prisma blocks further deploys; `restore.sh` returns the database exactly to the backup (data, migrations table, functions, triggers); a restore failing at its last statement leaves the database unchanged; redeploy then reaches 27 / 27; Phase 4 backup → restore round trip identical | ✅ |
+| **Upgrade from Phase 3 after `…001100`** (`main` @ `7626619` rebuilt, its 32 E2E tests fill a database; `db:verify` 17 / 17; 4 approved requests, 60 audit entries): `migrate deploy` 11 → 23, schema diff empty, seed twice registers the key, `db:verify` 27 / 27; every table compared with the pre-upgrade copy — only the intended EX- / IN- prefixes differ; on the existing Phase 3 approvals: SQL decision change, re-pointing to another document, deleting, cancelling a posted sale's approval all refused; forged approved insert and forged audit entry refused; a Phase 3 audit entry cannot be changed; then a JV above the limit (maker refused, second accountant approves, posts JV-…-000003), a maker-checker stock adjustment, simultaneous requests (one request) and an application audit entry all work; `db:verify` 27 / 27 | ✅ |
+| Backup → restore after `…001100`: audit entries, approvals and the registered key hash restored; forged audit insert still refused, the application's keyed write still accepted | ✅ |
+| `db:verify` on the E2E database after the browser run | ✅ 27 / 27 |
+
 ## Decisions log
 | Date | Decision |
 |---|---|
@@ -514,9 +572,18 @@ Invoice AR = grand total less payment at sale · allocations within receipt and 
 | 15-12-2026 | Phase 3: return credit and cost are shared by quantity on the running total, and the DB backstop checks the same per-unit limit (second migration) |
 | 16-12-2026 | Owner: a sales return first reduces the invoice's outstanding amount; only the rest may be refunded in money, never more than was collected on the invoice (Walk-in rule Q9 kept). Enforced in the service and recomputed by the database at posting; a collection that funded a refund cannot be reversed |
 | 15-12-2026 | Phase 3: stock counts reuse the Phase 2 adjustment approval (posting in the same transaction as the decision) instead of a second posting path |
+| 16-12-2026 | Owner approved Phase 3 and it was merged (`7626619`). Owner approved the Phase 4 plan (docs/PHASE4_PLAN.md: D1–D20, M1–M7, C1–C6 as recommended) and authorized implementation on branch `phase-4` |
+| 16-12-2026 | Phase 4 Step 9 (period lock, unlock, year-end close; migration `20261219000700_phase4_period_controls`): lock by `accounting:APPROVE`, forward only, refused while drafts or pending approvals are dated inside it; unlock and close requested and approved by two different Admins/Super Admins, each unlock approval applied once (`financial_year_unlocks`); a closed year never reopens and its entries cannot be reversed. Added close precondition: earlier years must be closed. A financial year can no longer be inserted already closed. The party opening-balance guard of migration 000600 was tightened: the figures must always equal the live opening-balance ledger lines |
+| 16-12-2026 | Phase 4 Step 10 (plan §M9): 10 new `db:verify` checks (AR/AP control = sub-ledgers; Inventory = Σ qty × WAC; one journal per posted voucher/expense/income and no journal without its document; nothing recorded into a locked period after the lock; closed years zeroed and approved; unlocks approved; AR/AP only via journal vouchers; no voucher/expense/income lines on SR Receivable, Commission Payable or Inventory; JVs above the limit in force at posting, or on 3900, approved; party opening figures = ledger). Migration `20261219000800_phase4_verify_timestamps`: the database stamps journal entries, stock movements and lock changes with its own clock (Prisma used the app server's clock), so the lock check is exact. Dashboard: Expenses Today, Profit & Loss this month, Pending Accounting Approvals; every section is computed only for users allowed to see it, in `/api/v1/dashboard` as well as on the page (before, the API returned every section to any dashboard user) |
+| 16-12-2026 | Phase 4 Step 11 (final verification): migration `20261219000900_phase4_no_truncate` (TRUNCATE refused on protected tables; test helpers switch the trigger off only to wipe test databases); `scripts/restore.sh` empties the schema inside its single transaction so it also recovers a half-applied upgrade; npm `overrides.effect = 3.22.6` for advisory GHSA-7589-6fvf-x4pw (instead of npm's suggested downgrade to Prisma 6). Upgrade, regression and security results in "Phase 4 test results" |
+| 16-12-2026 | Owner approved database guards for the posted Phase 2 documents. Migration `20261219001000_phase4_document_guards`: posted purchases, purchase returns, supplier payments, stock adjustments and stock counts (and their lines and allocations) cannot be changed, deleted or truncated with plain SQL; a purchase or payment is marked reversed only after its journal entry is reversed; a stock adjustment posts only with an approved request decided by another user, a count only with its posted adjustment or no variance; drafts stay editable. Documented that the protection is not tamper-proof against the table-owning database role until Phase 6 |
+| 16-12-2026 | Phase 4 final review — owner approved the approval-forgery and audit-log remediation. Migration `20261219001100_phase4_approval_audit_integrity` with a database write key: the application sets `DMS_DB_WRITE_KEY` in every transaction (`withTx`; `audit()` with the root client opens one), the database stores only its SHA-256 (`dms_app_key_hash()`, registered by the seed or `npm run db:register-write-key`, rotation with `DMS_DB_WRITE_KEY_PREVIOUS`), fails closed without it. Approval workflow rules and audit timestamps enforced in the database. Database-role separation stays in Phase 6 (owner: do not change the database user architecture now); CSP / HSTS stay in Phase 6. `requestApproval` returns the winning request when two arrive at once |
 | 15-12-2026 | Phase 2: spreadsheet libraries `read-excel-file` (read .xlsx) and `papaparse` (CSV) chosen; `exceljs` and `write-excel-file` rejected because of audit advisories. Templates and reports are CSV, which Excel opens directly |
 
 ## Known environment notes
 - `prisma migrate dev` names a new migration from the clock. Until 18-12-2026 that sorts before the existing Phase 2 migrations; rename the folder as the *Migration naming rule* says (CI refuses it otherwise).
 - Prisma refuses `migrate reset` when run by an AI agent. Reset the dev database manually: `DROP SCHEMA public CASCADE; CREATE SCHEMA public;`, then `npx prisma migrate deploy && npm run db:seed`.
 - Playwright: if its bundled browser is missing, set `PW_CHROMIUM_PATH` to an installed Chromium.
+- Running the checks locally: `npx tsc --noEmit`, `npm run lint`, `npx vitest run` (needs `TEST_DATABASE_URL`; the database name must contain "test"), `npm run build` then `npm run test:e2e` (rebuilds the `dms_e2e` database; set `PW_CHROMIUM_PATH` if needed), `npm run db:check-migrations`, `npm run db:verify`.
+- Test helpers wipe a test database by switching off the `dms_no_truncate` trigger for that one statement. Never do this on a real database.
+- Upgrading a real database: back up, `npx prisma migrate deploy`, `npm run db:seed`, `npm run db:verify`; on a failed migration restore with `scripts/restore.sh` (docs/DATABASE.md §11).

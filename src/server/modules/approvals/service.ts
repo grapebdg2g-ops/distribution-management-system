@@ -1,5 +1,5 @@
 import "server-only";
-import { prisma, withTx, Prisma, type Db } from "../../db";
+import { prisma, withTx, Prisma, type Db, type Tx } from "../../db";
 import { AppError, forbidden, notFound, rule } from "../../errors";
 import { audit } from "../../audit";
 import { can, type AuthContext } from "../../auth/session";
@@ -18,7 +18,28 @@ export const APPROVAL_LABELS: Record<ApprovalType, string> = {
   JOURNAL_VOUCHER: "Journal voucher",
   PRICE_BELOW_COST: "Price below cost",
   OPENING_BALANCE_IMPORT: "Opening balance import",
+  PERIOD_UNLOCK: "Unlock period",
+  YEAR_END_CLOSE: "Year-end close",
 };
+
+/**
+ * Owner decision D13: unlocking a period and closing a year are asked and approved only by users of the
+ * system Admin or Super Admin roles (a custom role never qualifies: role codes are fixed and those two
+ * codes belong only to the system roles, enforced by the database).
+ */
+export function isSystemAdmin(auth: AuthContext) {
+  return auth.user.roleCode === "ADMIN" || auth.user.roleCode === "SUPER_ADMIN";
+}
+
+export const ACCOUNTING_APPROVAL_ENTITIES = ["Voucher", "Expense", "Income", "JournalEntry", "FinancialYear"];
+const ACCOUNTING_ENTITIES = new Set(ACCOUNTING_APPROVAL_ENTITIES);
+
+/** The approvals screen that lists requests for this kind of document. */
+export function approvalsInbox(entity: string) {
+  if (entity === "Sale") return "/sales/approvals";
+  if (ACCOUNTING_ENTITIES.has(entity)) return "/accounting/approvals";
+  return "/stock/approvals";
+}
 
 /** Where the approver can open the document. */
 export function approvalLink(entity: string, entityId: string) {
@@ -28,6 +49,11 @@ export function approvalLink(entity: string, entityId: string) {
     case "StockAdjustment": return `/stock/adjustments/${entityId}`;
     case "ImportJob": return `/products/import/${entityId}`;
     case "Sale": return `/sales/${entityId}`;
+    case "Voucher": return `/accounting/vouchers/${entityId}`;
+    case "Expense": return `/accounting/expenses/${entityId}`;
+    case "Income": return `/accounting/income/${entityId}`;
+    case "JournalEntry": return `/accounting/opening-balances`;
+    case "FinancialYear": return `/settings/financial-years`;
     default: return "/stock/approvals";
   }
 }
@@ -41,6 +67,10 @@ export function canDecide(auth: AuthContext, type: ApprovalType) {
   if (!can(auth, "approvals", "APPROVE")) return false;
   if (type === "BACKDATED_STOCK") return can(auth, "settings", "APPROVE");
   if (type === "OPENING_BALANCE_IMPORT") return can(auth, "accounting", "APPROVE");
+  // Phase 4: journal vouchers and reversals need accounting approval rights (D1, D7); unlock and
+  // year-end close also need a system Admin / Super Admin role (D13).
+  if (type === "JOURNAL_VOUCHER" || type === "REVERSAL") return can(auth, "accounting", "APPROVE");
+  if (type === "PERIOD_UNLOCK" || type === "YEAR_END_CLOSE") return isSystemAdmin(auth) && can(auth, "accounting", "APPROVE");
   // Below-cost and credit-override requests also need sales:APPROVE (PHASE3_PLAN §1.7).
   if (type === "PRICE_BELOW_COST" || type === "CREDIT_LIMIT_OVERRIDE") return can(auth, "sales", "APPROVE");
   return true;
@@ -55,9 +85,29 @@ export async function requestApproval(
   req: { type: ApprovalType; entity: string; entityId: string; reason: string; payload?: Prisma.InputJsonValue },
   meta: Meta,
 ) {
-  const existing = await prisma.approvalRequest.findFirst({ where: { type: req.type, entity: req.entity, entityId: req.entityId, status: "PENDING" } });
+  const pending = () => prisma.approvalRequest.findFirst({ where: { type: req.type, entity: req.entity, entityId: req.entityId, status: "PENDING" } });
+  const existing = await pending();
   if (existing) return existing;
-  return withTx(async (tx) => {
+  try {
+    return await withTx((tx) => requestApprovalIn(tx, actor, req, meta));
+  } catch (e) {
+    // Two requests at the same moment: the unique index approval_one_pending lets one through; the
+    // other gets that same pending request back.
+    if ((e as { code?: string }).code === "P2002") {
+      const winner = await pending();
+      if (winner) return winner;
+    }
+    throw e;
+  }
+}
+
+/** Create the request inside the caller's transaction (the document's status changes with it). */
+export async function requestApprovalIn(
+  tx: Tx, actor: AuthContext,
+  req: { type: ApprovalType; entity: string; entityId: string; reason: string; payload?: Prisma.InputJsonValue },
+  meta: Meta,
+) {
+  {
     const created = await tx.approvalRequest.create({
       data: { type: req.type, entity: req.entity, entityId: req.entityId, reason: req.reason, payload: req.payload ?? Prisma.JsonNull, requestedById: actor.user.id },
     });
@@ -66,10 +116,10 @@ export async function requestApproval(
       type: "APPROVAL_PENDING",
       title: `${APPROVAL_LABELS[req.type]} needs approval`,
       body: req.reason,
-      link: req.entity === "Sale" ? "/sales/approvals" : "/stock/approvals",
+      link: approvalsInbox(req.entity),
     });
     return created;
-  });
+  }
 }
 
 /**
@@ -80,9 +130,9 @@ export async function approvedRequest(db: Db, type: ApprovalType, entity: string
   return db.approvalRequest.findFirst({ where: { type, entity, entityId, status: "APPROVED" }, orderBy: { decidedAt: "desc" } });
 }
 
-export async function listApprovals(q: ListQuery & { status?: string; type?: string; entity?: string }) {
+export async function listApprovals(q: ListQuery & { status?: string; type?: string; entity?: string; entities?: string[] }) {
   const where: Prisma.ApprovalRequestWhereInput = {
-    ...(q.entity ? { entity: q.entity } : {}),
+    ...(q.entity ? { entity: q.entity } : q.entities ? { entity: { in: q.entities } } : {}),
     ...(q.status ? { status: q.status as never } : {}),
     ...(q.type ? { type: q.type as never } : {}),
     ...(q.search ? { reason: { contains: q.search, mode: "insensitive" as const } } : {}),
@@ -101,7 +151,15 @@ export async function listApprovals(q: ListQuery & { status?: string; type?: str
 }
 
 export async function decideApproval(actor: AuthContext, id: string, decision: "APPROVED" | "REJECTED", note: string | undefined, meta: Meta) {
-  return withTx(async (tx) => {
+  return withTx((tx) => decideApprovalIn(tx, actor, id, decision, note, meta));
+}
+
+/**
+ * Record a decision inside the caller's transaction, so a document that posts on approval (Phase 4
+ * journal vouchers, reversals, unlock, year-end close) posts in the same transaction as the decision.
+ */
+export async function decideApprovalIn(tx: Tx, actor: AuthContext, id: string, decision: "APPROVED" | "REJECTED", note: string | undefined, meta: Meta) {
+  {
     const rows = await tx.$queryRaw<{ id: string }[]>`SELECT "id" FROM "approval_requests" WHERE "id" = ${id} FOR UPDATE`;
     if (!rows.length) throw notFound("Approval request");
     const r = await tx.approvalRequest.findUniqueOrThrow({ where: { id } });
@@ -122,5 +180,5 @@ export async function decideApproval(actor: AuthContext, id: string, decision: "
       },
     });
     return updated;
-  });
+  }
 }

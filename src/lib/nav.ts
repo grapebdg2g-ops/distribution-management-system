@@ -1,7 +1,7 @@
 import type { Module } from "./permissions";
 
 /** Phase currently delivered. Sidebar shows only modules whose phase <= this (no dead links). */
-export const DELIVERED_PHASE = 3;
+export const DELIVERED_PHASE = 4;
 
 export interface NavItem {
   label: string;
@@ -70,7 +70,22 @@ export const NAV: NavItem[] = [
       { label: "Due List & Ageing", href: "/customers/dues", module: "customers" },
     ],
   },
-  { label: "Transaction", href: "/accounting", icon: "ArrowLeftRight", module: "accounting", phase: 4 },
+  {
+    label: "Accounting", href: "/accounting", icon: "ArrowLeftRight", module: "accounting", phase: 4,
+    children: [
+      { label: "Overview", href: "/accounting", module: "accounting" },
+      { label: "Chart of Accounts", href: "/accounting/chart-of-accounts", module: "accounting" },
+      { label: "Money Accounts", href: "/accounting/money-accounts", module: "accounting" },
+      { label: "Vouchers", href: "/accounting/vouchers", module: "accounting" },
+      { label: "Expenses", href: "/accounting/expenses", module: "accounting" },
+      { label: "Other Income", href: "/accounting/income", module: "accounting" },
+      { label: "Expense Categories", href: "/accounting/expense-categories", module: "accounting" },
+      { label: "Income Categories", href: "/accounting/income-categories", module: "accounting" },
+      { label: "Opening Balances", href: "/accounting/opening-balances", module: "accounting" },
+      { label: "Approvals", href: "/accounting/approvals", module: "approvals" },
+      { label: "Statements", href: "/accounting/statements", module: "reports" },
+    ],
+  },
   { label: "Staff", href: "/staff", icon: "Users", module: "staff", phase: 5 },
   { label: "Reports", href: "/reports", icon: "BarChart3", module: "reports", phase: 5 },
   { label: "SMS & Email", href: "/messaging", icon: "MessageSquare", module: "messaging", phase: 5 },

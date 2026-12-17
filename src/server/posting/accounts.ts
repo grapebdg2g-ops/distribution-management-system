@@ -29,6 +29,26 @@ export const INVENTORY_POSTING_SOURCES: readonly JournalSource[] = [
   "PURCHASE", "PURCHASE_RETURN", "STOCK_ADJUSTMENT", "OPENING_BALANCE", "SALE", "SALES_RETURN", "REVERSAL",
 ];
 
+/** Phase 4 accounting documents (vouchers, expenses, other income). */
+export const ACCOUNTING_DOC_SOURCES: readonly JournalSource[] = ["VOUCHER", "EXPENSE", "INCOME"];
+
+/**
+ * Accounts no Phase 4 accounting document may use (owner decisions D10, C3; also refused by the database,
+ * migration 20261219000100): Inventory (control account), SR Receivable and Commission Payable (Phase 5),
+ * Retained Earnings (year-end close only), COGS and Rounding (posted by sales and stock documents).
+ */
+export const NEVER_IN_ACCOUNTING_DOCS: readonly SystemAccountKey[] = [
+  "INVENTORY", "SR_RECEIVABLE", "COMMISSION_PAYABLE", "RETAINED_EARNINGS", "COGS", "ROUNDING",
+];
+
+/**
+ * Accounts only a journal voucher may use (D9, D12, C3): customer / supplier control accounts (with the
+ * party), Opening Balance Equity, and the sales revenue, returns and discount accounts.
+ */
+export const JOURNAL_VOUCHER_ONLY: readonly SystemAccountKey[] = [
+  "AR", "AP", "OPENING_EQUITY", "SALES_WHOLESALE", "SALES_RETAIL", "SALES_RETURNS", "SALES_DISCOUNT",
+];
+
 export async function systemAccount(db: Db, key: SystemAccountKey) {
   const acc = await db.chartOfAccount.findUnique({ where: { systemKey: key } });
   if (!acc) throw new AppError("INTERNAL", `System account ${key} is missing. Run the database seed.`);

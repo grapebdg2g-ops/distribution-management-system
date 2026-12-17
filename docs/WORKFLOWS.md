@@ -301,3 +301,79 @@ Choose type (+ opening date for opening stock / balances) ──► upload .xlsx
   - a correction is a reversal;
   - upload, approval request, decision and commit are all audited.
 
+
+## 9. Accounting workflows (Phase 4)
+Menu **Accounting**: Chart of Accounts, Money Accounts, Vouchers, Expenses, Income, Expense / Income Categories, Opening Balances, Approvals, Statements. Period lock and year-end close live under **Settings → Financial Years**. Every amount is computed from `journal_entry_lines`; no balance is stored (D14, M1). Every rule below is enforced in the service and, where marked **DB**, again by the database (docs/DATABASE.md §11).
+
+### 9.1 Permissions
+| Action | Needs |
+|---|---|
+| View accounting screens, ledgers | `accounting:VIEW` |
+| Create / edit Chart of Accounts, money accounts, categories (D3, D4) | `accounting:EDIT` |
+| Create and edit a voucher draft | `accounting:CREATE` |
+| Post a voucher; record an expense or income (D5) | `accounting:CREATE` **and** `accounting:POST` |
+| Approve a JV, decide a reversal, reverse a document, move the lock forward | `accounting:APPROVE` (never the maker of the request) |
+| Ask for or approve a period unlock or a year-end close (D13) | a **system** Admin / Super Admin role, plus `accounting:APPROVE`; asker and approver are two different people (**DB**) |
+| Statements | `reports:VIEW` (+ `accounting:VIEW` for the General Ledger and Cashbook); CSV export `reports:EXPORT` (audited) |
+| Change the approval limit `posting.journalApprovalThreshold` (C2) | Admin / Super Admin with `settings:APPROVE`; sensitive setting, audited |
+
+No new accounting permission was given to Data Entry Operator or Manager (D6). A custom role can never act as Admin: role codes are fixed and SUPER_ADMIN / ADMIN exist only on system roles (**DB**).
+
+### 9.2 Chart of Accounts and money accounts (D3, D4, C5)
+- New accounts: a leaf or group under a group of the same type. Petty cash is its own leaf (e.g. 1115) beside 1110 Cash; 1110 is unchanged.
+- System accounts keep everything but their name. An account with postings keeps its code, type, normal balance, parent and group / leaf kind; its name may change (audited). Deactivation only at a zero balance; deletion only of a non-system account never posted to (**DB**).
+- Money accounts (cash, bank, bKash, Nagad, petty cash) map 1:1 to a ledger leaf; deactivated only at zero; kind and ledger account never change (**DB**).
+
+### 9.3 Vouchers RV / PV / CV / JV (D1, D9, D10, C1–C3)
+| Type | Lines | Rule |
+|---|---|---|
+| RV Receipt | Dr one money account / Cr other accounts | no AR / AP (D9) |
+| PV Payment | Dr other accounts / Cr one money account | no AR / AP (D9); overdraw policy |
+| CV Contra | money account → money account | overdraw policy on the source |
+| JV Journal | any allowed leaf; balanced | the only voucher that may touch AR (with a customer), AP (with a supplier) or 3900 |
+
+No voucher, expense or income may post to Inventory, SR Receivable, Commission Payable (D10), Retained Earnings 3300, COGS 5100, Rounding or an inactive VAT account (C3); sales revenue, returns and discount accounts are JV-only (**DB**).
+
+Flow: **Draft** (edit or delete freely) → **Post** →
+- a JV whose total is **above** the limit (default ৳50,000), or any JV touching 3900, becomes **Pending approval** and is locked for editing; another user with `accounting:APPROVE` approves (it posts in the same transaction) or rejects (back to Draft with the note) (**DB**: `je_approval_required`);
+- otherwise it posts at once, numbered RV- / PV- / CV- / JV- per financial year.
+
+A request keeps the limit in force when it was submitted; `db:verify` checks each JV against the limit in force when it was posted.
+
+### 9.4 Expenses and other income (D5, D11)
+- Pick a category (mapped to an active expense or income leaf), a money account, date, amount and note; it posts at once: expense Dr category / Cr money account (overdraw policy), income Dr money account / Cr category. Numbers EX- / IN- per financial year. No drafts and no approval.
+
+### 9.5 Reversals (D7, D8)
+- Vouchers, expenses, income and opening-balance journals are corrected only by reversal, with a mandatory reason; nothing posted is edited or deleted.
+- Amount ≤ the limit: an `accounting:APPROVE` user reverses at once. Above it: a REVERSAL approval request; a different `accounting:APPROVE` user decides and the reversal posts in that transaction (**DB**).
+- Date (D8), decided when the reversal posts: the original date while its period is open, otherwise today. A reversal cannot be reversed, and a document is reversed only once. Entries of a closed year cannot be reversed (**DB**).
+- Phase 1–3 reversals (sales, purchases, collections, supplier payments, returns) keep their own rules; only the period lock is added.
+
+### 9.6 Opening balances (D12)
+- Customers, suppliers, money accounts and stock come in through the approved opening imports (Phase 1–2). Other opening figures (fixed assets, loans, capital, advances) are JVs dated the go-live date against **3900 Opening Balance Equity**, always with second-person approval (C1).
+- **Accounting → Opening Balances** lists every opening entry, totals by category, the trial balance at go-live and net assets against 3900. Once verified, move the 3900 balance to Capital with a JV (Dr 3900 / Cr 3100 or the reverse; approval required).
+- A wrong customer, supplier or money-account opening is reversed from that screen and imported again; the party's opening figure follows the ledger automatically (**DB**). A wrong opening stock is corrected only by a stock adjustment.
+
+### 9.7 Period lock, unlock and year-end close (D2, D13, D15, C4, C6)
+**Lock.** One "locked through" date per financial year. A user with `accounting:APPROVE` moves it **forward** only: inside the year, not after today, and not while any draft or pending approval is dated on or before the new date (the screen lists them; post, reject or re-date them first). Once locked, nothing — sale, purchase, return, collection, payment, adjustment, count, import, voucher, expense, income or any reversal — can be dated on or before the date (**DB**, every path). The error tells the user to use an open date.
+
+**Unlock.** An Admin / Super Admin asks for an earlier date with a reason (PERIOD_UNLOCK); a **different** Admin / Super Admin approves; the new date applies at once, and each approval is used once. Re-locking is a normal lock.
+
+**Year-end close.** Settings → Financial Years → Close shows the checks:
+1. the year is open; 2. locked through its last day; 3. the next year exists; 4. earlier years are closed; 5. no draft or pending approval in the year; 6. all 27 ledger integrity checks pass; 7. the trial balance agrees.
+
+A non-zero 3900 balance is a warning only. An Admin / Super Admin asks for the close (YEAR_END_CLOSE) with a reason; a **different** Admin / Super Admin approves; in one transaction the closing entry (dated the last day) moves every income and expense account into 3300 Retained Earnings and 3200 Drawings into 3100 Capital (D15), and the year is marked closed. **A closed year never reopens** and nothing in it can change; mistakes are corrected by a JV in the next year. Keep at least two Admin / Super Admin users, or unlock and close are impossible. Back up before closing.
+
+### 9.8 Statements (D16, D17)
+Accounting → Statements: Trial Balance, General Ledger, Profit & Loss (excludes the closing entry, so a closed year still shows its profit), Balance Sheet, Cash Flow (direct; Operating = income, expenses, AR / AP; Investing = fixed assets; Financing = capital, drawings, loans; anything else shown as **Unclassified**, never guessed; contra between money accounts excluded), Cashbook, Cash & Bank Position, Supplier Statement, and the voucher, expense and income registers. Every statement exports to CSV (formula cells neutralised, export audited) and prints from the browser (print to PDF). Date ranges are capped at 5 years.
+
+### 9.9 Dashboard
+Cash & bank balances, Expenses Today, Profit & Loss this month and Pending accounting approvals (with "for you" and "yours") are computed from posted journal lines and approval requests only, and only for users allowed to see them; the API (`/api/v1/dashboard`) returns `null` for any section the user may not see. The dashboard only reads.
+
+### 9.10 Upgrading, backup and restore
+Before upgrading: back up (`scripts/backup.sh` or Settings → Backup) with the application stopped; set `DMS_DB_WRITE_KEY` in the server's environment (`openssl rand -hex 32`); then `npx prisma migrate deploy`, `npm run db:seed` (it also registers the write key), `npm run db:verify` (27 / 27), and only then start the application. If a migration fails, do not edit it or mark it applied: run `scripts/restore.sh <backup>` (one transaction, all or nothing; it removes half-applied objects), fix the cause, and deploy again. See docs/DATABASE.md §11.
+
+### 9.11 What the database enforces, and its limits
+Posted sales, purchases, returns, collections, supplier payments, stock adjustments, stock counts, vouchers, expenses, income, journal entries, stock movements, approvals and the audit log cannot be changed or deleted with ordinary SQL either: drafts stay editable, and posted documents change only through the application's posting, approval and reversal steps (docs/DATABASE.md §6, §10, §11). This protection is **not tamper-proof** against someone who holds the application's database credentials, because that role owns the tables and can switch triggers off; a separate runtime role comes with deployment hardening in Phase 6. Keep the credentials secret and run `npm run db:verify` regularly.
+
+**Approvals and the audit log.** The database accepts approval requests and audit entries only from the application's own transactions, which carry the secret write key `DMS_DB_WRITE_KEY` (the database keeps only its SHA-256). With plain SQL, without the key, nobody can create a request, approve, reject, cancel, edit or delete one, or add an audit entry. Even with the key the approval rules hold in the database: a request starts **Pending**; only a different, active user with the right permissions for that type approves or rejects it (the same rules as the Approvals screen); what it is about (type, document, reason, amount in its payload, requester) never changes; once decided it never changes again and an approval cannot be moved to another document; requests are never deleted. The decision and audit times are the database server's clock. Limits: someone holding both the server's environment (the key) and the database login can act in any entitled user's name, as the application does after checking the session; and the table owner can still switch triggers off or replace the key with DDL — both are part of the Phase 6 database-role work. The key is sent to PostgreSQL as a query parameter, so production must keep PostgreSQL's parameter logging off or the key could appear in its logs. Content-Security-Policy and HSTS headers are also deferred to Phase 6. None of these limits is solved yet.

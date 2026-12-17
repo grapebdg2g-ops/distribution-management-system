@@ -1,5 +1,5 @@
 import "server-only";
-import type { Db } from "./db";
+import { prisma, withTx, type Db, type Tx } from "./db";
 
 export interface AuditInput {
   userId?: string | null;
@@ -32,8 +32,16 @@ export function sanitize(v: unknown): unknown {
   return v;
 }
 
+/**
+ * Write an audit entry. Given the root client it opens its own (attested) transaction: the database
+ * takes audit entries only from the application's transactions (migration 20261219001100).
+ */
 export async function audit(db: Db, a: AuditInput) {
-  await db.auditLog.create({
+  if (db === prisma) {
+    await withTx((tx) => audit(tx, a));
+    return;
+  }
+  await (db as Tx).auditLog.create({
     data: {
       userId: a.userId ?? null,
       action: a.action,

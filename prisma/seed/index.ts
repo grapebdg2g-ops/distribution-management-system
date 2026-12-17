@@ -2,6 +2,7 @@ import "dotenv/config";
 import { PrismaPg } from "@prisma/adapter-pg";
 import { PrismaClient } from "../../src/generated/prisma/client";
 import { runSeed } from "./run";
+import { registerWriteKey } from "./write-key";
 
 function dmyToISO(dmy: string) {
   const m = /^(\d{2})-(\d{2})-(\d{4})$/.exec(dmy.trim());
@@ -16,6 +17,9 @@ async function main() {
   if (!password) throw new Error("SEED_ADMIN_PASSWORD is not set");
   const prisma = new PrismaClient({ adapter: new PrismaPg({ connectionString: url }) });
   try {
+    // The application's write key (approval requests and audit entries need it; see write-key.ts).
+    const key = await registerWriteKey((sql) => prisma.$queryRawUnsafe(sql));
+    console.log(`  ✓ database write key ${key}`);
     await runSeed(prisma, {
       adminUsername: process.env.SEED_ADMIN_USERNAME ?? "superadmin",
       adminPassword: password,

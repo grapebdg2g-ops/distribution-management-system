@@ -65,6 +65,8 @@ jobs:
         run: |
           psql -h localhost -U postgres -c "CREATE DATABASE dms_ci" -c "CREATE DATABASE dms_test"
           echo "SEED_ADMIN_PASSWORD=ci-$(openssl rand -hex 16)" >> "$GITHUB_ENV"
+          # The application's database write key (migration 20261219001100), new for every run.
+          echo "DMS_DB_WRITE_KEY=ci-$(openssl rand -hex 32)" >> "$GITHUB_ENV"
 
       - name: Typecheck
         run: npm run typecheck
@@ -111,6 +113,8 @@ jobs:
         run: npm ci
       - name: Generate Prisma client
         run: npx prisma generate
+      - name: Database write key for this run
+        run: echo "DMS_DB_WRITE_KEY=ci-$(openssl rand -hex 32)" >> "$GITHUB_ENV"
       - name: Install Chromium for Playwright
         run: npx playwright install --with-deps chromium
       - name: Production build

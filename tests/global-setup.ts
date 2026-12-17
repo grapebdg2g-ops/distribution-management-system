@@ -1,6 +1,8 @@
 import { execSync } from "node:child_process";
 import { config } from "dotenv";
 import pg from "pg";
+import { registerWriteKey } from "../prisma/seed/write-key";
+import { testWriteKey } from "./test-write-key";
 
 /** Recreate the test database schema from migrations once per test run. */
 export default async function setup() {
@@ -14,4 +16,12 @@ export default async function setup() {
   await client.query("DROP SCHEMA IF EXISTS public CASCADE; CREATE SCHEMA public;");
   await client.end();
   execSync("npx prisma migrate deploy", { env: { ...process.env, DATABASE_URL: url }, stdio: "pipe" });
+  // The application's write key (migration 20261219001100): approval and audit writes need it.
+  const db = new pg.Client({ connectionString: url });
+  await db.connect();
+  try {
+    await registerWriteKey(async (sql) => (await db.query(sql)).rows, testWriteKey(), undefined);
+  } finally {
+    await db.end();
+  }
 }

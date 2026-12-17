@@ -146,8 +146,9 @@ export const SETTINGS = {
 
   // ---------------- Posting ----------------
   "posting.journalApprovalThreshold": def({
-    group: "BUSINESS", section: "Posting & Approvals", label: "Journal vouchers above this amount need approval (৳)", input: "number",
-    schema: moneyStr, default: "50000", sensitive: true,
+    group: "BUSINESS", section: "Posting & Approvals", label: "Journal vouchers and reversals above this amount need approval (৳)", input: "number",
+    schema: moneyStr, default: "50000", sensitive: true, adminOnly: true,
+    help: "Journal vouchers and reversals of vouchers, expenses and income above this amount need a second person's approval. Only an Admin or Super Admin may change it.",
   }),
 
   // ---------------- Notifications ----------------
@@ -188,8 +189,8 @@ export const DOC_TYPES = {
   VOUCHER_PAYMENT: { label: "Payment voucher", prefix: "PV" },
   VOUCHER_CONTRA: { label: "Contra voucher", prefix: "CV" },
   VOUCHER_JOURNAL: { label: "Journal voucher", prefix: "JV" },
-  EXPENSE: { label: "Expense", prefix: "EXP" },
-  INCOME: { label: "Income", prefix: "INC" },
+  EXPENSE: { label: "Expense", prefix: "EX" },
+  INCOME: { label: "Other income", prefix: "IN" },
 } as const;
 export type DocType = keyof typeof DOC_TYPES;
 

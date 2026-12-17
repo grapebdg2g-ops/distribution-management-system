@@ -3,7 +3,7 @@
  * These tests bypass the posting engine and write raw rows on purpose.
  */
 import { beforeAll, describe, expect, it } from "vitest";
-import { prisma } from "@/server/db";
+import { prisma, withTx } from "@/server/db";
 import { postJournal } from "@/server/posting/journal";
 import { freshDb, superAdmin } from "../helpers";
 
@@ -90,10 +90,19 @@ describe("database-level accounting integrity", () => {
 
   it("rejects entries dated outside the financial year or in a closed year", async () => {
     await expect(rawEntry(prisma, { date: "2027-07-01" })).rejects.toThrow(/DMS_DATE_OUTSIDE_FY/);
-    const closed = await prisma.financialYear.create({
-      data: { name: "FY 2025-26", startDate: new Date("2025-07-01T00:00:00Z"), endDate: new Date("2026-06-30T00:00:00Z"), isClosed: true },
-    });
-    await expect(rawEntry(prisma, { date: "2026-01-10", fy: closed.id })).rejects.toThrow(/DMS_FY_CLOSED/);
+    const data = { name: "FY 2025-26", startDate: new Date("2025-07-01T00:00:00Z"), endDate: new Date("2026-06-30T00:00:00Z"), isClosed: true };
+    // Since Phase 4 a year can only be closed through an approved year-end close, never inserted closed.
+    await expect(prisma.financialYear.create({ data })).rejects.toThrow(/DMS_FY_PROTECTED/);
+    // A closed year (built here with the year guard switched off, then rolled back) still takes no entries.
+    await expect(
+      prisma.$transaction(async (tx) => {
+        await tx.$executeRawUnsafe(`ALTER TABLE "financial_years" DISABLE TRIGGER "fy_guard"`);
+        const closed = await tx.financialYear.create({ data });
+        await tx.$executeRawUnsafe(`ALTER TABLE "financial_years" ENABLE TRIGGER "fy_guard"`);
+        await rawEntry(tx, { date: "2026-01-10", fy: closed.id });
+      }),
+    ).rejects.toThrow(/DMS_FY_CLOSED/);
+    expect(await prisma.financialYear.count({ where: { name: "FY 2025-26" } })).toBe(0);
   });
 
   it("rejects overlapping financial years", async () => {
@@ -130,7 +139,8 @@ describe("database-level accounting integrity", () => {
   });
 
   it("makes audit logs and login history append-only", async () => {
-    const a = await prisma.auditLog.create({ data: { action: "TEST", entity: "Test" } });
+    // Written by the application (its transactions carry the write key; migration 20261219001100).
+    const a = await withTx((tx) => tx.auditLog.create({ data: { action: "TEST", entity: "Test" } }));
     await expect(prisma.auditLog.update({ where: { id: a.id }, data: { action: "HACK" } })).rejects.toThrow(/DMS_IMMUTABLE/);
     await expect(prisma.auditLog.delete({ where: { id: a.id } })).rejects.toThrow(/DMS_IMMUTABLE/);
     const h = await prisma.loginHistory.create({ data: { username: "x", success: false } });
@@ -138,9 +148,14 @@ describe("database-level accounting integrity", () => {
   });
 
   it("enforces maker-checker on approvals", async () => {
+    // A request is created pending (migration 20261219001100); deciding one's own is refused.
+    const r = await withTx((tx) => tx.approvalRequest.create({ data: { type: "STOCK_ADJUSTMENT", entity: "StockAdjustment", entityId: "x", reason: "r", requestedById: userId } }));
     await expect(
-      prisma.approvalRequest.create({ data: { type: "STOCK_ADJUSTMENT", entity: "StockAdjustment", entityId: "x", reason: "r", requestedById: userId, decidedById: userId } }),
+      withTx((tx) => tx.approvalRequest.update({ where: { id: r.id }, data: { status: "APPROVED", decidedById: userId, decidedAt: new Date() } })),
     ).rejects.toThrow(/approval_not_self/);
+    await expect(
+      withTx((tx) => tx.approvalRequest.create({ data: { type: "STOCK_ADJUSTMENT", entity: "StockAdjustment", entityId: "y", reason: "r", requestedById: userId, decidedById: userId } })),
+    ).rejects.toThrow(/must be PENDING and undecided/);
   });
 
   it("allows a single default warehouse, walk-in customer and current FY", async () => {

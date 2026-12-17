@@ -6,11 +6,20 @@ import { hashPassword } from "@/server/auth/password";
 export const ADMIN_PASSWORD = "TestOnly-Seed-2026";
 export const TODAY = "2026-12-15";
 
-/** Wipe all data (TRUNCATE bypasses the immutability row triggers) and re-seed configuration. */
+/** Wipe all data and re-seed configuration (test databases only). */
 export async function freshDb() {
   const tables = await prisma.$queryRaw<{ tablename: string }[]>`
     SELECT tablename FROM pg_tables WHERE schemaname = 'public' AND tablename <> '_prisma_migrations'`;
-  await prisma.$executeRawUnsafe(`TRUNCATE ${tables.map((t) => `"${t.tablename}"`).join(", ")} RESTART IDENTITY CASCADE`);
+  // Protected tables refuse TRUNCATE (migration 20261219000900); the test wipe switches that trigger off
+  // for its own transaction only.
+  const guarded = await prisma.$queryRaw<{ tablename: string }[]>`
+    SELECT c.relname AS tablename FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid
+    JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'public' AND t.tgname = 'dms_no_truncate'`;
+  await prisma.$transaction(async (tx) => {
+    for (const g of guarded) await tx.$executeRawUnsafe(`ALTER TABLE "${g.tablename}" DISABLE TRIGGER "dms_no_truncate"`);
+    await tx.$executeRawUnsafe(`TRUNCATE ${tables.map((t) => `"${t.tablename}"`).join(", ")} RESTART IDENTITY CASCADE`);
+    for (const g of guarded) await tx.$executeRawUnsafe(`ALTER TABLE "${g.tablename}" ENABLE TRIGGER "dms_no_truncate"`);
+  });
   for (const seq of ["product_code_seq", "supplier_code_seq", "customer_code_seq", "rep_code_seq", "employee_code_seq"]) await prisma.$executeRawUnsafe(`ALTER SEQUENCE "${seq}" RESTART WITH 1`);
   await runSeed(prisma, {
     adminUsername: "superadmin",

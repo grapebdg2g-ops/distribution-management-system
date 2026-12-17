@@ -39,8 +39,8 @@ export async function reconfigureSequence(tx: Tx, id: string, data: { prefix: st
  * Gap-free document number. MUST run inside the posting transaction: the sequence row is
  * locked FOR UPDATE, so concurrent postings serialize and a rollback releases the number.
  */
-export async function nextDocNumber(tx: Tx, docType: DocType, dateISO: string): Promise<string> {
-  const fy = await openFinancialYearFor(tx, dateISO);
+export async function nextDocNumber(tx: Tx, docType: DocType, dateISO: string, opts: { allowLocked?: boolean } = {}): Promise<string> {
+  const fy = await openFinancialYearFor(tx, dateISO, opts);
   await ensureSequences(tx, fy);
   const rows = await tx.$queryRaw<{ id: string; prefix: string; nextNumber: number; padding: number }[]>`
     SELECT "id", "prefix", "nextNumber", "padding" FROM "document_sequences"

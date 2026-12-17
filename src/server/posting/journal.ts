@@ -29,6 +29,8 @@ export interface JournalInput {
   lines: JournalLineInput[];
   userId: string;
   reversalOfId?: string | null;
+  /** Phase 4: the approval that allows this entry (large / Opening-Equity JV, large reversal, year-end close). */
+  approvalRequestId?: string | null;
 }
 
 /**
@@ -40,7 +42,9 @@ export async function postJournal(tx: Tx, input: JournalInput) {
   if (!input.narration?.trim()) throw new AppError("VALIDATION_ERROR", "Narration is required");
   if (input.lines.length < 2) throw new AppError("UNBALANCED_JOURNAL", "A journal entry needs at least two lines");
 
-  const fy = await openFinancialYearFor(tx, input.date);
+  // Only the year-end closing entry may be dated inside the locked period (the database requires its approved close).
+  const allowLocked = input.source === "YEAR_END_CLOSE";
+  const fy = await openFinancialYearFor(tx, input.date, { allowLocked });
 
   // Resolve accounts once.
   const keys = [...new Set(input.lines.flatMap((l) => ("key" in l.account ? [l.account.key] : [])))];
@@ -74,7 +78,7 @@ export async function postJournal(tx: Tx, input: JournalInput) {
     throw new AppError("UNBALANCED_JOURNAL", `Debits (${totalDr.toFixed(2)}) must equal credits (${totalCr.toFixed(2)})`);
   }
 
-  const entryNo = await nextDocNumber(tx, "JOURNAL", input.date);
+  const entryNo = await nextDocNumber(tx, "JOURNAL", input.date, { allowLocked });
   const date = isoToDbDate(input.date);
   const entry = await tx.journalEntry.create({
     data: {
@@ -87,6 +91,7 @@ export async function postJournal(tx: Tx, input: JournalInput) {
       totalDebit: moneyStr(totalDr),
       totalCredit: moneyStr(totalCr),
       reversalOfId: input.reversalOfId ?? null,
+      approvalRequestId: input.approvalRequestId ?? null,
       createdById: input.userId,
     },
   });
@@ -112,13 +117,16 @@ export async function postJournal(tx: Tx, input: JournalInput) {
  * Reverse a posted entry: equal and opposite lines dated `date`, original marked REVERSED.
  * Posted entries are never edited or deleted.
  */
-export async function reverseJournal(tx: Tx, entryId: string, opts: { date: string; reason: string; userId: string }) {
+export async function reverseJournal(tx: Tx, entryId: string, opts: { date: string; reason: string; userId: string; approvalRequestId?: string | null }) {
   if (!opts.reason?.trim()) throw new AppError("VALIDATION_ERROR", "A reason is required to reverse an entry");
   const rows = await tx.$queryRaw<{ id: string }[]>`SELECT "id" FROM "journal_entries" WHERE "id" = ${entryId} FOR UPDATE`;
   if (!rows.length) throw new AppError("NOT_FOUND", "Journal entry not found");
   const orig = await tx.journalEntry.findUniqueOrThrow({ where: { id: entryId }, include: { lines: { orderBy: { lineNo: "asc" } } } });
   if (orig.status === "REVERSED") throw new AppError("CONFLICT", `Entry ${orig.entryNo} is already reversed`);
   if (orig.reversalOfId) throw new AppError("CONFLICT", "A reversal entry cannot itself be reversed; post a new entry instead");
+  // Step 9: nothing in a closed financial year is reversed (the database refuses the same).
+  const origYear = await tx.financialYear.findUniqueOrThrow({ where: { id: orig.financialYearId }, select: { name: true, isClosed: true } });
+  if (origYear.isClosed) throw new AppError("PERIOD_CLOSED", `${orig.entryNo} belongs to ${origYear.name}, which is closed; it cannot be reversed`, { code: "PERIOD_LOCKED" });
   if (opts.date < dbDateToISO(orig.date)) throw new AppError("VALIDATION_ERROR", "Reversal date cannot be before the original entry date");
 
   const reversal = await postJournal(tx, {
@@ -128,6 +136,7 @@ export async function reverseJournal(tx: Tx, entryId: string, opts: { date: stri
     narration: `Reversal of ${orig.entryNo}: ${opts.reason.trim()}`,
     userId: opts.userId,
     reversalOfId: orig.id,
+    approvalRequestId: opts.approvalRequestId ?? null,
     lines: orig.lines.map((l) => ({
       account: { id: l.accountId },
       debit: l.credit.toString(),
