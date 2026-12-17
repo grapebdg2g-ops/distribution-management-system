@@ -124,6 +124,20 @@ describe("SR/DSR Receivable (1250) and Commission Payable (2300)", () => {
   });
 });
 
+describe("Settings → Roles with the Phase 5 keys", () => {
+  it("saves a role holding salary and field-collection keys; an unknown key is still refused", async () => {
+    const { getRole, updateRole } = await import("@/server/modules/roles/service");
+    const role = await prisma.role.findUniqueOrThrow({ where: { code: "SALES_REPRESENTATIVE" } });
+    const current = (await getRole(role.id)).permissions;
+    expect(current).toContain("field_collections:CREATE");
+    await updateRole(admin.auth, role.id, { name: role.name, permissions: [...current, "reports:VIEW"] }, meta);
+    expect(await grantsOf("SALES_REPRESENTATIVE")).toEqual([...current, "reports:VIEW"].sort());
+    await expect(updateRole(admin.auth, role.id, { name: role.name, permissions: [...current, "field_collections:APPROVE"] }, meta)).rejects.toThrow(/Unknown permission/);
+    await expect(updateRole(admin.auth, role.id, { name: role.name, permissions: [...current, "Bad_Key:VIEW"] }, meta)).rejects.toThrow();
+    await updateRole(admin.auth, role.id, { name: role.name, permissions: current }, meta);
+  });
+});
+
 describe("seed (docs/PHASE5_PLAN.md §5)", () => {
   it("creates the SR/DSR Cash Shortage Write-off expense account under 6000 (B7)", async () => {
     const a = await prisma.chartOfAccount.findUniqueOrThrow({ where: { systemKey: "SR_SHORTAGE_WRITE_OFF" }, include: { parent: true } });
