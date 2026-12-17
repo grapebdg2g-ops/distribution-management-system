@@ -96,6 +96,12 @@
 |---|---|
 | S1 — DECIDED (owner, Step 1 review) | **Salary accounts (option B).** The existing **2400 Salaries Payable** stays completely unchanged (system status, postings, balance); nothing is transferred or reclassified. A new **2410 Salaries Payable (Payroll)** is created for salary documents only. The existing **6100 Salaries & Wages** becomes a system account with its system key (code, name and balance unchanged). Salary journal: **`Dr 6100 Salaries & Wages / Cr 2410 Salaries Payable (Payroll)`**, with the **employee on every journal line**. Ordinary vouchers, expenses and income may not post to 2410. Implemented in **Step 6** (salary module). Where this plan says "Salaries Payable" for salary documents, it means 2410. |
 
+### 1.4c Step 3 review decision (17-12-2026) — DECIDED
+
+| # | Decision |
+|---|---|
+| R1 — DECIDED (owner, Step 3 review on `6a82bc7`) | **Reversal of posted shortage write-offs and commission offsets.** (1) A posted write-off or commission offset is **never edited or deleted**. (2) A posted document is reversible **only through a separate compensating reversal document**. (3) Reversal needs a **mandatory reason** and **both `sr:APPROVE` and `accounting:APPROVE`**. (4) The configured **`posting.journalApprovalThreshold`** decides direct reversal (≤) versus an approval request (strictly >). (5) The **original poster cannot directly reverse** their own document. (6) For approval requests **requester ≠ approver**; **O1 is preserved** (the original poster may approve another user's request when holding both permissions). (7) **Every reversal attempt and outcome** is recorded in the audit log. (8) The **original document and its posting date are preserved**; the reversal creates a **separate accounting entry**. Step 3 interpretations 1–4 and 6–9 approved as reported; interpretation 5 is replaced by R1. Implementation impact and the points awaiting the owner: §18. |
+
 ### 1.5 Revision log
 
 | Rev. | Date | Change |
@@ -110,6 +116,7 @@
 | Final | 17-12-2026 | Finalised from Draft rev. 7 without changing any decision: O1 recorded as **CONFIRMED — NO CHANGE REQUIRED** (owner, 17-12-2026); all wording suggesting a pending owner decision removed; title set to "Phase 5 Final Plan — Awaiting Separate Implementation Authorization"; full consistency review |
 | Final, corr. 1 | 17-12-2026 | Two technical consistency corrections, no decision changed: (1) `db:verify` check 5 now fully reconciles field-collection reversals with SR deposit reversals (direct: both permissions, reverser ≠ original poster; above threshold: approved request, requester ≠ approver, approver holds both permissions; O1 preserved), check 2 points to it; (2) P5-Q20 parameter-logging verification explicitly covers both `log_parameter_max_length` and `log_parameter_max_length_on_error` (§6, §9, §10, §11, §13, §16) |
 | Final, corr. 1 + S1 | 17-12-2026 | Owner decision S1 recorded at the Step 1 review (salary accounts, option B: 2400 unchanged, new 2410 for salary documents, 6100 system account; implemented in Step 6). No other decision changed |
+| Final, corr. 1 + S1 + R1 | 17-12-2026 | Owner decision R1 recorded at the Step 3 review (reversal of posted write-offs and commission offsets); M2, §15 (new Step 3R before Step 4) and §17 aligned; impact assessment and implementation points awaiting the owner in §18. No other decision changed |
 
 ---
 
@@ -168,6 +175,7 @@
 - **Deposit reversal (P5-Q8, C3, D2):** journal `Dr 1250 (rep) / Cr money account` (mirror of the deposit), period lock applies. Reverser / approver must hold **`sr:APPROVE` and `accounting:APPROVE`** with a **mandatory reason**; the maker never approves own request (service **and** database, `canDecide` ↔ `dms_may_decide`). C3 / D2 name ৳50,000, applied through the configured threshold below. Model (D2, Phase 4 D7): **≤ threshold** — direct reversal by an entitled user with a mandatory reason; that user may **not** be the user who posted the original deposit. **> threshold** — reversal request, then independent approval by a different entitled user; posting happens in the approval transaction. Threshold, "strictly above" and the reversal date follow Phase 4 (setting `posting.journalApprovalThreshold`, default ৳50,000; Phase 4 C2, R12, D8; see §17 note). Overdraw policy applies to the money-account credit; double reversal refused.
 - **Shortage (P5-Q7):** a shortfall simply stays on the rep's SR Receivable. **Write-off** is a separate document needing independent second-person approval by a user holding `sr:APPROVE` **and** `accounting:APPROVE` (B3): `Dr SR/DSR Cash Shortage Write-off (6000 group, B7) / Cr 1250 SR/DSR Receivable (rep)`. **Recovery** is a deposit (cash) or an offset.
 - **Commission offset (P5-Q7, B3):** a separate document with independent second-person approval (`sr:APPROVE` **and** `accounting:APPROVE`): `Dr 2300 Commission Payable (rep) / Cr 1250 SR/DSR Receivable (rep)`, never above either balance.
+- **Reversal of a posted write-off or commission offset (R1):** only through a **separate compensating reversal document**; the original document, its journal lines and its posting date are kept unchanged. Journal: the mirror of the original (write-off: `Dr 1250 SR/DSR Receivable (rep) / Cr 6860`; offset: `Dr 1250 (rep) / Cr 2300 Commission Payable (rep)`), source `REVERSAL` linked to the original entry. **Mandatory reason**; **`sr:APPROVE` and `accounting:APPROVE`**; threshold model as E1 / D2 (setting `posting.journalApprovalThreshold`, ≤ direct, strictly > request + independent approval, requester ≠ approver, O1 preserved); the **original poster** (the user whose approval posted it) **cannot reverse it directly**; reversed at most once; every attempt and outcome audited; application **and** database enforcement. Open implementation points: §18.
 - Every shortage write-off, recovery and offset is its own posted transaction; nothing posted is edited or deleted; corrections by reversal.
 - **D10 (P5-Q9):** vouchers still refuse 1250 and 2300; only these documents and M3 post to them (engine **and** database).
 
@@ -411,6 +419,7 @@ Dependencies: merged Phases 1–4 (`712fded`). External: SMTP server details (on
 | 1 | Migrations (enums first) and engine changes: new journal sources, 1250 / 2300 / Salaries Payable line rules, `dms_may_decide` update, new permissions | M10 |
 | 2 | Areas, rep profiles, hierarchy, customer assignments, self-service scoping | M1 |
 | 3 | Field collections (entry, posting, cancellation E2, reversal E1 / F1), deposits (+ reversal D2), shortage write-off, commission offset documents | M2 |
+| 3R | R1: compensating reversal documents for posted shortage write-offs and commission offsets (enum migration first, then the table and guards), approvals routing, UI, tests, `db:verify` checks — **scope and design in §18; starts only after the owner approves §18** | M2 |
 | 4 | Commission rules, monthly statements, approval, posting, payment, clawback | M3 |
 | 5 | Targets and performance | M4 |
 | 6 | Staff profiles; salary sheets, approval, posting, payment | M7 |
@@ -441,7 +450,7 @@ One draft PR from a `phase-5` branch (created only after the separate implementa
 
 ## 17. Confirmations and notes
 
-All owner decisions P5-Q1 – Q21, B1 – B8, C1 – C3, D1 – D3, E1 – E2 and F1 are **DECIDED** (§1). No owner decision is open.
+All owner decisions P5-Q1 – Q21, B1 – B8, C1 – C3, D1 – D3, E1 – E2, F1, S1 and R1 are **DECIDED** (§1). The implementation points of R1 listed in §18.3 await the owner's review; Step 3R and Step 4 do not start before it.
 
 | # | Item | Rule (unchanged) | Status |
 |---|---|---|---|
@@ -452,3 +461,33 @@ All owner decisions P5-Q1 – Q21, B1 – B8, C1 – C3, D1 – D3, E1 – E2 an
 **Implementation blockers:** none. External dependencies only for real sending: SMTP server details (configuration only) and a future approved SMS provider (not part of Phase 5).
 
 *End of Phase 5 Final Plan. Awaiting the owner's separate, explicit Phase 5 implementation authorization; Phase 6 is not started.*
+
+---
+
+## 18. R1 impact assessment (Step 3 review, 17-12-2026) — awaiting owner review
+
+Nothing below is implemented. No Step 3 behaviour has been changed; commit `6a82bc7` is unchanged.
+
+### 18.1 Effect on the approved Step 3 behaviour
+- **Unchanged:** field-collection entry, posting, cancellation and reversal; deposits and their reversal; requesting, approving, rejecting and posting write-offs and offsets; the SR/DSR Receivable and Commission Payable floors; every existing guard, permission and test.
+- **Added only:** a new reversal path for *posted* write-offs and offsets. The existing rule "a decided write-off or commission offset never changes" stays exactly as it is under the recommended design (§18.3, point 1).
+
+### 18.2 Impact by area
+
+| Area | Impact |
+|---|---|
+| Database | **Two new forward-only migrations** after `20261220000300` (PostgreSQL cannot use a new enum value in the transaction that adds it, as in Step 1): `20261220000400_phase5_sr_adjustment_reversal_enums` — approval types `SR_WRITE_OFF_REVERSAL`, `COMMISSION_OFFSET_REVERSAL`; `20261220000500_phase5_sr_adjustment_reversals` — the reversal document table, its guard and deferred journal check, and `CREATE OR REPLACE` of `dms_may_decide` to add the two new types to the "both permissions" group (an additive redefinition in a new migration; no existing migration edited). No existing row changes. |
+| Posting engine | **No change.** The existing `reverseJournal` produces the mirror entry (source `REVERSAL`, `reversalOfId` = original entry) and marks the original **journal entry** `REVERSED`, as for every Phase 3–4 reversal; the line rule `jel_rep_accounts` already allows a `REVERSAL` of an `SR_WRITE_OFF` / `COMMISSION_OFFSET` entry on 1250 / 2300. Reversals debit 1250 and credit 6860 or 2300, so neither the 1250 nor the 2300 floor can be breached. The Phase 4 D8 date rule and closed-year refusal apply as for other reversals. |
+| Approvals | Two new approval types, decided by a user holding `sr:APPROVE` **and** `accounting:APPROVE` (`canDecide` ↔ `dms_may_decide`), requester ≠ approver, O1 preserved; routed in `approvals/decide.ts`; listed in the SR & DSR approvals inbox; an approved request posts the reversal in the approval transaction (as E1 / D2). |
+| Permissions | **No new permission.** Uses `sr:APPROVE` + `accounting:APPROVE` (as E1 / D2). |
+| Services / API / UI | New service functions (reverse, apply, decide), `POST /api/v1/sr-write-offs/[id]/reverse` and `/api/v1/commission-offsets/[id]/reverse`, a "Reverse" / "Request reversal" action on the write-off and offset lists, reversal shown against the original, new document numbers (`SWR-`, `COR-`, application setting, no migration). Refused attempts recorded with the existing `auditRefusal`. |
+| Tests | New integration tests: direct reversal at the threshold (= direct, +0.01 = request), poster refused (direct), requester ≠ approver, O1 (poster approves another user's request), both permissions required, reason required, double reversal and concurrent reversal refused, pending-request duplicate refused, original row and its posting date unchanged, reversal journal mirrors the original with its own date, audit of every attempt and outcome, direct-SQL attacks (insert without approval, wrong journal, edit / delete of a reversal, edit of the original), rejection path. E2E: one write-off reversal. Existing tests unchanged. |
+| `db:verify` | Proposed new checks (delivered with Step 3R rather than waiting for Step 9): (a) every write-off / offset reversal points to the mirror `REVERSAL` entry of its original's entry with the same amount; (b) each posted write-off / offset has at most one reversal, and its journal entry is `REVERSED` exactly when a reversal exists; (c) every reversal above the threshold carries an approved request of the right type decided by someone other than the requester, every direct one was made by a holder of both permissions who did not post the original. |
+
+### 18.3 Points for the owner's review (no business rule invented)
+1. **Document model (recommended: A).** **A** — a separate table `sr_adjustment_reversals` (own number, date, amount, reason, link to exactly one write-off **or** offset, reversal entry, approval, who and when); the original row stays exactly as posted (status `POSTED`), and "reversed" is shown from the existing reversal row (not stored twice). This matches R1 (2) and (8) literally and leaves the Step 3 guard untouched. **B** — add a `REVERSED` status and reversal fields on the original row, as Step 3 does for deposits and field collections; consistent with C3 / E1 but it edits the original row and needs a new enum value and a change to the Step 3 guard.
+2. **Reversal date.** Proposed: the Phase 4 D8 rule already used by E1 / D2 — the original date while its period is open, otherwise today; the original's posting date is never changed.
+3. **Inactive SR/DSR.** Reversing re-opens a balance on the rep (1250, and 2300 for an offset), but a rep can only be deactivated with zero balances. Proposed: refuse the reversal while the rep is inactive (reactivate first). This is a rule not stated in R1, so it needs the owner's confirmation; the alternative is to allow it and leave a balance on an inactive rep.
+4. **"Original poster" for (5).** A write-off / offset is posted by the approval of its request, so the poster is the **approver** recorded on the document (`decidedById`). Proposed: the approver of the original cannot reverse it directly; the original **requester** is not additionally barred from a direct reversal (as F1 / D2 bar only the poster). Owner to confirm.
+5. **Database hardening found during the assessment (not caused by R1).** The database today accepts a raw `REVERSAL` journal of a field-collection receipt, a deposit or a write-off / offset entry that is not linked from its document (no application route does this; found with a direct test against the engine). Proposed: in migration `…0500`, a commit-time guard that a `REVERSAL` of an `SR_COLLECTION`, `SR_DEPOSIT`, `SR_WRITE_OFF` or `COMMISSION_OFFSET` entry must be referenced by its document's reversal record. Phase 3 office receipts (and other Phase 2–3 documents) have the same pre-existing pattern; proposed to record it as a Phase 6 open item and not change it in Phase 5.
+
