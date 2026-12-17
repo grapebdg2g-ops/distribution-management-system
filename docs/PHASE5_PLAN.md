@@ -90,6 +90,12 @@
 | E2 — DECIDED | **Pending field collection cancellation (option A).** The **entry creator** may cancel their own pending entry; a **Sales Representative only their own entries**; **any `sr:POST` user** may cancel any pending entry. **Mandatory reason**; who, when and why recorded. A cancelled entry can **never be posted or restored** to pending. A **posted** entry can never be cancelled — only reversed under E1. |
 | F1 — DECIDED (17-12-2026) | **Direct reversal of a posted field collection (option A).** The user who **originally posted** a field collection must **not directly reverse** that same collection. At or below the configured `posting.journalApprovalThreshold`, direct reversal is allowed only to an entitled user who holds **both `sr:APPROVE` and `accounting:APPROVE`**, is **not the original field-collection poster**, and gives a **mandatory reason**. Strictly above the threshold the E1 process is unchanged: reversal request, independent second-person approval, requester ≠ approver, approver holds both permissions. F1 decides only who may perform a **direct** reversal; it adds **no** restriction on who may submit an above-threshold request. All other E1 requirements stay (never below zero, deposit reversal first, Phase 4 D7 threshold setting and D8 date rule, posted data never edited or deleted, application **and** database enforcement, complete audit). |
 
+### 1.4b Implementation-time decision (Step 1 review, 17-12-2026) — DECIDED
+
+| # | Decision |
+|---|---|
+| S1 — DECIDED (owner, Step 1 review) | **Salary accounts (option B).** The existing **2400 Salaries Payable** stays completely unchanged (system status, postings, balance); nothing is transferred or reclassified. A new **2410 Salaries Payable (Payroll)** is created for salary documents only. The existing **6100 Salaries & Wages** becomes a system account with its system key (code, name and balance unchanged). Salary journal: **`Dr 6100 Salaries & Wages / Cr 2410 Salaries Payable (Payroll)`**, with the **employee on every journal line**. Ordinary vouchers, expenses and income may not post to 2410. Implemented in **Step 6** (salary module). Where this plan says "Salaries Payable" for salary documents, it means 2410. |
+
 ### 1.5 Revision log
 
 | Rev. | Date | Change |
@@ -103,6 +109,7 @@
 | 7 | 17-12-2026 | F1 recorded as DECIDED; F1 open-question marker removed; M2, database guards, API / service authorisation, permission matrix, security and audit, `db:verify`, integration and E2E tests, risks, acceptance and Step 3 aligned; deposit-reversal wording tied to the configured threshold; full-plan consistency review (observation O1) |
 | Final | 17-12-2026 | Finalised from Draft rev. 7 without changing any decision: O1 recorded as **CONFIRMED — NO CHANGE REQUIRED** (owner, 17-12-2026); all wording suggesting a pending owner decision removed; title set to "Phase 5 Final Plan — Awaiting Separate Implementation Authorization"; full consistency review |
 | Final, corr. 1 | 17-12-2026 | Two technical consistency corrections, no decision changed: (1) `db:verify` check 5 now fully reconciles field-collection reversals with SR deposit reversals (direct: both permissions, reverser ≠ original poster; above threshold: approved request, requester ≠ approver, approver holds both permissions; O1 preserved), check 2 points to it; (2) P5-Q20 parameter-logging verification explicitly covers both `log_parameter_max_length` and `log_parameter_max_length_on_error` (§6, §9, §10, §11, §13, §16) |
+| Final, corr. 1 + S1 | 17-12-2026 | Owner decision S1 recorded at the Step 1 review (salary accounts, option B: 2400 unchanged, new 2410 for salary documents, 6100 system account; implemented in Step 6). No other decision changed |
 
 ---
 
