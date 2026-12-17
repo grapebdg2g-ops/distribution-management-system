@@ -116,6 +116,7 @@
 | Final | 17-12-2026 | Finalised from Draft rev. 7 without changing any decision: O1 recorded as **CONFIRMED — NO CHANGE REQUIRED** (owner, 17-12-2026); all wording suggesting a pending owner decision removed; title set to "Phase 5 Final Plan — Awaiting Separate Implementation Authorization"; full consistency review |
 | Final, corr. 1 | 17-12-2026 | Two technical consistency corrections, no decision changed: (1) `db:verify` check 5 now fully reconciles field-collection reversals with SR deposit reversals (direct: both permissions, reverser ≠ original poster; above threshold: approved request, requester ≠ approver, approver holds both permissions; O1 preserved), check 2 points to it; (2) P5-Q20 parameter-logging verification explicitly covers both `log_parameter_max_length` and `log_parameter_max_length_on_error` (§6, §9, §10, §11, §13, §16) |
 | Final, corr. 1 + S1 | 17-12-2026 | Owner decision S1 recorded at the Step 1 review (salary accounts, option B: 2400 unchanged, new 2410 for salary documents, 6100 system account; implemented in Step 6). No other decision changed |
+| Final, corr. 1 + S1 + R1 + §18 | 17-12-2026 | §18.3 points 1–5 approved as proposed (owner); Step 3R authorized and implemented; Phase 2–3 raw-reversal gap added to the Phase 6 open items (§9.2). No other decision changed |
 | Final, corr. 1 + S1 + R1 | 17-12-2026 | Owner decision R1 recorded at the Step 3 review (reversal of posted write-offs and commission offsets); M2, §15 (new Step 3R before Step 4) and §17 aligned; impact assessment and implementation points awaiting the owner in §18. No other decision changed |
 
 ---
@@ -346,6 +347,7 @@ Illustrative figures only (rates are examples, not proposed values). Customer **
 - The holder of both the database login and `DMS_DB_WRITE_KEY` can act as an entitled user (closed by the role separation).
 - CSP (nonces) and HSTS (at the HTTPS reverse proxy).
 - Attachments and their storage with the backup / restore design (P5-Q12); performance; drills; deployment.
+- **Unlinked raw reversals of Phase 2–3 document entries** (R1 §18.3 point 5): the database accepts a `REVERSAL` journal of, for example, an office collection, invoice, purchase or supplier-payment entry that is not recorded by its document (no application route does this). Closed in Phase 5 only for the Phase 5 documents (migration `20261220000500`); the Phase 2–3 equivalent is a Phase 6 open item.
 
 These stay documented as **open** in every Phase 5 document; Phase 5 does not claim to solve them.
 
@@ -419,7 +421,7 @@ Dependencies: merged Phases 1–4 (`712fded`). External: SMTP server details (on
 | 1 | Migrations (enums first) and engine changes: new journal sources, 1250 / 2300 / Salaries Payable line rules, `dms_may_decide` update, new permissions | M10 |
 | 2 | Areas, rep profiles, hierarchy, customer assignments, self-service scoping | M1 |
 | 3 | Field collections (entry, posting, cancellation E2, reversal E1 / F1), deposits (+ reversal D2), shortage write-off, commission offset documents | M2 |
-| 3R | R1: compensating reversal documents for posted shortage write-offs and commission offsets (enum migration first, then the table and guards), approvals routing, UI, tests, `db:verify` checks — **scope and design in §18; starts only after the owner approves §18** | M2 |
+| 3R | R1: compensating reversal documents for posted shortage write-offs and commission offsets (enum migration first, then the table and guards), approvals routing, UI, tests, `db:verify` checks, the Phase 5 raw-reversal guard — **design approved in §18 (owner, 17-12-2026)** | M2 |
 | 4 | Commission rules, monthly statements, approval, posting, payment, clawback | M3 |
 | 5 | Targets and performance | M4 |
 | 6 | Staff profiles; salary sheets, approval, posting, payment | M7 |
@@ -450,7 +452,7 @@ One draft PR from a `phase-5` branch (created only after the separate implementa
 
 ## 17. Confirmations and notes
 
-All owner decisions P5-Q1 – Q21, B1 – B8, C1 – C3, D1 – D3, E1 – E2, F1, S1 and R1 are **DECIDED** (§1). The implementation points of R1 listed in §18.3 await the owner's review; Step 3R and Step 4 do not start before it.
+All owner decisions P5-Q1 – Q21, B1 – B8, C1 – C3, D1 – D3, E1 – E2, F1, S1 and R1 are **DECIDED** (§1). The implementation points of R1 (§18.3) were approved by the owner; Step 3R implements them. Step 4 starts only on the owner's separate approval.
 
 | # | Item | Rule (unchanged) | Status |
 |---|---|---|---|
@@ -464,9 +466,9 @@ All owner decisions P5-Q1 – Q21, B1 – B8, C1 – C3, D1 – D3, E1 – E2, F
 
 ---
 
-## 18. R1 impact assessment (Step 3 review, 17-12-2026) — awaiting owner review
+## 18. R1 impact assessment (Step 3 review, 17-12-2026) — APPROVED (owner, 17-12-2026); implemented in Step 3R
 
-Nothing below is implemented. No Step 3 behaviour has been changed; commit `6a82bc7` is unchanged.
+The owner approved all five points of §18.3 as proposed (point 1: option A; point 2: D8 date; point 3: refused while the rep is inactive; point 4: the approver who posted the document is its original poster, the requester is not barred; point 5: the raw-reversal gap closed for the Phase 5 documents, the Phase 2–3 equivalent recorded as a Phase 6 open item, §9.2) and authorized Step 3R only. Step 3 behaviour (commit `6a82bc7`) is unchanged; Step 3R adds the reversal path. Implementation: migrations `20261220000400_phase5_sr_adjustment_reversal_enums` and `20261220000500_phase5_sr_adjustment_reversals` (docs/DATABASE.md §12). `db:verify` check (c) checks the threshold in force at the time, the approval and the original-poster rule; it does not re-check the reverser's permissions at verification time (a later role change would report a correct historical reversal as wrong) — permissions are enforced when the reversal is written, by the service and the database guard.
 
 ### 18.1 Effect on the approved Step 3 behaviour
 - **Unchanged:** field-collection entry, posting, cancellation and reversal; deposits and their reversal; requesting, approving, rejecting and posting write-offs and offsets; the SR/DSR Receivable and Commission Payable floors; every existing guard, permission and test.

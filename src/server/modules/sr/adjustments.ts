@@ -1,17 +1,19 @@
 import "server-only";
 import { prisma, withTx, type Tx } from "../../db";
-import { AppError, notFound, rule } from "../../errors";
+import { AppError, forbidden, notFound, rule } from "../../errors";
 import { audit } from "../../audit";
 import { parseInput } from "../../validate";
-import type { AuthContext } from "../../auth/session";
+import { can, type AuthContext } from "../../auth/session";
 import type { ListQuery } from "../../http/handler";
 import { nextDocNumber } from "../../posting/numbering";
-import { postJournal } from "../../posting/journal";
+import { postJournal, reverseJournal } from "../../posting/journal";
 import { assertNotFuture } from "../purchases/service";
-import { decideApprovalIn, requestApprovalIn } from "../approvals/service";
+import { decideApprovalIn, requestApproval, requestApprovalIn } from "../approvals/service";
+import { approvalThreshold, reversalDate } from "../accounting/reversals";
 import type { RepScope } from "./scope";
-import { lockRep, repBalance } from "./ledger";
-import { srAdjustmentSchema } from "@/lib/validation/field-cash";
+import { auditRefusal, lockRep, repBalance } from "./ledger";
+import type { SrReverseResult } from "./field-collections";
+import { srAdjustmentSchema, srReverseSchema } from "@/lib/validation/field-cash";
 import { dec, formatBDT, money, moneyStr, type Dec } from "@/lib/money";
 import { dbDateToISO, isoToDbDate } from "@/lib/dates";
 import type { SrDocStatus } from "@/generated/prisma/enums";
@@ -32,13 +34,18 @@ type Meta = { ip?: string | null; requestId?: string | null };
 export type AdjustmentKind = "writeOff" | "offset";
 
 const CONF = {
-  writeOff: { entity: "SrWriteOff", type: "SR_SHORTAGE_WRITE_OFF", docType: "SR_WRITE_OFF", source: "SR_WRITE_OFF", label: "Shortage write-off" },
-  offset: { entity: "CommissionOffset", type: "COMMISSION_OFFSET", docType: "COMMISSION_OFFSET", source: "COMMISSION_OFFSET", label: "Commission offset" },
+  writeOff: { entity: "SrWriteOff", type: "SR_SHORTAGE_WRITE_OFF", docType: "SR_WRITE_OFF", source: "SR_WRITE_OFF", label: "Shortage write-off",
+    reversalType: "SR_WRITE_OFF_REVERSAL", reversalDocType: "SR_WRITE_OFF_REVERSAL", what: "this write-off" },
+  offset: { entity: "CommissionOffset", type: "COMMISSION_OFFSET", docType: "COMMISSION_OFFSET", source: "COMMISSION_OFFSET", label: "Commission offset",
+    reversalType: "COMMISSION_OFFSET_REVERSAL", reversalDocType: "COMMISSION_OFFSET_REVERSAL", what: "this commission offset" },
 } as const;
 
 export const ADJUSTMENT_ENTITIES: Record<string, AdjustmentKind> = { SrWriteOff: "writeOff", CommissionOffset: "offset" };
 
-type Doc = { id: string; no: string; date: Date; repId: string; amount: { toString(): string }; reason: string; status: string; createdById: string };
+type Doc = {
+  id: string; no: string; date: Date; repId: string; amount: { toString(): string }; reason: string; status: string; createdById: string;
+  decidedById: string | null; journalEntryId: string | null;
+};
 
 async function loadDoc(db: Tx | typeof prisma, kind: AdjustmentKind, id: string, lock: boolean): Promise<Doc | null> {
   if (lock) {
@@ -133,17 +140,123 @@ export async function listAdjustments(kind: AdjustmentKind, q: AdjustmentListQue
       ...(q.repId ? { repId: q.repId } : {}),
     }],
   };
-  const include = { rep: { select: { id: true, code: true, type: true, employee: { select: { name: true } } } }, journalEntry: { select: { entryNo: true } } } as const;
+  const include = {
+    rep: { select: { id: true, code: true, type: true, status: true, employee: { select: { name: true } } } }, journalEntry: { select: { entryNo: true } },
+    reversal: { select: { id: true, reversalNo: true, date: true, reason: true, reversedById: true, approvalId: true, reversalEntry: { select: { entryNo: true } } } },
+  } as const;
   const args = { where, include, orderBy: [{ date: "desc" as const }, { createdAt: "desc" as const }], skip: (q.page - 1) * q.pageSize, take: q.pageSize };
   const [rows, total] = kind === "writeOff"
     ? await Promise.all([prisma.srWriteOff.findMany(args).then((r) => r.map((x) => ({ ...x, no: x.writeOffNo }))), prisma.srWriteOff.count({ where })])
     : await Promise.all([prisma.commissionOffset.findMany(args).then((r) => r.map((x) => ({ ...x, no: x.offsetNo }))), prisma.commissionOffset.count({ where })]);
-  const ids = [...new Set(rows.flatMap((r) => [r.createdById, r.decidedById]).filter((x): x is string => !!x))];
+  const ids = [...new Set(rows.flatMap((r) => [r.createdById, r.decidedById, r.reversal?.reversedById]).filter((x): x is string => !!x))];
   const users = new Map((await prisma.user.findMany({ where: { id: { in: ids } }, select: { id: true, fullName: true } })).map((u) => [u.id, u.fullName]));
-  const pending = await prisma.approvalRequest.findMany({ where: { entity: CONF[kind].entity, entityId: { in: rows.map((r) => r.id) }, status: "PENDING" }, select: { id: true, entityId: true } });
-  const pendingOf = new Map(pending.map((p) => [p.entityId, p.id]));
+  const pending = await prisma.approvalRequest.findMany({ where: { entity: CONF[kind].entity, entityId: { in: rows.map((r) => r.id) }, status: "PENDING" }, select: { id: true, entityId: true, type: true } });
+  const pendingOf = new Map(pending.filter((p) => p.type === CONF[kind].type).map((p) => [p.entityId, p.id]));
+  const pendingReversalOf = new Map(pending.filter((p) => p.type === CONF[kind].reversalType).map((p) => [p.entityId, p.id]));
+  const threshold = await approvalThreshold(prisma);
   return {
-    rows: rows.map((r) => ({ ...r, createdByName: users.get(r.createdById) ?? "", decidedByName: r.decidedById ? users.get(r.decidedById) ?? "" : null, pendingApprovalId: pendingOf.get(r.id) ?? null })),
+    rows: rows.map((r) => ({
+      ...r, createdByName: users.get(r.createdById) ?? "", decidedByName: r.decidedById ? users.get(r.decidedById) ?? "" : null, pendingApprovalId: pendingOf.get(r.id) ?? null,
+      reversedByName: r.reversal ? users.get(r.reversal.reversedById) ?? "" : null, pendingReversalId: pendingReversalOf.get(r.id) ?? null,
+      reversalNeedsApproval: dec(r.amount.toString()).gt(threshold),
+    })),
+    threshold: moneyStr(threshold),
     total,
   };
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// R1 (docs/PHASE5_PLAN.md §1.4c, §18): reversal of a POSTED write-off / offset through a separate compensating
+// document (sr_adjustment_reversals). The original row and its posting date never change; the reversal is the
+// mirror of the original's journal, dated by the Phase 4 D8 rule. Needs sr:APPROVE + accounting:APPROVE and a reason.
+// ≤ posting.journalApprovalThreshold: direct, never by the original poster (the approver whose decision posted it);
+// > threshold: an approval request decided by another user with both permissions (O1 preserved). Refused while the
+// rep is inactive. Every attempt and outcome is audited. The database enforces the same (migration 20261220000500).
+// ---------------------------------------------------------------------------------------------------------------
+
+async function reversalOf(db: Tx | typeof prisma, kind: AdjustmentKind, id: string) {
+  return db.srAdjustmentReversal.findFirst({ where: kind === "writeOff" ? { writeOffId: id } : { offsetId: id }, select: { id: true, reversalNo: true } });
+}
+
+async function assertRepActive(db: Tx | typeof prisma, repId: string) {
+  const rep = await db.salesRepresentative.findUniqueOrThrow({ where: { id: repId }, select: { status: true, code: true, employee: { select: { name: true } } } });
+  if (rep.status !== "ACTIVE") throw rule(`${rep.employee.name} (${rep.code}) is inactive; reactivate the SR / DSR before reversing (decision R1)`, { code: "REP_INACTIVE" });
+}
+
+export async function reverseAdjustment(actor: AuthContext, kind: AdjustmentKind, id: string, raw: unknown, meta: Meta): Promise<SrReverseResult> {
+  const v = parseInput(srReverseSchema, raw);
+  const c = CONF[kind];
+  return auditRefusal(actor, { action: "REVERSE_REFUSED", entity: c.entity, entityId: id, details: { reason: v.reason } }, meta, async () => {
+    if (!can(actor, "sr", "APPROVE") || !can(actor, "accounting", "APPROVE")) throw forbidden(`Reversing ${c.what} needs both the SR approve and the accounting approve permission`);
+    const d = await loadDoc(prisma, kind, id, false);
+    if (!d) throw notFound(c.label);
+    if (d.status !== "POSTED") throw rule(`Only a posted ${c.label.toLowerCase()} can be reversed; ${d.no} is ${d.status.toLowerCase()}`);
+    const done = await reversalOf(prisma, kind, id);
+    if (done) throw rule(`${d.no} is already reversed by ${done.reversalNo}`);
+    const pending = await prisma.approvalRequest.findFirst({ where: { type: c.reversalType, entity: c.entity, entityId: id, status: "PENDING" } });
+    if (pending) throw rule(`A reversal of ${d.no} is already waiting for approval`);
+    await assertRepActive(prisma, d.repId);
+    const threshold = await approvalThreshold(prisma);
+    const amount = dec(d.amount.toString());
+    if (amount.gt(threshold)) {
+      const r = await requestApproval(actor, {
+        type: c.reversalType, entity: c.entity, entityId: id,
+        reason: `Reverse ${c.label.toLowerCase()} ${d.no} (${formatBDT(moneyStr(amount))}): ${v.reason}`,
+        payload: { reason: v.reason, amount: moneyStr(amount), docNo: d.no },
+      }, meta);
+      await audit(prisma, { userId: actor.user.id, action: "REVERSE_REQUESTED", entity: c.entity, entityId: id, after: { no: d.no, reason: v.reason, approvalId: r.id, threshold: moneyStr(threshold) }, ...meta });
+      return { status: "PENDING_APPROVAL" as const, id, approvalId: r.id, threshold: moneyStr(threshold) };
+    }
+    if (d.decidedById === actor.user.id) throw forbidden(`You posted ${d.no} (your approval posted it), so another entitled user must reverse it (decision R1)`);
+    return withTx(async (tx) => ({ status: "REVERSED" as const, id, ...(await applyAdjustmentReversal(tx, actor, kind, id, { reason: v.reason, approvalRequestId: null }, meta)) }));
+  });
+}
+
+export async function applyAdjustmentReversal(tx: Tx, actor: AuthContext, kind: AdjustmentKind, id: string, opts: { reason: string; approvalRequestId: string | null }, meta: Meta) {
+  const c = CONF[kind];
+  const d = await loadDoc(tx, kind, id, true);
+  if (!d) throw notFound(c.label);
+  if (d.status !== "POSTED" || !d.journalEntryId) throw rule(`Only a posted ${c.label.toLowerCase()} can be reversed`);
+  const done = await reversalOf(tx, kind, id);
+  if (done) throw rule(`${d.no} is already reversed by ${done.reversalNo}`);
+  const threshold = await approvalThreshold(tx);
+  const amount = dec(d.amount.toString());
+  if (amount.gt(threshold) && !opts.approvalRequestId) {
+    throw new AppError("BUSINESS_RULE", `Reversals above ${formatBDT(moneyStr(threshold))} need approval by another user`, { code: "APPROVAL_REQUIRED" });
+  }
+  await lockRep(tx, d.repId);
+  await assertRepActive(tx, d.repId);
+  const date = await reversalDate(tx, dbDateToISO(d.date)); // §18.3 point 2 (D8); the original keeps its date
+  const reversalNo = await nextDocNumber(tx, c.reversalDocType, date);
+  const rev = await reverseJournal(tx, d.journalEntryId, { date, reason: `${c.label} ${d.no} reversed by ${reversalNo}: ${opts.reason}`, userId: actor.user.id, approvalRequestId: opts.approvalRequestId });
+  const row = await tx.srAdjustmentReversal.create({
+    data: {
+      reversalNo, date: isoToDbDate(date), ...(kind === "writeOff" ? { writeOffId: id } : { offsetId: id }), repId: d.repId,
+      amount: moneyStr(amount), reason: opts.reason, reversalEntryId: rev.id, approvalId: opts.approvalRequestId, reversedById: actor.user.id,
+    },
+  });
+  await audit(tx, {
+    userId: actor.user.id, action: "REVERSE", entity: c.entity, entityId: id,
+    after: { no: d.no, reversalId: row.id, reversalNo, date, reason: opts.reason, reversalEntryNo: rev.entryNo, path: opts.approvalRequestId ? "request" : "direct", approvalRequestId: opts.approvalRequestId, originalPosterId: d.decidedById, originalDate: dbDateToISO(d.date) },
+    ...meta,
+  });
+  return { date, reversalId: row.id, reversalNo };
+}
+
+export async function decideAdjustmentReversal(actor: AuthContext, approvalId: string, decision: "APPROVED" | "REJECTED", note: string | null | undefined, meta: Meta) {
+  const req = await prisma.approvalRequest.findUnique({ where: { id: approvalId }, select: { entity: true, entityId: true } });
+  if (!req) throw notFound("Approval request");
+  // R1 (7): a refused decision (rights, maker = checker, inactive rep, already reversed …) is audited too.
+  return auditRefusal(actor, { action: "REVERSE_REFUSED", entity: req.entity, entityId: req.entityId, details: { approvalId, decision } }, meta, () => withTx(async (tx) => {
+    const updated = await decideApprovalIn(tx, actor, approvalId, decision, note ?? undefined, meta);
+    const kind = ADJUSTMENT_ENTITIES[updated.entity];
+    if (!kind) throw new AppError("INTERNAL", "Not a write-off or commission offset reversal request");
+    if (decision === "APPROVED") {
+      const payload = (updated.payload ?? {}) as { reason?: string };
+      await applyAdjustmentReversal(tx, actor, kind, updated.entityId, { reason: payload.reason || updated.reason, approvalRequestId: updated.id }, meta);
+    } else {
+      await audit(tx, { userId: actor.user.id, action: "REVERSE_REJECTED", entity: CONF[kind].entity, entityId: updated.entityId, after: { approvalId: updated.id, note }, ...meta });
+    }
+    return updated;
+  }));
 }

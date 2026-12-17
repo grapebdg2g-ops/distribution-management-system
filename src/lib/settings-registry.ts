@@ -195,6 +195,8 @@ export const DOC_TYPES = {
   SR_DEPOSIT: { label: "SR/DSR deposit", prefix: "SRD" },
   SR_WRITE_OFF: { label: "SR/DSR shortage write-off", prefix: "SWO" },
   COMMISSION_OFFSET: { label: "Commission offset", prefix: "COF" },
+  SR_WRITE_OFF_REVERSAL: { label: "SR/DSR shortage write-off reversal", prefix: "SWR" },
+  COMMISSION_OFFSET_REVERSAL: { label: "Commission offset reversal", prefix: "COR" },
 } as const;
 export type DocType = keyof typeof DOC_TYPES;
 

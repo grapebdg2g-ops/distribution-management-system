@@ -358,6 +358,67 @@ export const CHECKS: Check[] = [
            WHERE su."openingBalance" <> COALESCE(-ob.dr_cr, 0) OR su."openingBalanceDate" IS DISTINCT FROM ob.d`,
     describe: (r) => `${r.kind} ${r.code}: opening balance shown ${r.shown}, opening-balance ledger ${r.ledger} (dates must match too)`,
   },
+  // ---- Phase 5 R1: reversals of posted shortage write-offs and commission offsets (docs/PHASE5_PLAN.md §18) ----
+  {
+    name: "Every write-off / commission offset reversal is the mirror reversal of its own posted document's entry",
+    sql: `WITH o AS (
+            SELECT w."id", w."writeOffNo" no, w."status"::text st, w."repId", w."amount", w."journalEntryId" je, 'writeOffId' k FROM "sr_write_offs" w
+            UNION ALL
+            SELECT c."id", c."offsetNo", c."status"::text, c."repId", c."amount", c."journalEntryId", 'offsetId' FROM "commission_offsets" c)
+          SELECT r."reversalNo", o.no,
+                 CASE WHEN o.st <> 'POSTED' THEN 'the original is not posted'
+                      WHEN r."repId" <> o."repId" OR r."amount" <> o."amount" THEN 'rep or amount differs from the original'
+                      WHEN e."id" IS NULL OR e."source" <> 'REVERSAL' OR e."reversalOfId" IS DISTINCT FROM o.je THEN 'its entry is not the reversal of the original entry'
+                      ELSE 'the reversal entry total ' || e."totalDebit"::text || ' differs from ' || r."amount"::text END problem
+            FROM "sr_adjustment_reversals" r
+            JOIN o ON o."id" = COALESCE(r."writeOffId", r."offsetId")
+            LEFT JOIN "journal_entries" e ON e."id" = r."reversalEntryId"
+           WHERE o.st <> 'POSTED' OR r."repId" <> o."repId" OR r."amount" <> o."amount"
+              OR e."id" IS NULL OR e."source" <> 'REVERSAL' OR e."reversalOfId" IS DISTINCT FROM o.je OR e."totalDebit" <> r."amount"`,
+    describe: (r) => `${r.reversalNo} (of ${r.no}): ${r.problem}`,
+  },
+  {
+    name: "A posted write-off / commission offset entry is REVERSED exactly when it has one reversal document",
+    sql: `WITH o AS (
+            SELECT w."writeOffNo" no, w."journalEntryId" je, EXISTS (SELECT 1 FROM "sr_adjustment_reversals" r WHERE r."writeOffId" = w."id") has_rev
+              FROM "sr_write_offs" w WHERE w."status" = 'POSTED'
+            UNION ALL
+            SELECT c."offsetNo", c."journalEntryId", EXISTS (SELECT 1 FROM "sr_adjustment_reversals" r WHERE r."offsetId" = c."id")
+              FROM "commission_offsets" c WHERE c."status" = 'POSTED')
+          SELECT o.no, e."status"::text st, o.has_rev
+            FROM o JOIN "journal_entries" e ON e."id" = o.je
+           WHERE (e."status" = 'REVERSED') <> o.has_rev`,
+    describe: (r) => `${r.no}: journal entry ${r.st}, ${r.has_rev ? "has" : "has no"} reversal document`,
+  },
+  {
+    // The limit in force when the reversal was made (as for journal vouchers above). A direct reversal is never by
+    // the original poster (the approver whose decision posted the document); a reversal above the limit carries an
+    // approved request of the matching type for that document, decided by someone other than the requester (O1).
+    name: "Write-off / offset reversals above the approval limit were approved by a second person; direct ones were not made by the poster",
+    sql: `WITH r AS (
+            SELECT r."reversalNo", r."amount", r."approvalId", r."reversedById", COALESCE(r."writeOffId", r."offsetId") oid,
+                   CASE WHEN r."writeOffId" IS NOT NULL THEN 'SR_WRITE_OFF_REVERSAL' ELSE 'COMMISSION_OFFSET_REVERSAL' END t,
+                   COALESCE(w."decidedById", c."decidedById") poster, e."approvalRequestId" je_appr,
+                   COALESCE((SELECT CASE WHEN (a."before"->'posting.journalApprovalThreshold') #>> '{}' ~ '^\\d+(\\.\\d{1,2})?$'
+                                         THEN ((a."before"->'posting.journalApprovalThreshold') #>> '{}')::numeric ELSE 50000 END
+                               FROM "audit_logs" a
+                              WHERE a."action" = 'UPDATE_SETTINGS' AND a."entity" = 'SystemSetting'
+                                AND a."after" ? 'posting.journalApprovalThreshold' AND a."createdAt" > r."createdAt"
+                              ORDER BY a."createdAt" LIMIT 1), dms_approval_threshold()) lim
+              FROM "sr_adjustment_reversals" r
+              LEFT JOIN "sr_write_offs" w ON w."id" = r."writeOffId"
+              LEFT JOIN "commission_offsets" c ON c."id" = r."offsetId"
+              JOIN "journal_entries" e ON e."id" = r."reversalEntryId")
+          SELECT "reversalNo", "amount"::text amt, lim::text,
+                 CASE WHEN "approvalId" IS NULL AND "amount" > lim THEN 'above the limit without an approval request'
+                      WHEN "approvalId" IS NULL THEN 'reversed directly by the user who posted the original'
+                      WHEN "approvalId" IS DISTINCT FROM je_appr THEN 'the journal entry names another approval'
+                      ELSE 'its approval is not an approved ' || t || ' request for this document decided by a second person' END problem
+            FROM r
+           WHERE ("approvalId" IS NULL AND ("amount" > lim OR "reversedById" = poster))
+              OR ("approvalId" IS NOT NULL AND ("approvalId" IS DISTINCT FROM je_appr OR NOT dms_approval_ok("approvalId", t, ARRAY[oid], false)))`,
+    describe: (r) => `${r.reversalNo} for ${r.amt} (limit ${r.lim}): ${r.problem}`,
+  },
 ];
 
 export type CheckResult = { name: string; ok: boolean; problems: string[] };

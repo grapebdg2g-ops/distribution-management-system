@@ -215,6 +215,8 @@ enum ApprovalType {
   SR_DEPOSIT_REVERSAL // above the reversal threshold (D2)
   FIELD_COLLECTION_REVERSAL // above the reversal threshold (E1, F1)
   SALARY_SHEET
+  SR_WRITE_OFF_REVERSAL // above the reversal threshold (R1)
+  COMMISSION_OFFSET_REVERSAL // above the reversal threshold (R1)
 }
 
 enum ApprovalStatus {
@@ -1250,11 +1252,12 @@ model JournalEntry {
   expense                 Expense?
   income                  Income?
   commission              Commission?
-  srDeposit               SrDeposit?        @relation("SrDepositEntry")
-  srDepositReversal       SrDeposit?        @relation("SrDepositReversal")
-  fieldCollectionReversal FieldCollection?  @relation("FieldCollectionReversal")
+  srDeposit               SrDeposit?            @relation("SrDepositEntry")
+  srDepositReversal       SrDeposit?            @relation("SrDepositReversal")
+  fieldCollectionReversal FieldCollection?      @relation("FieldCollectionReversal")
   srWriteOff              SrWriteOff?
   commissionOffset        CommissionOffset?
+  srAdjustmentReversal    SrAdjustmentReversal? @relation("SrAdjustmentReversalEntry")
 
   // one live posting per document: partial UNIQUE index in raw SQL (DATABASE.md §6)
   @@index([source, sourceId])
@@ -1445,19 +1448,20 @@ model SalesRepresentative {
   status       RecordStatus          @default(ACTIVE)
   createdAt    DateTime              @default(now())
 
-  customers         RepCustomerAssignment[]
-  assignments       CustomerRepAssignment[]
-  orders            SalesOrder[]
-  sales             Sale[]
-  collections       SalesPayment[]
-  fieldCollections  FieldCollection[]
-  deposits          SrDeposit[]
-  writeOffs         SrWriteOff[]
-  commissionOffsets CommissionOffset[]
-  targets           SalesTarget[]
-  commissionRules   CommissionRule[]
-  commissions       Commission[]
-  journalLines      JournalLine[]
+  customers           RepCustomerAssignment[]
+  assignments         CustomerRepAssignment[]
+  orders              SalesOrder[]
+  sales               Sale[]
+  collections         SalesPayment[]
+  fieldCollections    FieldCollection[]
+  deposits            SrDeposit[]
+  writeOffs           SrWriteOff[]
+  commissionOffsets   CommissionOffset[]
+  adjustmentReversals SrAdjustmentReversal[]
+  targets             SalesTarget[]
+  commissionRules     CommissionRule[]
+  commissions         Commission[]
+  journalLines        JournalLine[]
 
   @@index([areaId])
   @@map("sales_representatives")
@@ -1595,21 +1599,22 @@ model SrDeposit {
 /// Phase 5 M2 (P5-Q7, B7): write-off of a rep's cash shortage. PENDING until a second person holding sr:APPROVE and
 /// accounting:APPROVE approves it; it then posts Dr SR/DSR Cash Shortage Write-off / Cr 1250 of the rep.
 model SrWriteOff {
-  id             String              @id @default(cuid())
-  writeOffNo     String              @unique
-  date           DateTime            @db.Date
+  id             String                @id @default(cuid())
+  writeOffNo     String                @unique
+  date           DateTime              @db.Date
   repId          String
-  rep            SalesRepresentative @relation(fields: [repId], references: [id], onDelete: Restrict)
-  amount         Decimal             @db.Decimal(18, 2)
+  rep            SalesRepresentative   @relation(fields: [repId], references: [id], onDelete: Restrict)
+  amount         Decimal               @db.Decimal(18, 2)
   reason         String
-  status         SrDocStatus         @default(PENDING)
+  status         SrDocStatus           @default(PENDING)
   createdById    String
-  createdAt      DateTime            @default(now())
-  approvalId     String?             @unique
+  createdAt      DateTime              @default(now())
+  approvalId     String?               @unique
   decidedById    String?
   decidedAt      DateTime?
-  journalEntryId String?             @unique
-  journalEntry   JournalEntry?       @relation(fields: [journalEntryId], references: [id], onDelete: Restrict)
+  journalEntryId String?               @unique
+  journalEntry   JournalEntry?         @relation(fields: [journalEntryId], references: [id], onDelete: Restrict)
+  reversal       SrAdjustmentReversal?
 
   @@index([repId, date])
   @@map("sr_write_offs")
@@ -1618,24 +1623,49 @@ model SrWriteOff {
 /// Phase 5 M2 (P5-Q7, B3): commission set against a rep's SR Receivable, Dr 2300 / Cr 1250 of the same rep, never
 /// above either balance; posts on approval by a second person holding sr:APPROVE and accounting:APPROVE.
 model CommissionOffset {
-  id             String              @id @default(cuid())
-  offsetNo       String              @unique
-  date           DateTime            @db.Date
+  id             String                @id @default(cuid())
+  offsetNo       String                @unique
+  date           DateTime              @db.Date
   repId          String
-  rep            SalesRepresentative @relation(fields: [repId], references: [id], onDelete: Restrict)
-  amount         Decimal             @db.Decimal(18, 2)
+  rep            SalesRepresentative   @relation(fields: [repId], references: [id], onDelete: Restrict)
+  amount         Decimal               @db.Decimal(18, 2)
   reason         String
-  status         SrDocStatus         @default(PENDING)
+  status         SrDocStatus           @default(PENDING)
   createdById    String
-  createdAt      DateTime            @default(now())
-  approvalId     String?             @unique
+  createdAt      DateTime              @default(now())
+  approvalId     String?               @unique
   decidedById    String?
   decidedAt      DateTime?
-  journalEntryId String?             @unique
-  journalEntry   JournalEntry?       @relation(fields: [journalEntryId], references: [id], onDelete: Restrict)
+  journalEntryId String?               @unique
+  journalEntry   JournalEntry?         @relation(fields: [journalEntryId], references: [id], onDelete: Restrict)
+  reversal       SrAdjustmentReversal?
 
   @@index([repId, date])
   @@map("commission_offsets")
+}
+
+/// Phase 5 R1: the separate compensating reversal of a posted shortage write-off or commission offset. The original
+/// document is never changed; its journal is reversed by the mirror entry named here. Never edited or deleted.
+model SrAdjustmentReversal {
+  id              String              @id @default(cuid())
+  reversalNo      String              @unique
+  date            DateTime            @db.Date // D8: the original date while its period is open, otherwise today
+  writeOffId      String?             @unique
+  writeOff        SrWriteOff?         @relation(fields: [writeOffId], references: [id], onDelete: Restrict)
+  offsetId        String?             @unique
+  offset          CommissionOffset?   @relation(fields: [offsetId], references: [id], onDelete: Restrict)
+  repId           String
+  rep             SalesRepresentative @relation(fields: [repId], references: [id], onDelete: Restrict)
+  amount          Decimal             @db.Decimal(18, 2)
+  reason          String
+  reversalEntryId String              @unique
+  reversalEntry   JournalEntry        @relation("SrAdjustmentReversalEntry", fields: [reversalEntryId], references: [id], onDelete: Restrict)
+  approvalId      String?             @unique // set when the amount was above the threshold (R1 (4))
+  reversedById    String
+  createdAt       DateTime            @default(now())
+
+  @@index([repId, date])
+  @@map("sr_adjustment_reversals")
 }
 
 model SalesTarget {

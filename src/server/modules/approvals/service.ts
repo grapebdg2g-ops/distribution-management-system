@@ -26,6 +26,8 @@ export const APPROVAL_LABELS: Record<ApprovalType, string> = {
   SR_DEPOSIT_REVERSAL: "SR/DSR deposit reversal",
   FIELD_COLLECTION_REVERSAL: "Field collection reversal",
   SALARY_SHEET: "Salary sheet",
+  SR_WRITE_OFF_REVERSAL: "SR/DSR shortage write-off reversal",
+  COMMISSION_OFFSET_REVERSAL: "Commission offset reversal",
 };
 
 /**
@@ -35,6 +37,7 @@ export const APPROVAL_LABELS: Record<ApprovalType, string> = {
  */
 export const SR_ACCOUNTING_APPROVALS: readonly ApprovalType[] = [
   "COMMISSION_STATEMENT", "SR_SHORTAGE_WRITE_OFF", "COMMISSION_OFFSET", "SR_DEPOSIT_REVERSAL", "FIELD_COLLECTION_REVERSAL",
+  "SR_WRITE_OFF_REVERSAL", "COMMISSION_OFFSET_REVERSAL", // R1: mirrored by dms_may_decide() in migration 20261220000500
 ];
 
 /**

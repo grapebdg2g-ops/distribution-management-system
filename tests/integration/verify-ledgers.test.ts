@@ -26,7 +26,7 @@ describe("verify-ledgers script", () => {
   it("passes on books written by the posting engine", async () => {
     const results = await runChecks(url);
     expect(results.filter((r) => !r.ok)).toEqual([]);
-    expect(results.length).toBe(27);
+    expect(results.length).toBe(30); // + 3 Phase 5 R1 checks (write-off / offset reversals)
   });
 
   it("detects a journal line tampered with outside the engine", async () => {

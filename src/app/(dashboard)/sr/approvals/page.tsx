@@ -13,7 +13,7 @@ import { DecisionButtons } from "../../stock/adjustments/decision";
 
 export const metadata = { title: "SR & DSR approvals" };
 
-const TYPES = ["FIELD_COLLECTION_REVERSAL", "SR_DEPOSIT_REVERSAL", "SR_SHORTAGE_WRITE_OFF", "COMMISSION_OFFSET"] as const;
+const TYPES = ["FIELD_COLLECTION_REVERSAL", "SR_DEPOSIT_REVERSAL", "SR_SHORTAGE_WRITE_OFF", "COMMISSION_OFFSET", "SR_WRITE_OFF_REVERSAL", "COMMISSION_OFFSET_REVERSAL"] as const;
 
 /**
  * Field collection and deposit reversals above the approval limit, shortage write-offs and commission offsets (B3, C3, E1).
@@ -28,7 +28,7 @@ export default async function SrApprovalsPage({ searchParams }: { searchParams: 
   const { rows, total } = await listApprovals({ ...q, entities: SR_APPROVAL_ENTITIES, status: status === "ALL" ? undefined : status, type: params.type });
   return (
     <>
-      <PageHeader title="SR & DSR approvals" description="Large reversals of field collections and deposits, shortage write-offs and commission offsets. An approved request is posted at once; the requester can never approve their own request." />
+      <PageHeader title="SR & DSR approvals" description="Large reversals of field collections, deposits, write-offs and offsets; shortage write-offs and commission offsets. An approved request is posted at once; the requester can never approve their own request." />
       <Card>
         <div className="flex flex-wrap items-center gap-2 border-b border-zinc-100 p-3">
           <FilterSelect name="status" label="Status" options={[{ value: "PENDING", label: "Pending (default)" }, { value: "APPROVED", label: "Approved" }, { value: "REJECTED", label: "Rejected" }, { value: "ALL", label: "Everything" }]} />

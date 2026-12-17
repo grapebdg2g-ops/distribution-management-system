@@ -4,10 +4,11 @@ import { signIn } from "./session";
 /**
  * Phase 5 Step 2: areas, rep profile, customer assignment and the SR self-service view. Step 3: field collection
  * entry by the SR, posting by another user, a deposit and the rep statement. Runs after the phase 1–4 specs: the
- * customer "Rahman Store" exists (phase 3).
+ * customer "Rahman Store" exists (phase 3). Step 3R: a write-off is reversed by a separate document (R1).
  */
 const ADMIN = { username: "superadmin", password: "Admin@67890xyz" };
 const NASIR = { username: "nasir", password: "NasirPass2026" };
+const SALMA = { username: "salma", password: "SalmaPass2026" }; // Accountant (phase 2 spec)
 
 
 
@@ -173,5 +174,44 @@ test.describe.serial("Phase 5 SR management", () => {
       await page.goto(path);
       await expect(page.getByRole("heading", { name: "Access denied" }), path).toBeVisible();
     }
+  });
+
+  test("R1: a posted write-off is reversed by a separate document; its poster may not reverse it directly", async ({ page }) => {
+    await signIn(page, SALMA);
+    await page.goto("/sr/write-offs");
+    await page.getByRole("button", { name: "Request shortage write-off" }).click();
+    const dlg = page.getByRole("dialog", { name: "Request shortage write-off" });
+    await pick(dlg.getByLabel("SR / DSR"), /^Nasir Uddin/);
+    await dlg.getByLabel("Amount (৳)").fill("20");
+    await dlg.getByLabel("Reason").fill("Torn notes on route");
+    await dlg.getByRole("button", { name: "Send for approval" }).click();
+    await expect(dlg.getByText(/sent for approval/)).toBeVisible();
+    await dlg.getByRole("button", { name: "Close", exact: true }).last().click();
+
+    // The admin approves it, so the admin is its original poster.
+    await signIn(page, ADMIN);
+    await page.goto("/sr/approvals");
+    const row = page.getByRole("row", { name: /SR\/DSR shortage write-off.*Torn notes/ });
+    await row.getByRole("button", { name: "Approve" }).click();
+    await page.getByRole("dialog").getByRole("button", { name: "Approve" }).click();
+    await expect(page.getByRole("dialog")).toBeHidden();
+    await page.goto("/sr/write-offs");
+    const wo = page.getByRole("row", { name: /Torn notes on route/ });
+    await expect(wo).toContainText("posted");
+    await expect(wo.getByRole("button", { name: "Reverse" })).toHaveCount(0);
+    await expect(wo).toContainText("you posted it: another user reverses");
+
+    // Another entitled user reverses it with a reason; the original stays posted.
+    await signIn(page, SALMA);
+    await page.goto("/sr/write-offs");
+    await page.getByRole("row", { name: /Torn notes on route/ }).getByRole("button", { name: "Reverse" }).click();
+    const rd = page.getByRole("dialog", { name: /Reverse shortage write-off/ });
+    await rd.getByLabel("Reason").fill("Notes were exchanged at the bank");
+    await rd.getByRole("button", { name: "Reverse" }).click();
+    await expect(rd).toBeHidden();
+    const done = page.getByRole("row", { name: /Torn notes on route/ });
+    await expect(done).toContainText(/Reversed by SWR/);
+    await expect(done).toContainText("posted");
+    await expect(done).toContainText("Notes were exchanged at the bank");
   });
 });
