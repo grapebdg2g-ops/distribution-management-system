@@ -3,7 +3,7 @@
 Project: Distribution Management System (wholesale + retail, Bangladesh, BDT)
 
 ## Current status
-**Stage:** Phase 3 (Sales, Customers & Orders) **completed and merged into `main`** (merge commit `7626619`, approved commit `debb4d1`, 16-12-2026; both CI jobs passed). **Phase 4 (Accounting): implementation complete (Steps 0–11) on branch `phase-4`, awaiting the owner's final review.** It is delivered through the draft pull request #3 and is **not merged**; it is merged only with the owner's separate approval. Plan: docs/PHASE4_PLAN.md (decisions D1–D20, requirements M1–M7, interpretation points C1–C6).
+**Stage:** Phase 4 (Accounting) **completed and merged into `main`** (merge commit `712fded`, 17-12-2026; both CI jobs passed). **Phase 5 (Business operations): implementation authorized by the owner on 17-12-2026, in progress on branch `phase-5`** (from `main` @ `712fded`), delivered step by step through one draft pull request with owner review after every step; **not merged** without the owner's separate approval. Plan: docs/PHASE5_PLAN.md (Final, corr. 1; decisions P5-Q1–Q21, B1–B8, C1–C3, D1–D3, E1–E2, F1; O1 confirmed).
 
 ## Phases
 | Phase | Scope | Status |
@@ -12,8 +12,8 @@ Project: Distribution Management System (wholesale + retail, Bangladesh, BDT)
 | 1 | Foundation: setup, DB, auth, RBAC, layout, settings, tests | ✅ Complete (pushed, commit 74a19b5) |
 | 2 | Products & Inventory, Purchase (landed cost), imports | ✅ Merged into `main` 15-12-2026 |
 | 3 | Sales & Customers (wholesale/retail, delivery, returns, collections, orders, counts) | ✅ Merged into `main` 16-12-2026 (merge commit `7626619`) |
-| 4 | Accounting (vouchers, expenses/income, statements, opening balances, period lock, year-end close) | ✅ Implemented and verified on branch `phase-4` (Steps 0–11); ⏳ awaiting owner review — draft PR #3, **not merged** |
-| 5 | Business operations (SR/DSR, commission, SMS/email, reports) | Pending |
+| 4 | Accounting (vouchers, expenses/income, statements, opening balances, period lock, year-end close) | ✅ Merged into `main` 17-12-2026 (merge commit `712fded`, PR #3) |
+| 5 | Business operations (SR/DSR, commission, staff & salary, SMS/email, targets, reports & exports) | 🔨 In progress on branch `phase-5` (authorized 17-12-2026; Step 0 done) |
 | 6 | Hardening, performance, deployment | Pending |
 
 ## Phase 1 — delivered
@@ -482,8 +482,8 @@ Invoice AR = grand total less payment at sale · allocations within receipt and 
 | `npm run db:check-migrations` | ✅ existing 8 unchanged, 3 new in order |
 
 
-## Phase 4 — implemented, awaiting owner review (16-12-2026)
-Branch `phase-4`, draft PR #3 (**not merged**). Plan and as-built notes: docs/PHASE4_PLAN.md (§16 lists the deviations). Workflows: docs/WORKFLOWS.md §9. Database: docs/DATABASE.md §11.
+## Phase 4 — completed and merged (17-12-2026)
+Branch `phase-4`, PR #3, merged into `main` by merge commit `712fded` (17-12-2026) after the owner's final review; both CI jobs passed on `main`. The open security limits (table-owner role, holder of the database login and `DMS_DB_WRITE_KEY`, PostgreSQL parameter logging, CSP / HSTS) remain **open** for Phase 6. Plan and as-built notes: docs/PHASE4_PLAN.md (§16 lists the deviations). Workflows: docs/WORKFLOWS.md §9. Database: docs/DATABASE.md §11.
 
 | Step | Commit | Delivered |
 |---|---|---|
@@ -538,6 +538,13 @@ No Critical or High issue remains. The open limits above (table-owner role, hold
 | Backup → restore after `…001100`: audit entries, approvals and the registered key hash restored; forged audit insert still refused, the application's keyed write still accepted | ✅ |
 | `db:verify` on the E2E database after the browser run | ✅ 27 / 27 |
 
+## Phase 5 — in progress (authorized 17-12-2026)
+Branch `phase-5` from `main` @ `712fded`; one draft PR; owner review after every step; no step starts before both CI jobs pass on the previous one. Plan: docs/PHASE5_PLAN.md (§15 lists the steps). Not authorized: merging, Phase 6, production deployment or migration, selecting or activating an SMS provider (log-only driver in every environment).
+
+| Step | Commit | Delivered |
+|---|---|---|
+| 0 | this commit | Docs: Phase 4 completed and merged; approved Phase 5 plan added as docs/PHASE5_PLAN.md |
+
 ## Decisions log
 | Date | Decision |
 |---|---|
@@ -578,6 +585,7 @@ No Critical or High issue remains. The open limits above (table-owner role, hold
 | 16-12-2026 | Phase 4 Step 11 (final verification): migration `20261219000900_phase4_no_truncate` (TRUNCATE refused on protected tables; test helpers switch the trigger off only to wipe test databases); `scripts/restore.sh` empties the schema inside its single transaction so it also recovers a half-applied upgrade; npm `overrides.effect = 3.22.6` for advisory GHSA-7589-6fvf-x4pw (instead of npm's suggested downgrade to Prisma 6). Upgrade, regression and security results in "Phase 4 test results" |
 | 16-12-2026 | Owner approved database guards for the posted Phase 2 documents. Migration `20261219001000_phase4_document_guards`: posted purchases, purchase returns, supplier payments, stock adjustments and stock counts (and their lines and allocations) cannot be changed, deleted or truncated with plain SQL; a purchase or payment is marked reversed only after its journal entry is reversed; a stock adjustment posts only with an approved request decided by another user, a count only with its posted adjustment or no variance; drafts stay editable. Documented that the protection is not tamper-proof against the table-owning database role until Phase 6 |
 | 16-12-2026 | Phase 4 final review — owner approved the approval-forgery and audit-log remediation. Migration `20261219001100_phase4_approval_audit_integrity` with a database write key: the application sets `DMS_DB_WRITE_KEY` in every transaction (`withTx`; `audit()` with the root client opens one), the database stores only its SHA-256 (`dms_app_key_hash()`, registered by the seed or `npm run db:register-write-key`, rotation with `DMS_DB_WRITE_KEY_PREVIOUS`), fails closed without it. Approval workflow rules and audit timestamps enforced in the database. Database-role separation stays in Phase 6 (owner: do not change the database user architecture now); CSP / HSTS stay in Phase 6. `requestApproval` returns the winning request when two arrive at once |
+| 17-12-2026 | Owner merged Phase 4 (`712fded`), approved the Phase 5 plan (docs/PHASE5_PLAN.md, Final, corr. 1: P5-Q1–Q21, B1–B8, C1–C3, D1–D3, E1–E2, F1; O1 confirmed) and authorized Phase 5 implementation on branch `phase-5` (one draft PR, step-by-step owner review, no merge, no Phase 6, SMS log-only everywhere) |
 | 15-12-2026 | Phase 2: spreadsheet libraries `read-excel-file` (read .xlsx) and `papaparse` (CSV) chosen; `exceljs` and `write-excel-file` rejected because of audit advisories. Templates and reports are CSV, which Excel opens directly |
 
 ## Known environment notes
