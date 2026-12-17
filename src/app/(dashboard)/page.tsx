@@ -21,10 +21,29 @@ const SOURCE_LABEL: Record<string, string> = {
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
 export default async function DashboardPage() {
-  const { auth, allowed } = await pageAccess("dashboard");
+  const { auth, allowed } = await pageAccess("dashboard", "VIEW", { selfService: true });
   if (!allowed) return <AccessDenied />;
   const [d, style] = await Promise.all([getDashboard(auth), getSetting("general.numberFormat")]);
   const money = (v: string) => formatBDT(v, { style });
+  if (d.selfService) {
+    // P5-Q5: an SR self-service account sees only its own figures.
+    const me = d.selfService;
+    return (
+      <>
+        <PageHeader title="Dashboard" description={`${me.repName} (${me.repCode}) · ${isoToDMY(d.today)} · your assigned customers only`} />
+        <div className="grid gap-4 sm:grid-cols-3">
+          <SummaryCard title="My customers" icon={<Users className="h-4 w-4" />} rows={[{ label: "Assigned to you", value: formatNumber(me.customers, 0), strong: true }]} />
+          <SummaryCard title="My open orders" icon={<ShoppingBag className="h-4 w-4" />} accent="emerald" rows={[{ label: "Draft, confirmed or part-invoiced", value: formatNumber(me.openOrders, 0), strong: true }]} />
+          <SummaryCard title="Dues of my customers" icon={<Scale className="h-4 w-4" />} accent="sky" rows={[{ label: "Outstanding on posted invoices", value: money(me.dueOutstanding), strong: true }]} />
+        </div>
+        <div className="mt-4 flex flex-wrap gap-2">
+          <Link href="/customers" className="inline-flex h-10 items-center rounded-lg border border-zinc-300 bg-white px-4 text-sm font-medium text-zinc-700 hover:bg-zinc-50">My customers</Link>
+          <Link href="/orders" className="inline-flex h-10 items-center rounded-lg border border-zinc-300 bg-white px-4 text-sm font-medium text-zinc-700 hover:bg-zinc-50">My orders</Link>
+          <Link href="/customers/dues" className="inline-flex h-10 items-center rounded-lg border border-zinc-300 bg-white px-4 text-sm font-medium text-zinc-700 hover:bg-zinc-50">Due list</Link>
+        </div>
+      </>
+    );
+  }
   // Each section is null unless the user's role may see it (computed on the server, see getDashboard).
   const { salesToday, cashToday, overall, dailySales, monthlySales, progress, accountBalances, recentTransactions, recentSales, topProducts, topRetailers, lowStock, expensesToday, profitMonthToDate: pl, pendingApprovals } = d;
   const seeSales = !!salesToday, seeAccounts = !!cashToday, seeStock = !!lowStock;

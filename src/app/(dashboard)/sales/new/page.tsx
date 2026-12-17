@@ -1,5 +1,4 @@
 import { pageAccess } from "@/server/auth/current";
-import { repOptions } from "@/server/modules/sr/service";
 import { customerOptions } from "@/server/modules/customers/service";
 import { orderInvoiceLines } from "@/server/modules/sales/orders";
 import { AppError } from "@/server/errors";
@@ -21,8 +20,8 @@ export default async function NewSalePage({ searchParams }: { searchParams: Prom
     return (<><PageHeader title="New invoice" /><Alert tone="error">{fromOrder}</Alert></>);
   }
   const customerId = fromOrder ? fromOrder.order.customerId : sp.customerId;
-  const [reps, settings, preset] = await Promise.all([
-    repOptions(fromOrder?.order.salesRepId ? [fromOrder.order.salesRepId] : undefined), saleFormSettings(auth),
+  const [settings, preset] = await Promise.all([
+    saleFormSettings(auth),
     customerId ? customerOptions(undefined, { ids: [customerId] }) : Promise.resolve([]),
   ]);
   const customer = preset[0] ?? null;
@@ -30,10 +29,10 @@ export default async function NewSalePage({ searchParams }: { searchParams: Prom
   return (
     <>
       <PageHeader title={o ? `New invoice from order ${o.orderNo}` : "New invoice"} description={`Saved as a draft. Review it, then post.${o ? ` Ordered ${formatDate(dbDateToISO(o.date))}.` : ""}`} />
-      <SaleForm reps={reps} settings={settings} initial={{
+      <SaleForm settings={settings} initial={{
         date: todayISO(), customer,
         channel: o ? (o.channel as "WHOLESALE" | "RETAIL") : customer && !customer.isWalkIn ? (customer.defaultTier as "WHOLESALE" | "RETAIL") : "RETAIL",
-        salesRepId: o?.salesRepId ?? "", note: "", invoiceDiscount: "0", deliveryCharge: "0", roundOff: "0",
+        note: "", invoiceDiscount: "0", deliveryCharge: "0", roundOff: "0",
         order: o ? { id: o.id, orderNo: o.orderNo } : null,
         items: (fromOrder?.lines ?? []).map((l) => ({
           productId: l.productId, code: l.code, name: l.name, unit: l.unit, allowDecimal: l.allowDecimal, stock: l.stock, vatRate: "0",

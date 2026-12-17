@@ -19,6 +19,7 @@ export default async function DashboardLayout({ children }: { children: React.Re
         financialYear: fy?.name ?? null,
         user: { fullName: auth.user.fullName, username: auth.user.username, roleName: auth.user.roleName },
         permissions: clientPermissions(auth),
+        selfService: !!auth.selfServiceRepId,
         unread,
         version: pkg.version,
       }}

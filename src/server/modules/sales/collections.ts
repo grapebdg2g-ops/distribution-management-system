@@ -8,6 +8,7 @@ import type { ListQuery } from "../../http/handler";
 import { reverseJournal } from "../../posting/journal";
 import { assertFundsAvailable } from "../../posting/funds";
 import { assertRepUsable } from "../sr/service";
+import { docScope, type RepScope } from "../sr/scope";
 import { assertNotFuture } from "../purchases/service";
 import { D, dec, money, moneyStr } from "@/lib/money";
 import { dbDateToISO, isoToDbDate } from "@/lib/dates";
@@ -148,8 +149,8 @@ export function collectionWhere(q: CollectionListQuery): Prisma.SalesPaymentWher
   };
 }
 
-export async function listCollections(q: CollectionListQuery) {
-  const where = collectionWhere(q);
+export async function listCollections(q: CollectionListQuery, scope: RepScope = null) {
+  const where: Prisma.SalesPaymentWhereInput = { AND: [collectionWhere(q), docScope(scope)] };
   const [rows, total] = await Promise.all([
     prisma.salesPayment.findMany({
       where,
@@ -172,9 +173,9 @@ export async function listCollections(q: CollectionListQuery) {
   };
 }
 
-export async function getCollection(id: string) {
-  const p = await prisma.salesPayment.findUnique({
-    where: { id },
+export async function getCollection(id: string, scope: RepScope = null) {
+  const p = await prisma.salesPayment.findFirst({
+    where: { id, ...docScope(scope) },
     include: {
       customer: true, moneyAccount: { select: { name: true, kind: true } },
       collectedByRep: { select: { code: true, employee: { select: { name: true } } } },

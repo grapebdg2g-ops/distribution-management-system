@@ -380,9 +380,11 @@ model User {
   auditLogs          AuditLog[]
   settingsEdited     SystemSetting[]
   notifications      Notification[]
-  approvalsRequested ApprovalRequest[] @relation("ApprovalRequester")
-  approvalsDecided   ApprovalRequest[] @relation("ApprovalDecider")
+  approvalsRequested ApprovalRequest[]       @relation("ApprovalRequester")
+  approvalsDecided   ApprovalRequest[]       @relation("ApprovalDecider")
   importJobs         ImportJob[]
+  assignmentsStarted CustomerRepAssignment[] @relation("AssignmentStartedBy")
+  assignmentsEnded   CustomerRepAssignment[] @relation("AssignmentEndedBy")
 
   @@map("users")
 }
@@ -777,7 +779,9 @@ model Customer {
   mobile             String
   email              String?
   address            String?
-  area               String? // route / market area
+  area               String? // Phase 3 free-text route / market area, kept for history
+  areaId             String? // Phase 5 managed area (P5-Q3)
+  areaRef            Area?        @relation(fields: [areaId], references: [id], onDelete: Restrict)
   type               CustomerType
   defaultTier        PriceTier
   creditLimit        Decimal      @default(0) @db.Decimal(18, 2) // 0 = no credit
@@ -794,10 +798,12 @@ model Customer {
   payments       SalesPayment[]
   specialPrices  CustomerProductPrice[]
   repAssignments RepCustomerAssignment[]
+  assignments    CustomerRepAssignment[]
   journalLines   JournalLine[]
   voucherLines   VoucherLine[]
 
   @@index([name])
+  @@index([areaId])
   @@index([mobile])
   @@map("customers")
 }
@@ -1425,11 +1431,14 @@ model SalesRepresentative {
   supervisorId String? // SR supervising DSRs
   supervisor   SalesRepresentative?  @relation("RepHierarchy", fields: [supervisorId], references: [id])
   team         SalesRepresentative[] @relation("RepHierarchy")
-  area         String?
+  area         String? // Phase 3 free text, kept for history; Phase 5 uses areaId
+  areaId       String? // Phase 5 managed area (P5-Q3)
+  areaRef      Area?                 @relation(fields: [areaId], references: [id], onDelete: Restrict)
   status       RecordStatus          @default(ACTIVE)
   createdAt    DateTime              @default(now())
 
   customers       RepCustomerAssignment[]
+  assignments     CustomerRepAssignment[]
   orders          SalesOrder[]
   sales           Sale[]
   collections     SalesPayment[]
@@ -1438,6 +1447,7 @@ model SalesRepresentative {
   commissions     Commission[]
   journalLines    JournalLine[]
 
+  @@index([areaId])
   @@map("sales_representatives")
 }
 
@@ -1450,6 +1460,44 @@ model RepCustomerAssignment {
 
   @@id([repId, customerId])
   @@map("rep_customer_assignments")
+}
+
+/// Phase 5 managed areas (P5-Q3, B1). Never deleted; "nameKey" = trimmed, single-spaced, lower-case name (unique).
+model Area {
+  id          String       @id @default(cuid())
+  name        String
+  nameKey     String       @unique
+  description String?
+  status      RecordStatus @default(ACTIVE)
+  createdAt   DateTime     @default(now())
+  updatedAt   DateTime     @updatedAt
+
+  reps      SalesRepresentative[]
+  customers Customer[]
+
+  @@map("areas")
+}
+
+/// Phase 5 customer assignment history (P5-Q4, B5). One open row (endedAt null) per customer — partial unique
+/// index "customer_rep_assignments_one_active" (migration 20261220000200). Never deleted; only the end is written.
+model CustomerRepAssignment {
+  id          String              @id @default(cuid())
+  customerId  String
+  customer    Customer            @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  repId       String
+  rep         SalesRepresentative @relation(fields: [repId], references: [id], onDelete: Restrict)
+  startedAt   DateTime            @default(now())
+  startedById String
+  startedBy   User                @relation("AssignmentStartedBy", fields: [startedById], references: [id], onDelete: Restrict)
+  startReason String
+  endedAt     DateTime?
+  endedById   String?
+  endedBy     User?               @relation("AssignmentEndedBy", fields: [endedById], references: [id], onDelete: Restrict)
+  endReason   String?
+
+  @@index([customerId, startedAt])
+  @@index([repId, endedAt])
+  @@map("customer_rep_assignments")
 }
 
 model SalesTarget {

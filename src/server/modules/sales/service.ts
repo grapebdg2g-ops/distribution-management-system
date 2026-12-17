@@ -14,7 +14,8 @@ import { applyStock, isLatestForProducts, outCost, planStock, planStockReversal,
 import { withBackdatingAudit } from "../../posting/backdating";
 import { getSettings } from "../settings/service";
 import { approvedRequest, decideApproval, requestApproval } from "../approvals/service";
-import { assertRepUsable } from "../sr/service";
+import { activeRepId } from "../sr/assignments";
+import { docScope, type RepScope } from "../sr/scope";
 import { assertNotFuture } from "../purchases/service";
 import { calcSale, isBelowCost, lossPerUnit } from "@/lib/sales-calc";
 import { D, costStr, dec, money, moneyStr, qtyStr, type Dec } from "@/lib/money";
@@ -57,12 +58,13 @@ type ExistingLine = { productId: string; rate: string; rateSetById: string | nul
  * earlier by an authorised user and is unchanged keeps its setter. Discounts need no extra permission
  * (decision Q8): they are caught by the below-cost rule at posting.
  */
-async function buildDraft(tx: Tx, actor: AuthContext, v: SaleInput, existing: ExistingLine[] = [], currentRepId?: string | null) {
+async function buildDraft(tx: Tx, actor: AuthContext, v: SaleInput, existing: ExistingLine[] = []) {
   const customer = await tx.customer.findUnique({ where: { id: v.customerId } });
   if (!customer) throw new AppError("VALIDATION_ERROR", "Customer not found", { fieldErrors: { customerId: ["Customer not found"] } });
   if (customer.status !== "ACTIVE") throw new AppError("VALIDATION_ERROR", "This customer is inactive", { fieldErrors: { customerId: ["Customer is inactive"] } });
   const channel = channelFor(customer, v.channel);
-  await assertRepUsable(tx, v.salesRepId, currentRepId);
+  // B6: a draft shows the customer's assigned rep for information; posting stamps the rep assigned at that moment.
+  const repId = await activeRepId(tx, v.customerId);
   if (v.orderId) await assertOrderLines(tx, v.orderId, v.customerId, v.items, undefined);
 
   const ids = [...new Set(v.items.map((i) => i.productId))];
@@ -108,7 +110,7 @@ async function buildDraft(tx: Tx, actor: AuthContext, v: SaleInput, existing: Ex
   });
   if (calc.errors.length) throw new AppError("VALIDATION_ERROR", calc.errors[0], { errors: calc.errors });
   return {
-    customer, channel, rateChanges,
+    customer, channel, rateChanges, repId,
     items: items.map((it, i) => ({
       ...it, vatRate: settings["vat.enabled"] ? it.vatRate : "0",
       lineTotal: moneyStr(calc.lines[i].lineTotal), invoiceDiscountShare: moneyStr(calc.lines[i].share), vatAmount: moneyStr(calc.lines[i].vatAmount),
@@ -140,7 +142,7 @@ async function voidApprovals(tx: Tx, actor: AuthContext, id: string, why: string
 
 function draftData(b: Awaited<ReturnType<typeof buildDraft>>, v: SaleInput) {
   return {
-    date: isoToDbDate(v.date), channel: b.channel, customerId: v.customerId, salesRepId: v.salesRepId, orderId: v.orderId, note: v.note, ...b.header,
+    date: isoToDbDate(v.date), channel: b.channel, customerId: v.customerId, salesRepId: b.repId, orderId: v.orderId, note: v.note, ...b.header,
     items: { create: b.items },
   };
 }
@@ -165,7 +167,7 @@ export async function updateSale(actor: AuthContext, id: string, raw: unknown, m
     const before = await lockSale(tx, id);
     if (before.status !== "DRAFT") throw rule("Only draft invoices can be edited. Posted invoices are corrected by a return or a reversal.");
     if ((await pendingApprovals(tx, id)).length) throw rule("This draft is waiting for approval. Withdraw the request to edit it.");
-    const b = await buildDraft(tx, actor, v, before.items.map((i) => ({ productId: i.productId, rate: i.rate.toString(), rateSetById: i.rateSetById })), before.salesRepId);
+    const b = await buildDraft(tx, actor, v, before.items.map((i) => ({ productId: i.productId, rate: i.rate.toString(), rateSetById: i.rateSetById })));
     await voidApprovals(tx, actor, id, "the draft was edited", meta);
     await tx.saleItem.deleteMany({ where: { saleId: id } });
     await tx.sale.update({ where: { id }, data: draftData(b, v) });
@@ -299,14 +301,14 @@ async function refreshDraftPrices(actor: AuthContext, id: string, dateISO: strin
       .map((i) => ({ productId: i.productId, from: moneyStr(i.listRate.toString()), to: moneyStr(prices.get(i.productId)!.price) }));
     if (!changed.length) return null;
     const v: SaleInput = {
-      date: dateISO, customerId: s.customerId, channel: s.channel as Channel, salesRepId: s.salesRepId, orderId: s.orderId, note: s.note,
+      date: dateISO, customerId: s.customerId, channel: s.channel as Channel, salesRepId: undefined, orderId: s.orderId, note: s.note,
       invoiceDiscount: s.invoiceDiscount.toString(), deliveryCharge: s.deliveryCharge.toString(), roundOff: s.roundOff.toString(),
       items: s.items.map((i) => {
         const keep = i.rateSetById !== null && !dec(i.rate.toString()).equals(dec(i.listRate.toString()));
         return { productId: i.productId, qty: i.qty.toString(), rate: keep ? i.rate.toString() : null, discount: i.discount.toString() };
       }),
     };
-    const b = await buildDraft(tx, actor, v, s.items.map((i) => ({ productId: i.productId, rate: i.rate.toString(), rateSetById: i.rateSetById })), s.salesRepId);
+    const b = await buildDraft(tx, actor, v, s.items.map((i) => ({ productId: i.productId, rate: i.rate.toString(), rateSetById: i.rateSetById })));
     await voidApprovals(tx, actor, id, "prices changed before posting", meta);
     await tx.saleItem.deleteMany({ where: { saleId: id } });
     await tx.sale.update({ where: { id }, data: { ...b.header, items: { create: b.items } } });
@@ -342,7 +344,8 @@ export async function postSale(actor: AuthContext, id: string, raw: unknown, met
     await tx.$queryRaw`SELECT "id" FROM "customers" WHERE "id" = ${s.customerId} FOR UPDATE`;
     const customer = await tx.customer.findUniqueOrThrow({ where: { id: s.customerId } });
     if (customer.status !== "ACTIVE") throw rule("This customer is inactive");
-    await assertRepUsable(tx, s.salesRepId, s.salesRepId);
+    // B6: the invoice takes the customer's assigned rep at posting (customer row locked above; the database checks it).
+    const repId = await activeRepId(tx, s.customerId);
     if (dateISO !== dbDateToISO(s.date)) await tx.sale.update({ where: { id }, data: { date: isoToDbDate(dateISO) } });
     const settings = await getSettings(tx);
     const products = await tx.product.findMany({ where: { id: { in: s.items.map((i) => i.productId) } }, select: { id: true, name: true, status: true } });
@@ -444,7 +447,7 @@ export async function postSale(actor: AuthContext, id: string, raw: unknown, met
     await tx.sale.update({
       where: { id },
       data: {
-        invoiceNo, status: "POSTED", postedById: actor.user.id, postedAt: new Date(), journalEntryId: je?.id ?? null,
+        invoiceNo, status: "POSTED", postedById: actor.user.id, postedAt: new Date(), journalEntryId: je?.id ?? null, salesRepId: repId,
         subtotal: moneyStr(calc.subtotal), invoiceDiscount: moneyStr(calc.invoiceDiscount), vatAmount: moneyStr(calc.vatAmount), deliveryCharge: moneyStr(calc.deliveryCharge),
         roundOff: moneyStr(calc.roundOff), grandTotal: moneyStr(grand), costTotal: moneyStr(costTotal), paidAtSale: moneyStr(paid),
         paymentStatus: grand.lte(0) ? "PAID" : "UNPAID", belowCostApprovalId, creditOverride, creditApprovedById,
@@ -454,7 +457,7 @@ export async function postSale(actor: AuthContext, id: string, raw: unknown, met
     if (paid.gt(0)) {
       const p = await createSalesPayment(tx, actor, {
         customerId: s.customerId, date: dateISO, moneyAccountId: pay.moneyAccountId!, amount: moneyStr(paid), reference: pay.reference ?? null,
-        collectedByRepId: s.salesRepId, note: `Paid with invoice ${invoiceNo}`, atSaleId: id,
+        collectedByRepId: repId, note: `Paid with invoice ${invoiceNo}`, atSaleId: id,
       }, meta);
       receiptNo = p.receiptNo;
     }
@@ -549,8 +552,8 @@ export function saleWhere(q: SaleListQuery): Prisma.SaleWhereInput {
   };
 }
 
-export async function listSales(q: SaleListQuery) {
-  const where = saleWhere(q);
+export async function listSales(q: SaleListQuery, scope: RepScope = null) {
+  const where: Prisma.SaleWhereInput = { AND: [saleWhere(q), docScope(scope)] };
   const [rows, total] = await Promise.all([
     prisma.sale.findMany({
       where, include: { customer: { select: { name: true, code: true, isWalkIn: true } }, salesRep: { select: { employee: { select: { name: true } } } } },
@@ -562,9 +565,9 @@ export async function listSales(q: SaleListQuery) {
   return { rows: rows.map((r) => ({ ...r, due: dues.get(r.id) ?? null })), total };
 }
 
-export async function getSale(id: string) {
-  const s = await prisma.sale.findUnique({
-    where: { id },
+export async function getSale(id: string, scope: RepScope = null) {
+  const s = await prisma.sale.findFirst({
+    where: { id, ...docScope(scope) },
     include: {
       customer: true, warehouse: { select: { name: true } },
       salesRep: { select: { code: true, type: true, employee: { select: { name: true, mobile: true } } } },

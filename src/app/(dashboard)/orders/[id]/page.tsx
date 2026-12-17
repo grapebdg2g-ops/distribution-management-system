@@ -2,6 +2,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { FileText, Pencil } from "lucide-react";
 import { pageAccess } from "@/server/auth/current";
+import { officeCan, scopeOf } from "@/server/modules/sr/scope";
 import { can } from "@/server/auth/session";
 import { getOrder, isDraftOrderNo, pendingByProduct } from "@/server/modules/sales/orders";
 import { isDraftNo } from "@/server/modules/sales/service";
@@ -22,10 +23,10 @@ export const metadata = { title: "Sales order" };
 const btn = "inline-flex h-10 items-center gap-2 rounded-lg border border-zinc-300 bg-white px-4 text-sm font-medium text-zinc-700 hover:bg-zinc-50 print:hidden";
 
 export default async function OrderPage({ params }: { params: Promise<{ id: string }> }) {
-  const { auth, allowed } = await pageAccess("orders");
+  const { auth, allowed } = await pageAccess("orders", "VIEW", { selfService: true });
   if (!allowed) return <AccessDenied />;
   const { id } = await params;
-  const o = await getOrder(id).catch((e) => { if (e instanceof AppError && e.code === "NOT_FOUND") notFound(); throw e; });
+  const o = await getOrder(id, scopeOf(auth)).catch((e) => { if (e instanceof AppError && e.code === "NOT_FOUND") notFound(); throw e; });
   const [company, pending] = await Promise.all([getCompany(), pendingByProduct(o.items.map((i) => i.productId))]);
   const draft = o.status === "DRAFT";
   const open = o.status === "CONFIRMED" || o.status === "PARTIALLY_INVOICED";
@@ -42,10 +43,10 @@ export default async function OrderPage({ params }: { params: Promise<{ id: stri
         description={<>{o.customer.name} · {formatDate(dbDateToISO(o.date))} · {o.channel.toLowerCase()} <OrderStatusBadge status={o.status} /></>}
         actions={<div className="flex flex-wrap items-start gap-2 print:hidden">
           {draft && can(auth, "orders", "EDIT") && <Link href={`/orders/${id}/edit`} className={btn}><Pencil className="h-4 w-4" />Edit</Link>}
-          {draft && can(auth, "orders", "DELETE") && <DeleteDraftButton path={`/api/v1/orders/${id}`} back="/orders" />}
-          {draft && can(auth, "orders", "POST") && <ConfirmOrderButton id={id} />}
-          {open && can(auth, "sales", "CREATE") && <Link href={`/sales/new?orderId=${id}`} className={btn}><FileText className="h-4 w-4" />Make invoice</Link>}
-          {open && can(auth, "orders", "APPROVE") && <CancelOrderDialog id={id} />}
+          {draft && officeCan(auth, "orders", "DELETE") && <DeleteDraftButton path={`/api/v1/orders/${id}`} back="/orders" />}
+          {draft && officeCan(auth, "orders", "POST") && <ConfirmOrderButton id={id} />}
+          {open && officeCan(auth, "sales", "CREATE") && <Link href={`/sales/new?orderId=${id}`} className={btn}><FileText className="h-4 w-4" />Make invoice</Link>}
+          {open && officeCan(auth, "orders", "APPROVE") && <CancelOrderDialog id={id} />}
           {!draft && <PrintButton />}
         </div>}
       />

@@ -1,34 +1,15 @@
 import { test, expect, type Page } from "@playwright/test";
+import { signIn } from "./session";
 
 /** Runs after phase1/phase2 specs: users rina (Data Entry Operator) and salma (Accountant), product "Mango Juice 250ml" in stock. */
 const ADMIN = { username: "superadmin", password: "Admin@67890xyz" };
 const RINA = { username: "rina", password: "RinaPass2026" };
 const SALMA = { username: "salma", password: "SalmaPass2026" };
 
-type Cookies = Awaited<ReturnType<import("@playwright/test").BrowserContext["cookies"]>>;
-const sessions = new Map<string, Cookies>();
-
 /**
  * Sign in once per user and reuse the session cookie afterwards: the suite would otherwise pass the
  * login rate limit (30 per IP per 15 minutes), which stays as it is.
  */
-async function signIn(page: Page, who: { username: string; password: string }) {
-  const ctx = page.context();
-  await ctx.clearCookies(); // switch user within one test
-  const saved = sessions.get(who.username);
-  if (saved) {
-    await ctx.addCookies(saved);
-    await page.goto("/");
-    await expect(page).not.toHaveURL(/\/login/);
-    return;
-  }
-  await page.goto("/login");
-  await page.getByLabel("Username or email").fill(who.username);
-  await page.locator("#password").fill(who.password);
-  await page.getByRole("button", { name: "Sign in" }).click();
-  await expect(page).not.toHaveURL(/\/login/);
-  sessions.set(who.username, await ctx.cookies());
-}
 
 async function pickCustomer(page: Page, name: string) {
   await page.getByLabel("Customer").fill(name);

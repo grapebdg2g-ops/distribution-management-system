@@ -9,6 +9,8 @@ import type { ListQuery } from "../../http/handler";
 import { nextDocNumber } from "../../posting/numbering";
 import { getSettings } from "../settings/service";
 import { assertRepUsable } from "../sr/service";
+import { activeRepId } from "../sr/assignments";
+import { assertCustomerInScope, docScope, scopeOf, type RepScope } from "../sr/scope";
 import { assertNotFuture } from "../purchases/service";
 import { calcSale } from "@/lib/sales-calc";
 import { D, dec, money, moneyStr, qtyStr, type Dec } from "@/lib/money";
@@ -27,12 +29,13 @@ type Meta = { ip?: string | null; requestId?: string | null };
 
 export const isDraftOrderNo = (no: string) => no.startsWith("DRAFT-");
 
-async function buildOrder(tx: Tx, actor: AuthContext, v: SalesOrderInput, existing: { productId: string; rate: string; rateSetById: string | null }[] = [], currentRepId?: string | null) {
+async function buildOrder(tx: Tx, actor: AuthContext, v: SalesOrderInput, existing: { productId: string; rate: string; rateSetById: string | null }[] = []) {
   const customer = await tx.customer.findUnique({ where: { id: v.customerId } });
   if (!customer) throw new AppError("VALIDATION_ERROR", "Customer not found", { fieldErrors: { customerId: ["Customer not found"] } });
   if (customer.status !== "ACTIVE") throw new AppError("VALIDATION_ERROR", "This customer is inactive", { fieldErrors: { customerId: ["Customer is inactive"] } });
   const channel = channelFor(customer, v.channel);
-  await assertRepUsable(tx, v.salesRepId, currentRepId);
+  // P5-Q4: an order records the customer's assigned rep for information; it is never chosen by hand.
+  const repId = await activeRepId(tx, v.customerId);
   const ids = [...new Set(v.items.map((i) => i.productId))];
   if (ids.length !== v.items.length) throw new AppError("VALIDATION_ERROR", "A product appears twice on the order");
   const products = await tx.product.findMany({ where: { id: { in: ids } }, include: { unit: true } });
@@ -64,7 +67,7 @@ async function buildOrder(tx: Tx, actor: AuthContext, v: SalesOrderInput, existi
     maxItemDiscountPercent: settings["discount.maxItemDiscountPercent"], maxInvoiceDiscountPercent: settings["discount.maxInvoiceDiscountPercent"], roundOffLimit: settings["sales.roundOffLimit"],
   });
   if (calc.errors.length) throw new AppError("VALIDATION_ERROR", calc.errors[0], { errors: calc.errors });
-  return { channel, items, total: moneyStr(calc.subtotal), rateChanges };
+  return { channel, items, total: moneyStr(calc.subtotal), rateChanges, repId };
 }
 
 async function lockOrder(tx: Tx, id: string) {
@@ -75,7 +78,7 @@ async function lockOrder(tx: Tx, id: string) {
 
 function orderData(b: Awaited<ReturnType<typeof buildOrder>>, v: SalesOrderInput) {
   return {
-    date: isoToDbDate(v.date), customerId: v.customerId, channel: b.channel, salesRepId: v.salesRepId,
+    date: isoToDbDate(v.date), customerId: v.customerId, channel: b.channel, salesRepId: b.repId,
     deliveryDate: v.deliveryDate ? isoToDbDate(v.deliveryDate) : null, note: v.note, total: b.total, items: { create: b.items },
   };
 }
@@ -84,6 +87,7 @@ export async function createOrder(actor: AuthContext, raw: unknown, meta: Meta) 
   const v = parseInput(salesOrderSchema, raw);
   assertNotFuture(v.date);
   return withTx(async (tx) => {
+    await assertCustomerInScope(tx, scopeOf(actor), v.customerId); // P5-Q5: a self-service rep orders only for own customers
     const b = await buildOrder(tx, actor, v);
     const o = await tx.salesOrder.create({ data: { orderNo: `DRAFT-${randomUUID()}`, createdById: actor.user.id, ...orderData(b, v) } });
     await audit(tx, { userId: actor.user.id, action: "CREATE", entity: "SalesOrder", entityId: o.id, after: { ...v, channel: b.channel, total: b.total }, ...meta });
@@ -97,8 +101,11 @@ export async function updateOrder(actor: AuthContext, id: string, raw: unknown, 
   assertNotFuture(v.date);
   return withTx(async (tx) => {
     const before = await lockOrder(tx, id);
+    const scope = scopeOf(actor);
+    if (scope && !(await tx.salesOrder.count({ where: { id, ...docScope(scope) } }))) throw notFound("Sales order");
     if (before.status !== "DRAFT") throw rule("Only draft orders can be edited");
-    const b = await buildOrder(tx, actor, v, before.items.map((i) => ({ productId: i.productId, rate: i.rate.toString(), rateSetById: i.rateSetById })), before.salesRepId);
+    await assertCustomerInScope(tx, scope, v.customerId);
+    const b = await buildOrder(tx, actor, v, before.items.map((i) => ({ productId: i.productId, rate: i.rate.toString(), rateSetById: i.rateSetById })));
     await tx.salesOrderItem.deleteMany({ where: { orderId: id } });
     await tx.salesOrder.update({ where: { id }, data: orderData(b, v) });
     await audit(tx, { userId: actor.user.id, action: "UPDATE", entity: "SalesOrder", entityId: id, before, after: { ...v, channel: b.channel, total: b.total }, ...meta });
@@ -148,9 +155,10 @@ export async function cancelOrder(actor: AuthContext, id: string, raw: unknown, 
 
 export type OrderListQuery = ListQuery & { status?: string; customerId?: string; from?: string; to?: string };
 
-export async function listOrders(q: OrderListQuery) {
+export async function listOrders(q: OrderListQuery, scope: RepScope = null) {
   const s = q.search?.trim();
   const where: Prisma.SalesOrderWhereInput = {
+    AND: [docScope(scope)],
     ...(q.status ? { status: q.status as never } : {}),
     ...(q.customerId ? { customerId: q.customerId } : {}),
     ...(s ? { OR: [{ orderNo: { contains: s, mode: "insensitive" } }, { customer: { name: { contains: s, mode: "insensitive" } } }] } : {}),
@@ -166,9 +174,9 @@ export async function listOrders(q: OrderListQuery) {
   return { rows, total };
 }
 
-export async function getOrder(id: string) {
-  const o = await prisma.salesOrder.findUnique({
-    where: { id },
+export async function getOrder(id: string, scope: RepScope = null) {
+  const o = await prisma.salesOrder.findFirst({
+    where: { id, ...docScope(scope) },
     include: {
       customer: true, salesRep: { select: { id: true, code: true, type: true, employee: { select: { name: true } } } },
       items: { orderBy: { id: "asc" }, include: { product: { select: { id: true, code: true, name: true, unit: { select: { shortName: true, allowDecimal: true } }, inventory: { select: { qtyOnHand: true } } } } } },

@@ -5,6 +5,8 @@ import { can, type AuthContext } from "../../auth/session";
 import { profitLoss } from "../accounting/statements";
 import { ACCOUNTING_APPROVAL_ENTITIES, APPROVAL_LABELS, canDecide } from "../approvals/service";
 import type { ApprovalType } from "@/generated/prisma/enums";
+import { saleDues } from "../sales/dues";
+import { moneyStr, sum } from "@/lib/money";
 
 /**
  * Dashboard figures — every number is computed from posted records (sales, journal lines,
@@ -35,6 +37,8 @@ export interface DashboardData {
   expensesToday: { total: string; count: number } | null;
   profitMonthToDate: { from: string; to: string; sales: string; grossProfit: string; otherIncome: string; expenses: string; netProfit: string } | null;
   pendingApprovals: { total: number; forYou: number; yours: number; oldest: string | null; byType: { type: string; label: string; count: number }[] } | null;
+  /** Phase 5 (P5-Q5): an SR self-service account sees only its own rep's figures; every other section is null. */
+  selfService: { repId: string; repName: string; repCode: string; customers: number; openOrders: number; dueOutstanding: string } | null;
 }
 
 type NN<T> = NonNullable<T>;
@@ -244,7 +248,27 @@ export function dashboardScope(auth: AuthContext) {
 
 const none = Promise.resolve(null);
 
+/** The SR self-service summary: own assigned customers, their open orders and their outstanding invoice dues. */
+async function selfServiceSummary(repId: string, db: Db): Promise<NN<DashboardData["selfService"]>> {
+  const rep = await db.salesRepresentative.findUniqueOrThrow({ where: { id: repId }, include: { employee: { select: { name: true } } } });
+  const mine = { customer: { assignments: { some: { repId, endedAt: null } } } };
+  const [customers, openOrders, ids] = await Promise.all([
+    db.customerRepAssignment.count({ where: { repId, endedAt: null } }),
+    db.salesOrder.count({ where: { ...mine, status: { in: ["DRAFT", "CONFIRMED", "PARTIALLY_INVOICED"] } } }),
+    db.customerRepAssignment.findMany({ where: { repId, endedAt: null }, select: { customerId: true } }),
+  ]);
+  const dues = ids.length ? await saleDues(db, { onlyOpen: true, customerIds: ids.map((x) => x.customerId) }) : [];
+  return { repId, repName: rep.employee.name, repCode: rep.code, customers, openOrders, dueOutstanding: moneyStr(sum(dues.map((d) => d.due))) };
+}
+
 export async function getDashboard(auth: AuthContext, today = todayISO(), db: Db = prisma): Promise<DashboardData> {
+  if (auth.selfServiceRepId) {
+    return {
+      today, profile: { retailers: null, suppliers: null, staff: null }, salesToday: null, cashToday: null, overall: null, dailySales: null, monthlySales: null,
+      progress: null, accountBalances: null, recentTransactions: null, recentSales: null, topProducts: null, topRetailers: null, lowStock: null,
+      expensesToday: null, profitMonthToDate: null, pendingApprovals: null, selfService: await selfServiceSummary(auth.selfServiceRepId, db),
+    };
+  }
   const sc = dashboardScope(auth);
   const when = <T,>(ok: boolean, f: () => Promise<T>): Promise<T | null> => (ok ? f() : none);
   const [profile, st, ct, overall, ds, ms, progress, ab, rt, rs, tp, tr, ls, et, pl, pa] = await Promise.all([
@@ -266,6 +290,6 @@ export async function getDashboard(auth: AuthContext, today = todayISO(), db: Db
     },
     salesToday: st, cashToday: ct, overall, dailySales: ds, monthlySales: ms, progress,
     accountBalances: ab, recentTransactions: rt, recentSales: rs, topProducts: tp, topRetailers: tr, lowStock: ls,
-    expensesToday: et, profitMonthToDate: pl, pendingApprovals: pa,
+    expensesToday: et, profitMonthToDate: pl, pendingApprovals: pa, selfService: null,
   };
 }

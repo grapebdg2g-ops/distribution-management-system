@@ -4,6 +4,7 @@ import { pageAccess } from "@/server/auth/current";
 import { can } from "@/server/auth/session";
 import { areaOptions, dueList } from "@/server/modules/customers/service";
 import { repOptions } from "@/server/modules/sr/service";
+import { scopeOf } from "@/server/modules/sr/scope";
 import { AccessDenied, PageHeader } from "@/components/ui/page";
 import { Card } from "@/components/ui/card";
 import { Table, THead, TBody, Th, Td, EmptyRow } from "@/components/ui/table";
@@ -16,18 +17,19 @@ import { PrintButton } from "../../purchases/purchase-actions";
 export const metadata = { title: "Customer due list" };
 
 export default async function DuesPage({ searchParams }: { searchParams: Promise<Record<string, string | undefined>> }) {
-  const { auth, allowed } = await pageAccess("customers");
+  const { auth, allowed } = await pageAccess("customers", "VIEW", { selfService: true });
   if (!allowed) return <AccessDenied />;
   const sp = await searchParams;
   const asOf = sp.asOf && isValidISODate(sp.asOf) ? sp.asOf : undefined;
-  const [d, areas, reps] = await Promise.all([dueList({ asOf, search: sp.search, area: sp.area, salesRepId: sp.salesRepId }), areaOptions(), repOptions()]);
+  const scope = scopeOf(auth); // P5-Q5: a self-service rep sees only its own customers' dues
+  const [d, areas, reps] = await Promise.all([dueList({ asOf, search: sp.search, area: sp.area, salesRepId: sp.salesRepId, scope }), areaOptions(), repOptions([], scope)]);
   const qs = new URLSearchParams(Object.entries({ asOf, search: sp.search, area: sp.area, salesRepId: sp.salesRepId }).filter(([, v]) => v) as [string, string][]).toString();
   const n = (v: string) => (Number(v) ? formatBDT(v, { symbol: false }) : "");
   return (
     <>
       <PageHeader title="Customer due list & ageing" description={`As of ${formatDate(d.asOf)}. Ageing by invoice date; "Opening / other" is the part of a balance not on an open invoice (e.g. opening balances); a credit balance shows as an advance.`}
         actions={<div className="flex gap-2 print:hidden">
-          {can(auth, "customers", "EXPORT") && <a href={`/api/v1/customers/dues/export?${qs}`} className="inline-flex h-10 items-center gap-2 rounded-lg border border-zinc-300 bg-white px-4 text-sm font-medium text-zinc-700 hover:bg-zinc-50"><Download className="h-4 w-4" />CSV</a>}
+          {!scope && can(auth, "customers", "EXPORT") && <a href={`/api/v1/customers/dues/export?${qs}`} className="inline-flex h-10 items-center gap-2 rounded-lg border border-zinc-300 bg-white px-4 text-sm font-medium text-zinc-700 hover:bg-zinc-50"><Download className="h-4 w-4" />CSV</a>}
           {can(auth, "customers", "PRINT") && <PrintButton />}
         </div>} />
       <Card>

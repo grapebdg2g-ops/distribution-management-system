@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { Plus } from "lucide-react";
 import { pageAccess } from "@/server/auth/current";
+import { scopeOf } from "@/server/modules/sr/scope";
 import { can } from "@/server/auth/session";
 import { listOrders, isDraftOrderNo } from "@/server/modules/sales/orders";
 import { listQuery } from "@/server/http/handler";
@@ -18,11 +19,11 @@ export const metadata = { title: "Sales orders" };
 const btn = "inline-flex h-10 items-center gap-2 rounded-lg bg-brand-600 px-4 text-sm font-medium text-white hover:bg-brand-700";
 
 export default async function OrdersPage({ searchParams }: { searchParams: Promise<Record<string, string | undefined>> }) {
-  const { auth, allowed } = await pageAccess("orders");
+  const { auth, allowed } = await pageAccess("orders", "VIEW", { selfService: true });
   if (!allowed) return <AccessDenied />;
   const params = await searchParams;
   const q = listQuery.parse(params);
-  const { rows, total } = await listOrders({ ...q, status: params.status });
+  const { rows, total } = await listOrders({ ...q, status: params.status }, scopeOf(auth));
   return (
     <>
       <PageHeader title="Sales orders" description="Orders reserve no stock and do not touch the books. Stock is checked when an invoice made from an order is posted."

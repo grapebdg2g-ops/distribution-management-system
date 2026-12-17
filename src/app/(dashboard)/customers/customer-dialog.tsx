@@ -1,5 +1,5 @@
 "use client";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Pencil, Plus } from "lucide-react";
 import { api } from "@/lib/api-client";
@@ -10,10 +10,10 @@ import { Alert } from "@/components/ui/alert";
 import { useSubmit } from "@/components/forms/use-submit";
 
 export type CustomerFormValues = {
-  code: string; name: string; businessName: string; mobile: string; email: string; address: string; area: string;
+  code: string; name: string; businessName: string; mobile: string; email: string; address: string; area: string; areaId: string;
   type: string; defaultTier: string; creditLimit: string;
 };
-const empty: CustomerFormValues = { code: "", name: "", businessName: "", mobile: "", email: "", address: "", area: "", type: "RETAIL", defaultTier: "RETAIL", creditLimit: "0" };
+const empty: CustomerFormValues = { code: "", name: "", businessName: "", mobile: "", email: "", address: "", area: "", areaId: "", type: "RETAIL", defaultTier: "RETAIL", creditLimit: "0" };
 
 /** Create or edit a customer. The Walk-in Customer shows only its descriptive fields (decision Q6). */
 export function CustomerDialog({ customer, isWalkIn, label, onSaved }: { customer?: CustomerFormValues & { id: string }; isWalkIn?: boolean; label?: string; onSaved?: (id: string) => void }) {
@@ -27,8 +27,16 @@ export function CustomerDialog({ customer, isWalkIn, label, onSaved }: { custome
     const val = e.target.value;
     setV((o) => ({ ...o, [k]: val, ...(k === "type" && val !== "BOTH" ? { defaultTier: val } : {}) }));
   };
+  // Phase 5 (P5-Q3): registered customers take an area from the managed list; the Phase 3 free text stays for history.
+  const [areas, setAreas] = useState<{ id: string; name: string; status: string }[] | null>(null);
+  useEffect(() => {
+    if (!open || isWalkIn || areas) return;
+    api<{ id: string; name: string; status: string }[]>(`/api/v1/areas/options${initial.areaId ? `?keep=${encodeURIComponent(initial.areaId)}` : ""}`).then(setAreas).catch(() => setAreas([]));
+  }, [open, isWalkIn, areas, initial.areaId]);
   const id = `cust-${customer?.id ?? "new"}`;
-  const body = isWalkIn ? { name: v.name, address: v.address, area: v.area } : v;
+  const { area: _legacyArea, ...managed } = v;
+  void _legacyArea;
+  const body = isWalkIn ? { name: v.name, address: v.address, area: v.area } : { ...managed, areaId: v.areaId || null };
   return (
     <>
       {customer
@@ -49,7 +57,14 @@ export function CustomerDialog({ customer, isWalkIn, label, onSaved }: { custome
           {!isWalkIn && <Field label="Business / shop name" htmlFor={`${id}-bn`} error={s.fieldErrors.businessName}><Input id={`${id}-bn`} value={v.businessName} onChange={set("businessName")} /></Field>}
           {!isWalkIn && <Field label="Mobile" htmlFor={`${id}-mob`} error={s.fieldErrors.mobile} required hint="e.g. 01712345678"><Input id={`${id}-mob`} inputMode="tel" value={v.mobile} onChange={set("mobile")} /></Field>}
           {!isWalkIn && <Field label="Email" htmlFor={`${id}-em`} error={s.fieldErrors.email}><Input id={`${id}-em`} type="email" value={v.email} onChange={set("email")} /></Field>}
-          <Field label="Area / route" htmlFor={`${id}-ar`} error={s.fieldErrors.area}><Input id={`${id}-ar`} value={v.area} onChange={set("area")} /></Field>
+          {isWalkIn
+            ? <Field label="Area / route" htmlFor={`${id}-ar`} error={s.fieldErrors.area}><Input id={`${id}-ar`} value={v.area} onChange={set("area")} /></Field>
+            : <Field label="Area" htmlFor={`${id}-ar`} error={s.fieldErrors.areaId} hint={!v.areaId && v.area ? `Earlier free text: ${v.area}` : undefined}>
+                <Select id={`${id}-ar`} value={v.areaId} onChange={set("areaId")}>
+                  <option value="">— No area —</option>
+                  {(areas ?? []).map((a) => <option key={a.id} value={a.id}>{a.name}{a.status === "INACTIVE" ? " (inactive)" : ""}</option>)}
+                </Select>
+              </Field>}
           {!isWalkIn && <Field label="Type" htmlFor={`${id}-ty`} error={s.fieldErrors.type} required>
             <Select id={`${id}-ty`} value={v.type} onChange={set("type")}><option value="RETAIL">Retail</option><option value="WHOLESALE">Wholesale (dealer)</option><option value="BOTH">Both</option></Select>
           </Field>}

@@ -1,4 +1,5 @@
 import "server-only";
+import { areaNameKey } from "@/lib/areas";
 import { z, type ZodType } from "zod";
 import { prisma, withTx, Prisma, type Db, type Tx } from "../../db";
 import { AppError, forbidden, notFound, rule } from "../../errors";
@@ -165,6 +166,9 @@ const parties = (kind: "supplier" | "customer"): Validator => async (db, parsed)
     : await db.customer.findMany({ where: { isWalkIn: false }, select: { code: true, mobile: true } });
   const dbCode = new Set(existing.map((e) => e.code));
   const dbMobile = new Set(existing.map((e) => mobileKey(e.mobile)));
+  // Phase 5 (P5-Q3): a customer's area text that names an active managed area (ignoring case and spacing) takes
+  // that area; any other text is kept as the Phase 3 free-text area, as before.
+  const areas = kind === "customer" ? new Map((await db.area.findMany({ where: { status: "ACTIVE" }, select: { id: true, name: true, nameKey: true } })).map((a) => [a.nameKey, a])) : new Map<string, { id: string; name: string }>();
   const seenCode = new Set<string>();
   const seenMobile = new Set<string>();
   const enumOr = <T extends string>(vals: readonly T[], label: string) => z.preprocess(
@@ -191,7 +195,8 @@ const parties = (kind: "supplier" | "customer"): Validator => async (db, parsed)
     if (kind === "customer") {
       const t = (v.type as string | undefined) ?? "RETAIL";
       const { priceTier, ...rest } = v;
-      r.values[i] = { ...rest, type: t, defaultTier: (priceTier as string | undefined) ?? (t === "WHOLESALE" ? "WHOLESALE" : "RETAIL") };
+      const managed = typeof rest.area === "string" ? areas.get(areaNameKey(rest.area)) : undefined;
+      r.values[i] = { ...rest, ...(managed ? { area: managed.name, areaId: managed.id } : {}), type: t, defaultTier: (priceTier as string | undefined) ?? (t === "WHOLESALE" ? "WHOLESALE" : "RETAIL") };
     } else r.values[i] = v;
   });
   return r;

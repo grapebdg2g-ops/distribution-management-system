@@ -13,8 +13,8 @@ import { Field, Input, Select, Textarea } from "@/components/ui/form";
 import { Alert } from "@/components/ui/alert";
 import { useSubmit } from "@/components/forms/use-submit";
 
-export type CustomerOpt = { id: string; code: string; name: string; businessName?: string | null; type: string; defaultTier: string; isWalkIn: boolean; creditLimit: string; mobile: string };
 export type RepOpt = { id: string; code: string; name: string; type: string };
+export type CustomerOpt = { id: string; code: string; name: string; businessName?: string | null; type: string; defaultTier: string; isWalkIn: boolean; creditLimit: string; mobile: string };
 export type SaleLine = {
   productId: string; code: string; name: string; unit: string; allowDecimal: boolean; stock: string; vatRate: string;
   qty: string; listRate: string; rate: string; discount: string;
@@ -24,7 +24,7 @@ export type SaleLine = {
   maxQty?: string;
 };
 export type SaleFormValues = {
-  date: string; customer: CustomerOpt | null; channel: "WHOLESALE" | "RETAIL"; salesRepId: string; note: string;
+  date: string; customer: CustomerOpt | null; channel: "WHOLESALE" | "RETAIL"; note: string;
   invoiceDiscount: string; deliveryCharge: string; roundOff: string; items: SaleLine[];
   /** Orders only. */
   deliveryDate?: string;
@@ -43,7 +43,7 @@ const signed = (s: string) => /^-?\d+(\.\d+)?$/.test(s.trim());
  * read-only unless the user may change rates (decision Q1); discounts are open to every invoice
  * creator (decision Q8). The server repeats every check; this screen only previews the totals.
  */
-export function SaleForm({ id, initial, reps, settings, mode = "invoice" }: { id?: string; initial: SaleFormValues; reps: RepOpt[]; settings: SaleFormSettings; mode?: "invoice" | "order" }) {
+export function SaleForm({ id, initial, settings, mode = "invoice" }: { id?: string; initial: SaleFormValues; settings: SaleFormSettings; mode?: "invoice" | "order" }) {
   const router = useRouter();
   const [v, setV] = useState<SaleFormValues>(initial);
   const s = useSubmit();
@@ -85,7 +85,7 @@ export function SaleForm({ id, initial, reps, settings, mode = "invoice" }: { id
   const save = () => s.run(async () => {
     if (isOrder) {
       const body = {
-        date: v.date, customerId: v.customer?.id ?? "", channel: v.channel, salesRepId: v.salesRepId || null, note: v.note, deliveryDate: v.deliveryDate || null,
+        date: v.date, customerId: v.customer?.id ?? "", channel: v.channel, note: v.note, deliveryDate: v.deliveryDate || null,
         items: v.items.map((i) => ({ productId: i.productId, qty: i.qty, rate: i.rate === i.listRate ? null : i.rate, discount: i.discount || "0" })),
       };
       return id
@@ -94,7 +94,7 @@ export function SaleForm({ id, initial, reps, settings, mode = "invoice" }: { id
     }
     const body = {
       orderId: v.order?.id ?? null,
-      date: v.date, customerId: v.customer?.id ?? "", channel: v.channel, salesRepId: v.salesRepId || null, note: v.note,
+      date: v.date, customerId: v.customer?.id ?? "", channel: v.channel, note: v.note,
       invoiceDiscount: v.invoiceDiscount || "0", deliveryCharge: v.deliveryCharge || "0", roundOff: v.roundOff || "0",
       items: v.items.map((i) => ({ productId: i.productId, qty: i.qty, rate: i.rate === i.listRate ? null : i.rate, discount: i.discount || "0" })),
     };
@@ -122,12 +122,9 @@ export function SaleForm({ id, initial, reps, settings, mode = "invoice" }: { id
               <option value="RETAIL">Retail</option>
             </Select>
           </Field>
-          <Field label="SR / DSR" htmlFor="sf-rep" error={err("salesRepId")} className="sm:col-span-2">
-            <Select id="sf-rep" value={v.salesRepId} onChange={(e) => setV({ ...v, salesRepId: e.target.value })}>
-              <option value="">None</option>
-              {reps.map((r) => <option key={r.id} value={r.id}>{r.name} ({r.code})</option>)}
-            </Select>
-          </Field>
+          <div className="sm:col-span-2 self-end rounded-lg bg-zinc-50 px-3 py-2 text-xs text-zinc-600">
+            <span className="font-medium text-zinc-700">SR / DSR:</span> taken automatically from the customer&apos;s assignment{isOrder ? "" : " when the invoice is posted"}; it cannot be chosen here.
+          </div>
           {isOrder && (
             <Field label="Delivery date" htmlFor="sf-deliv-date" error={err("deliveryDate")}>
               <DateInput id="sf-deliv-date" min={v.date} value={v.deliveryDate ?? ""} onChange={(d) => setV({ ...v, deliveryDate: d })} />

@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { Download, Plus } from "lucide-react";
 import { pageAccess } from "@/server/auth/current";
-import { can } from "@/server/auth/session";
+import { officeCan, scopeOf } from "@/server/modules/sr/scope";
 import { isDraftNo, listSales } from "@/server/modules/sales/service";
 import { repOptions } from "@/server/modules/sr/service";
 import { listQuery } from "@/server/http/handler";
@@ -19,19 +19,19 @@ export const metadata = { title: "Sales invoices" };
 const FILTERS = ["search", "status", "channel", "salesRepId", "paymentStatus", "deliveryStatus", "from", "to", "customerId"] as const;
 
 export default async function SalesPage({ searchParams }: { searchParams: Promise<Record<string, string | undefined>> }) {
-  const { auth, allowed } = await pageAccess("sales");
+  const { auth, allowed } = await pageAccess("sales", "VIEW", { selfService: true });
   if (!allowed) return <AccessDenied />;
   const params = await searchParams;
   const q = listQuery.parse(params);
   const filter = { status: params.status, channel: params.channel, salesRepId: params.salesRepId, paymentStatus: params.paymentStatus, deliveryStatus: params.deliveryStatus, from: params.from, to: params.to, customerId: params.customerId };
-  const [{ rows, total }, reps] = await Promise.all([listSales({ ...q, ...filter }), repOptions()]);
+  const [{ rows, total }, reps] = await Promise.all([listSales({ ...q, ...filter }, scopeOf(auth)), repOptions([], scopeOf(auth))]);
   const exportQs = new URLSearchParams(FILTERS.flatMap((k) => (params[k] ? [[k, params[k]!]] : []))).toString();
   return (
     <>
       <PageHeader title="Sales invoices" description="Drafts have no effect on stock or accounts until posted. Posted invoices are corrected by a return or a reversal, never edited."
         actions={<div className="flex gap-2">
-          {can(auth, "sales", "EXPORT") && <a href={`/api/v1/sales/export?${exportQs}`} className="inline-flex h-10 items-center gap-2 rounded-lg border border-zinc-300 bg-white px-4 text-sm font-medium text-zinc-700 hover:bg-zinc-50"><Download className="h-4 w-4" />CSV</a>}
-          {can(auth, "sales", "CREATE") && <Link href="/sales/new" className="inline-flex h-10 items-center gap-2 rounded-lg bg-brand-600 px-4 text-sm font-medium text-white hover:bg-brand-700"><Plus className="h-4 w-4" />New invoice</Link>}
+          {officeCan(auth, "sales", "EXPORT") && <a href={`/api/v1/sales/export?${exportQs}`} className="inline-flex h-10 items-center gap-2 rounded-lg border border-zinc-300 bg-white px-4 text-sm font-medium text-zinc-700 hover:bg-zinc-50"><Download className="h-4 w-4" />CSV</a>}
+          {officeCan(auth, "sales", "CREATE") && <Link href="/sales/new" className="inline-flex h-10 items-center gap-2 rounded-lg bg-brand-600 px-4 text-sm font-medium text-white hover:bg-brand-700"><Plus className="h-4 w-4" />New invoice</Link>}
         </div>} />
       <Card>
         <div className="flex flex-wrap items-center gap-2 border-b border-zinc-100 p-3">
