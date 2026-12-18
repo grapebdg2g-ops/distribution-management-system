@@ -191,6 +191,14 @@ export const DOC_TYPES = {
   VOUCHER_JOURNAL: { label: "Journal voucher", prefix: "JV" },
   EXPENSE: { label: "Expense", prefix: "EX" },
   INCOME: { label: "Other income", prefix: "IN" },
+  FIELD_COLLECTION: { label: "Field collection (SR/DSR)", prefix: "FC" },
+  SR_DEPOSIT: { label: "SR/DSR deposit", prefix: "SRD" },
+  SR_WRITE_OFF: { label: "SR/DSR shortage write-off", prefix: "SWO" },
+  COMMISSION_OFFSET: { label: "Commission offset", prefix: "COF" },
+  SR_WRITE_OFF_REVERSAL: { label: "SR/DSR shortage write-off reversal", prefix: "SWR" },
+  COMMISSION_OFFSET_REVERSAL: { label: "Commission offset reversal", prefix: "COR" },
+  COMMISSION_STATEMENT: { label: "Commission statement", prefix: "CMS" },
+  COMMISSION_PAYMENT: { label: "Commission payment", prefix: "CMP" },
 } as const;
 export type DocType = keyof typeof DOC_TYPES;
 

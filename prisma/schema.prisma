@@ -82,6 +82,14 @@ enum JournalSource {
   SR_SETTLEMENT
   REVERSAL
   YEAR_END_CLOSE // Phase 4: income/expense (and Drawings) closed at year end; posts only with an approved close
+  // Phase 5 (docs/PHASE5_PLAN.md): SR/DSR cash, commission and salary documents
+  SR_COLLECTION // field collection posted: Dr SR/DSR Receivable (rep) / Cr AR (customer)
+  SR_DEPOSIT // rep hands cash in: Dr money account / Cr SR/DSR Receivable (rep)
+  SR_WRITE_OFF // approved shortage write-off: Dr SR/DSR Cash Shortage Write-off / Cr SR/DSR Receivable (rep)
+  COMMISSION_OFFSET // approved offset: Dr Commission Payable (rep) / Cr SR/DSR Receivable (rep)
+  COMMISSION_PAYMENT // Dr Commission Payable (rep) / Cr money account
+  SALARY // approved salary sheet: Dr Salaries & Wages / Cr Salaries Payable (employee)
+  SALARY_PAYMENT // Dr Salaries Payable (employee) / Cr money account
 }
 
 /// Landed-cost allocation basis (setting purchase.landedCostAllocation), stored on each posted purchase.
@@ -200,6 +208,15 @@ enum ApprovalType {
   OPENING_BALANCE_IMPORT // cash & bank opening balances: posted only when a second person approves
   PERIOD_UNLOCK // Phase 4: move a financial year's lock date back (two system Admin/Super Admin users)
   YEAR_END_CLOSE // Phase 4: close a financial year for good (two system Admin/Super Admin users)
+  // Phase 5: decided by a user holding sr:APPROVE and accounting:APPROVE (B3, C3, E1), salary sheets by salary:APPROVE (B2)
+  COMMISSION_STATEMENT
+  SR_SHORTAGE_WRITE_OFF
+  COMMISSION_OFFSET
+  SR_DEPOSIT_REVERSAL // above the reversal threshold (D2)
+  FIELD_COLLECTION_REVERSAL // above the reversal threshold (E1, F1)
+  SALARY_SHEET
+  SR_WRITE_OFF_REVERSAL // above the reversal threshold (R1)
+  COMMISSION_OFFSET_REVERSAL // above the reversal threshold (R1)
 }
 
 enum ApprovalStatus {
@@ -360,14 +377,18 @@ model User {
   createdAt          DateTime   @default(now())
   updatedAt          DateTime   @updatedAt
 
-  sessions           Session[]
-  loginHistory       LoginHistory[]
-  auditLogs          AuditLog[]
-  settingsEdited     SystemSetting[]
-  notifications      Notification[]
-  approvalsRequested ApprovalRequest[] @relation("ApprovalRequester")
-  approvalsDecided   ApprovalRequest[] @relation("ApprovalDecider")
-  importJobs         ImportJob[]
+  sessions            Session[]
+  loginHistory        LoginHistory[]
+  auditLogs           AuditLog[]
+  settingsEdited      SystemSetting[]
+  notifications       Notification[]
+  approvalsRequested  ApprovalRequest[]       @relation("ApprovalRequester")
+  approvalsDecided    ApprovalRequest[]       @relation("ApprovalDecider")
+  importJobs          ImportJob[]
+  assignmentsStarted  CustomerRepAssignment[] @relation("AssignmentStartedBy")
+  assignmentsEnded    CustomerRepAssignment[] @relation("AssignmentEndedBy")
+  salesTargetsCreated SalesTarget[]           @relation("SalesTargetCreatedBy")
+  salesTargetsUpdated SalesTarget[]           @relation("SalesTargetUpdatedBy")
 
   @@map("users")
 }
@@ -762,7 +783,9 @@ model Customer {
   mobile             String
   email              String?
   address            String?
-  area               String? // route / market area
+  area               String? // Phase 3 free-text route / market area, kept for history
+  areaId             String? // Phase 5 managed area (P5-Q3)
+  areaRef            Area?        @relation(fields: [areaId], references: [id], onDelete: Restrict)
   type               CustomerType
   defaultTier        PriceTier
   creditLimit        Decimal      @default(0) @db.Decimal(18, 2) // 0 = no credit
@@ -773,16 +796,19 @@ model Customer {
   createdAt          DateTime     @default(now())
   updatedAt          DateTime     @updatedAt
 
-  sales          Sale[]
-  orders         SalesOrder[]
-  salesReturns   SalesReturn[]
-  payments       SalesPayment[]
-  specialPrices  CustomerProductPrice[]
-  repAssignments RepCustomerAssignment[]
-  journalLines   JournalLine[]
-  voucherLines   VoucherLine[]
+  sales            Sale[]
+  orders           SalesOrder[]
+  salesReturns     SalesReturn[]
+  payments         SalesPayment[]
+  fieldCollections FieldCollection[]
+  specialPrices    CustomerProductPrice[]
+  repAssignments   RepCustomerAssignment[]
+  assignments      CustomerRepAssignment[]
+  journalLines     JournalLine[]
+  voucherLines     VoucherLine[]
 
   @@index([name])
+  @@index([areaId])
   @@index([mobile])
   @@map("customers")
 }
@@ -1029,11 +1055,13 @@ model Sale {
   createdAt           DateTime             @default(now())
   updatedAt           DateTime             @updatedAt
 
-  paymentAtSale SalesPayment?            @relation("PaymentAtSale")
-  items         SaleItem[]
-  returns       SalesReturn[]
-  allocations   SalesPaymentAllocation[]
-  commissions   Commission[]
+  paymentAtSale    SalesPayment?              @relation("PaymentAtSale")
+  items            SaleItem[]
+  returns          SalesReturn[]
+  allocations      SalesPaymentAllocation[]
+  commissions      Commission[]
+  commissionLines  CommissionStatementLine[]
+  commissionEvents CommissionStatementEvent[]
 
   @@index([date, channel])
   @@index([customerId, date])
@@ -1070,10 +1098,10 @@ model SalesPayment {
   date             DateTime             @db.Date
   customerId       String
   customer         Customer             @relation(fields: [customerId], references: [id])
-  moneyAccountId   String
-  moneyAccount     MoneyAccount         @relation(fields: [moneyAccountId], references: [id])
+  moneyAccountId   String? // null only for a field collection (Dr 1250 SR/DSR Receivable), Phase 5 M2
+  moneyAccount     MoneyAccount?        @relation(fields: [moneyAccountId], references: [id], onDelete: Restrict)
   amount           Decimal              @db.Decimal(18, 2)
-  collectedByRepId String?
+  collectedByRepId String? // Phase 5 C1 / D3: the customer's active SR/DSR at posting, set automatically
   collectedByRep   SalesRepresentative? @relation(fields: [collectedByRepId], references: [id])
   atSaleId         String?              @unique // set when this is an invoice's payment at sale
   atSale           Sale?                @relation("PaymentAtSale", fields: [atSaleId], references: [id], onDelete: Restrict)
@@ -1085,18 +1113,21 @@ model SalesPayment {
   createdById      String
   createdAt        DateTime             @default(now())
 
-  allocations SalesPaymentAllocation[]
+  allocations      SalesPaymentAllocation[]
+  fieldCollection  FieldCollection?
+  commissionEvents CommissionStatementEvent[]
 
   @@index([customerId, date])
   @@map("sales_payments")
 }
 
 model SalesPaymentAllocation {
-  paymentId String
-  saleId    String
-  payment   SalesPayment @relation(fields: [paymentId], references: [id])
-  sale      Sale         @relation(fields: [saleId], references: [id])
-  amount    Decimal      @db.Decimal(18, 2)
+  paymentId   String
+  saleId      String
+  payment     SalesPayment @relation(fields: [paymentId], references: [id])
+  sale        Sale         @relation(fields: [saleId], references: [id])
+  amount      Decimal      @db.Decimal(18, 2)
+  allocatedOn DateTime?    @db.Date // Phase 5 G8: the day it was allocated; null (older rows) = the collection's date
 
   @@id([paymentId, saleId])
   @@map("sales_payment_allocations")
@@ -1124,7 +1155,8 @@ model SalesReturn {
   createdById     String
   createdAt       DateTime      @default(now())
 
-  items SalesReturnItem[]
+  items            SalesReturnItem[]
+  commissionEvents CommissionStatementEvent[]
 
   @@map("sales_returns")
 }
@@ -1184,11 +1216,13 @@ model MoneyAccount {
   isActive      Boolean          @default(true)
   createdAt     DateTime         @default(now())
 
-  purchasePayments PurchasePayment[]
-  purchaseCosts    PurchaseCost[]
-  salesPayments    SalesPayment[]
-  expenses         Expense[]
-  incomes          Income[]
+  purchasePayments   PurchasePayment[]
+  purchaseCosts      PurchaseCost[]
+  salesPayments      SalesPayment[]
+  srDeposits         SrDeposit[]
+  commissionPayments CommissionPayment[]
+  expenses           Expense[]
+  incomes            Income[]
 
   @@map("accounts")
 }
@@ -1213,19 +1247,27 @@ model JournalEntry {
   /// Phase 4: the approval that allowed this entry (large or Opening-Equity JV, large reversal, year-end close).
   approvalRequestId String?       @unique
 
-  lines           JournalLine[]
-  stockMovements  StockMovement[]
-  voucher         Voucher?
-  purchase        Purchase?
-  purchaseReturn  PurchaseReturn?
-  purchasePayment PurchasePayment?
-  sale            Sale?
-  salesReturn     SalesReturn?
-  salesPayment    SalesPayment?
-  stockAdjustment StockAdjustment?
-  expense         Expense?
-  income          Income?
-  commission      Commission?
+  lines                   JournalLine[]
+  stockMovements          StockMovement[]
+  voucher                 Voucher?
+  purchase                Purchase?
+  purchaseReturn          PurchaseReturn?
+  purchasePayment         PurchasePayment?
+  sale                    Sale?
+  salesReturn             SalesReturn?
+  salesPayment            SalesPayment?
+  stockAdjustment         StockAdjustment?
+  expense                 Expense?
+  income                  Income?
+  commission              Commission?
+  srDeposit               SrDeposit?            @relation("SrDepositEntry")
+  srDepositReversal       SrDeposit?            @relation("SrDepositReversal")
+  fieldCollectionReversal FieldCollection?      @relation("FieldCollectionReversal")
+  srWriteOff              SrWriteOff?
+  commissionOffset        CommissionOffset?
+  srAdjustmentReversal    SrAdjustmentReversal? @relation("SrAdjustmentReversalEntry")
+  commissionStatement     CommissionStatement?  @relation("CommissionStatementEntry")
+  commissionPayment       CommissionPayment?    @relation("CommissionPaymentEntry")
 
   // one live posting per document: partial UNIQUE index in raw SQL (DATABASE.md §6)
   @@index([source, sourceId])
@@ -1410,19 +1452,30 @@ model SalesRepresentative {
   supervisorId String? // SR supervising DSRs
   supervisor   SalesRepresentative?  @relation("RepHierarchy", fields: [supervisorId], references: [id])
   team         SalesRepresentative[] @relation("RepHierarchy")
-  area         String?
+  area         String? // Phase 3 free text, kept for history; Phase 5 uses areaId
+  areaId       String? // Phase 5 managed area (P5-Q3)
+  areaRef      Area?                 @relation(fields: [areaId], references: [id], onDelete: Restrict)
   status       RecordStatus          @default(ACTIVE)
   createdAt    DateTime              @default(now())
 
-  customers       RepCustomerAssignment[]
-  orders          SalesOrder[]
-  sales           Sale[]
-  collections     SalesPayment[]
-  targets         SalesTarget[]
-  commissionRules CommissionRule[]
-  commissions     Commission[]
-  journalLines    JournalLine[]
+  customers            RepCustomerAssignment[]
+  assignments          CustomerRepAssignment[]
+  orders               SalesOrder[]
+  sales                Sale[]
+  collections          SalesPayment[]
+  fieldCollections     FieldCollection[]
+  deposits             SrDeposit[]
+  writeOffs            SrWriteOff[]
+  commissionOffsets    CommissionOffset[]
+  adjustmentReversals  SrAdjustmentReversal[]
+  targets              SalesTarget[]
+  commissionRules      CommissionRule[]
+  commissions          Commission[]
+  commissionStatements CommissionStatement[]
+  commissionPayments   CommissionPayment[]
+  journalLines         JournalLine[]
 
+  @@index([areaId])
   @@map("sales_representatives")
 }
 
@@ -1437,6 +1490,196 @@ model RepCustomerAssignment {
   @@map("rep_customer_assignments")
 }
 
+/// Phase 5 managed areas (P5-Q3, B1). Never deleted; "nameKey" = trimmed, single-spaced, lower-case name (unique).
+model Area {
+  id          String       @id @default(cuid())
+  name        String
+  nameKey     String       @unique
+  description String?
+  status      RecordStatus @default(ACTIVE)
+  createdAt   DateTime     @default(now())
+  updatedAt   DateTime     @updatedAt
+
+  reps      SalesRepresentative[]
+  customers Customer[]
+
+  @@map("areas")
+}
+
+/// Phase 5 customer assignment history (P5-Q4, B5). One open row (endedAt null) per customer — partial unique
+/// index "customer_rep_assignments_one_active" (migration 20261220000200). Never deleted; only the end is written.
+model CustomerRepAssignment {
+  id          String              @id @default(cuid())
+  customerId  String
+  customer    Customer            @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  repId       String
+  rep         SalesRepresentative @relation(fields: [repId], references: [id], onDelete: Restrict)
+  startedAt   DateTime            @default(now())
+  startedById String
+  startedBy   User                @relation("AssignmentStartedBy", fields: [startedById], references: [id], onDelete: Restrict)
+  startReason String
+  endedAt     DateTime?
+  endedById   String?
+  endedBy     User?               @relation("AssignmentEndedBy", fields: [endedById], references: [id], onDelete: Restrict)
+  endReason   String?
+
+  @@index([customerId, startedAt])
+  @@index([repId, endedAt])
+  @@map("customer_rep_assignments")
+}
+
+enum FieldCollectionStatus {
+  PENDING
+  POSTED
+  CANCELLED
+  REVERSED
+}
+
+enum SrDocStatus {
+  PENDING
+  POSTED
+  REJECTED
+}
+
+/// Phase 5 M2: cash an SR/DSR collects in the field. Entered PENDING (no journal), posted by another user
+/// holding sr:POST (Dr 1250 SR/DSR Receivable of the rep / Cr 1200 AR) through a money receipt in
+/// sales_payments, cancelled with a reason (E2) or, once posted, reversed (E1, F1). Never deleted.
+model FieldCollection {
+  id                 String                @id @default(cuid())
+  entryNo            String                @unique
+  date               DateTime              @db.Date
+  customerId         String
+  customer           Customer              @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  amount             Decimal               @db.Decimal(18, 2)
+  entryRepId         String // the customer's assigned SR/DSR at entry (D1)
+  entryRep           SalesRepresentative   @relation(fields: [entryRepId], references: [id], onDelete: Restrict)
+  saleIds            String[]              @default([]) // invoices to settle first, in this order
+  reference          String?
+  note               String?
+  status             FieldCollectionStatus @default(PENDING)
+  createdById        String
+  createdAt          DateTime              @default(now())
+  postedById         String?
+  postedAt           DateTime?
+  paymentId          String?               @unique
+  payment            SalesPayment?         @relation(fields: [paymentId], references: [id], onDelete: Restrict)
+  cancelledById      String?
+  cancelledAt        DateTime?
+  cancelReason       String?
+  reversedById       String?
+  reversedAt         DateTime?
+  reversalReason     String?
+  reversalApprovalId String?               @unique
+  reversalEntryId    String?               @unique
+  reversalEntry      JournalEntry?         @relation("FieldCollectionReversal", fields: [reversalEntryId], references: [id], onDelete: Restrict)
+
+  @@index([entryRepId, status])
+  @@index([customerId, date])
+  @@index([createdById])
+  @@map("field_collections")
+}
+
+/// Phase 5 M2: cash an SR/DSR hands in (Dr money account / Cr 1250 of the rep), posted by sr:POST; never above the
+/// rep's open balance. Reversed only under C3 / D2.
+model SrDeposit {
+  id                 String              @id @default(cuid())
+  depositNo          String              @unique
+  date               DateTime            @db.Date
+  repId              String
+  rep                SalesRepresentative @relation(fields: [repId], references: [id], onDelete: Restrict)
+  moneyAccountId     String
+  moneyAccount       MoneyAccount        @relation(fields: [moneyAccountId], references: [id], onDelete: Restrict)
+  amount             Decimal             @db.Decimal(18, 2)
+  reference          String?
+  note               String?
+  status             JournalStatus       @default(POSTED)
+  journalEntryId     String              @unique
+  journalEntry       JournalEntry        @relation("SrDepositEntry", fields: [journalEntryId], references: [id], onDelete: Restrict)
+  createdById        String
+  createdAt          DateTime            @default(now())
+  reversedById       String?
+  reversedAt         DateTime?
+  reversalReason     String?
+  reversalApprovalId String?             @unique
+  reversalEntryId    String?             @unique
+  reversalEntry      JournalEntry?       @relation("SrDepositReversal", fields: [reversalEntryId], references: [id], onDelete: Restrict)
+
+  @@index([repId, date])
+  @@map("sr_deposits")
+}
+
+/// Phase 5 M2 (P5-Q7, B7): write-off of a rep's cash shortage. PENDING until a second person holding sr:APPROVE and
+/// accounting:APPROVE approves it; it then posts Dr SR/DSR Cash Shortage Write-off / Cr 1250 of the rep.
+model SrWriteOff {
+  id             String                @id @default(cuid())
+  writeOffNo     String                @unique
+  date           DateTime              @db.Date
+  repId          String
+  rep            SalesRepresentative   @relation(fields: [repId], references: [id], onDelete: Restrict)
+  amount         Decimal               @db.Decimal(18, 2)
+  reason         String
+  status         SrDocStatus           @default(PENDING)
+  createdById    String
+  createdAt      DateTime              @default(now())
+  approvalId     String?               @unique
+  decidedById    String?
+  decidedAt      DateTime?
+  journalEntryId String?               @unique
+  journalEntry   JournalEntry?         @relation(fields: [journalEntryId], references: [id], onDelete: Restrict)
+  reversal       SrAdjustmentReversal?
+
+  @@index([repId, date])
+  @@map("sr_write_offs")
+}
+
+/// Phase 5 M2 (P5-Q7, B3): commission set against a rep's SR Receivable, Dr 2300 / Cr 1250 of the same rep, never
+/// above either balance; posts on approval by a second person holding sr:APPROVE and accounting:APPROVE.
+model CommissionOffset {
+  id             String                @id @default(cuid())
+  offsetNo       String                @unique
+  date           DateTime              @db.Date
+  repId          String
+  rep            SalesRepresentative   @relation(fields: [repId], references: [id], onDelete: Restrict)
+  amount         Decimal               @db.Decimal(18, 2)
+  reason         String
+  status         SrDocStatus           @default(PENDING)
+  createdById    String
+  createdAt      DateTime              @default(now())
+  approvalId     String?               @unique
+  decidedById    String?
+  decidedAt      DateTime?
+  journalEntryId String?               @unique
+  journalEntry   JournalEntry?         @relation(fields: [journalEntryId], references: [id], onDelete: Restrict)
+  reversal       SrAdjustmentReversal?
+
+  @@index([repId, date])
+  @@map("commission_offsets")
+}
+
+/// Phase 5 R1: the separate compensating reversal of a posted shortage write-off or commission offset. The original
+/// document is never changed; its journal is reversed by the mirror entry named here. Never edited or deleted.
+model SrAdjustmentReversal {
+  id              String              @id @default(cuid())
+  reversalNo      String              @unique
+  date            DateTime            @db.Date // D8: the original date while its period is open, otherwise today
+  writeOffId      String?             @unique
+  writeOff        SrWriteOff?         @relation(fields: [writeOffId], references: [id], onDelete: Restrict)
+  offsetId        String?             @unique
+  offset          CommissionOffset?   @relation(fields: [offsetId], references: [id], onDelete: Restrict)
+  repId           String
+  rep             SalesRepresentative @relation(fields: [repId], references: [id], onDelete: Restrict)
+  amount          Decimal             @db.Decimal(18, 2)
+  reason          String
+  reversalEntryId String              @unique
+  reversalEntry   JournalEntry        @relation("SrAdjustmentReversalEntry", fields: [reversalEntryId], references: [id], onDelete: Restrict)
+  approvalId      String?             @unique // set when the amount was above the threshold (R1 (4))
+  reversedById    String
+  createdAt       DateTime            @default(now())
+
+  @@index([repId, date])
+  @@map("sr_adjustment_reversals")
+}
+
 model SalesTarget {
   id               String              @id @default(cuid())
   repId            String
@@ -1445,6 +1688,15 @@ model SalesTarget {
   periodEnd        DateTime            @db.Date
   salesTarget      Decimal             @db.Decimal(18, 2)
   collectionTarget Decimal             @default(0) @db.Decimal(18, 2)
+  // Phase 5 Step 5 (M4, T1–T15): set and changed with sr:EDIT; never deleted; frozen once the rep's commission statement
+  // of the month is posted (database guard, migration 20261220000700). Achievement is computed, never stored.
+  note             String?
+  createdById      String? // null only for a row from before Phase 5
+  createdBy        User?               @relation("SalesTargetCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
+  createdAt        DateTime            @default(now())
+  updatedById      String?
+  updatedBy        User?               @relation("SalesTargetUpdatedBy", fields: [updatedById], references: [id], onDelete: Restrict)
+  updatedAt        DateTime?
 
   @@unique([repId, periodStart])
   @@map("sales_targets")
@@ -1459,8 +1711,121 @@ model CommissionRule {
   rate          Decimal              @db.Decimal(18, 4) // percent, e.g. 1.5000 = 1.5 %
   effectiveFrom DateTime             @db.Date
   effectiveTo   DateTime?            @db.Date
+  // Phase 5 Step 4 (G6): managed with sr:EDIT; used rules are never changed, only ended; never deleted.
+  note          String?
+  createdById   String?
+  createdAt     DateTime             @default(now())
+  updatedAt     DateTime?
 
+  lines CommissionStatementLine[]
+
+  @@index([repId])
+  @@index([repType])
   @@map("commission_rules")
+}
+
+enum CommissionStatementStatus {
+  DRAFT
+  SUBMITTED
+  POSTED
+}
+
+/// Phase 5 Step 4 (M3, §19 G1–G9): one statement per SR/DSR and month, calculated after the month has ended, in
+/// month order. Posted only when another user holding sr:APPROVE and accounting:APPROVE approves it (P5-Q8, B3):
+/// Dr 6800 Commission Expense / Cr 2300 Commission Payable (rep), dated the month's last day. Never changed once
+/// posted; later changes appear as prior-period lines of the next statement. Never deleted.
+model CommissionStatement {
+  id             String                    @id @default(cuid())
+  statementNo    String                    @unique
+  repId          String
+  rep            SalesRepresentative       @relation(fields: [repId], references: [id], onDelete: Restrict)
+  month          DateTime                  @db.Date // first day of the month
+  periodEnd      DateTime                  @db.Date // last day of the month (journal date)
+  status         CommissionStatementStatus @default(DRAFT)
+  base           Decimal                   @default(0) @db.Decimal(18, 2)
+  amount         Decimal                   @default(0) @db.Decimal(18, 2)
+  createdById    String
+  createdAt      DateTime                  @default(now())
+  calculatedById String
+  calculatedAt   DateTime                  @default(now())
+  submittedById  String?
+  submittedAt    DateTime?
+  approvalId     String?                   @unique
+  decidedById    String?
+  decidedAt      DateTime?
+  journalEntryId String?                   @unique
+  journalEntry   JournalEntry?             @relation("CommissionStatementEntry", fields: [journalEntryId], references: [id], onDelete: Restrict)
+
+  lines  CommissionStatementLine[]
+  events CommissionStatementEvent[]
+
+  @@unique([repId, month])
+  @@map("commission_statements")
+}
+
+/// One line per invoice and date: the change of the invoice's commissionable collected value on that date that
+/// no earlier posted statement counted (G1, G2), at the rule in force on that date (G3), rounded half up (G9).
+model CommissionStatementLine {
+  id          String              @id @default(cuid())
+  statementId String
+  statement   CommissionStatement @relation(fields: [statementId], references: [id], onDelete: Restrict)
+  saleId      String
+  sale        Sale                @relation(fields: [saleId], references: [id], onDelete: Restrict)
+  date        DateTime            @db.Date
+  priorPeriod Boolean // dated before the statement's month (clawback / late change)
+  base        Decimal             @db.Decimal(18, 2)
+  ruleId      String
+  rule        CommissionRule      @relation(fields: [ruleId], references: [id], onDelete: Restrict)
+  rate        Decimal             @db.Decimal(18, 4)
+  amount      Decimal             @db.Decimal(18, 2)
+
+  @@unique([statementId, saleId, date])
+  @@index([saleId])
+  @@index([ruleId])
+  @@map("commission_statement_lines")
+}
+
+/// The allocation, allocation-reversal and return events a statement counted; each event is counted once.
+model CommissionStatementEvent {
+  id          String              @id @default(cuid())
+  statementId String
+  statement   CommissionStatement @relation(fields: [statementId], references: [id], onDelete: Restrict)
+  eventKey    String              @unique
+  kind        String // ALLOCATION | ALLOCATION_REVERSAL | RETURN
+  saleId      String
+  sale        Sale                @relation(fields: [saleId], references: [id], onDelete: Restrict)
+  date        DateTime            @db.Date
+  paymentId   String?
+  payment     SalesPayment?       @relation(fields: [paymentId], references: [id], onDelete: Restrict)
+  returnId    String?
+  salesReturn SalesReturn?        @relation(fields: [returnId], references: [id], onDelete: Restrict)
+  amount      Decimal             @db.Decimal(18, 2)
+
+  @@index([statementId])
+  @@index([saleId])
+  @@map("commission_statement_events")
+}
+
+/// Commission paid to an SR/DSR (G7): Dr 2300 Commission Payable (rep) / Cr money account. sr:POST; never above the
+/// rep's Commission Payable; never changed or deleted.
+model CommissionPayment {
+  id             String              @id @default(cuid())
+  paymentNo      String              @unique
+  date           DateTime            @db.Date
+  repId          String
+  rep            SalesRepresentative @relation(fields: [repId], references: [id], onDelete: Restrict)
+  moneyAccountId String
+  moneyAccount   MoneyAccount        @relation(fields: [moneyAccountId], references: [id], onDelete: Restrict)
+  amount         Decimal             @db.Decimal(18, 2)
+  reference      String?
+  note           String?
+  createdById    String
+  createdAt      DateTime            @default(now())
+  journalEntryId String              @unique
+  journalEntry   JournalEntry        @relation("CommissionPaymentEntry", fields: [journalEntryId], references: [id], onDelete: Restrict)
+
+  @@index([repId, date])
+  @@map("commission_payments")
 }
 
 /// Period commission statement. For NET_COLLECTED_SALES:

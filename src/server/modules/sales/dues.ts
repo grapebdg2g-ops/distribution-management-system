@@ -20,13 +20,14 @@ export interface SaleDue {
  *   due is cleared: owner's rule, 16-12-2026). A due never goes below zero; any excess credit
  * stays on the customer's AR ledger as a credit balance (decision 4).
  */
-export async function saleDues(db: Db, f: { saleIds?: string[]; customerId?: string; onlyOpen?: boolean; asOf?: string }) {
+export async function saleDues(db: Db, f: { saleIds?: string[]; customerId?: string; customerIds?: string[]; onlyOpen?: boolean; asOf?: string }) {
   const conds: Prisma.Sql[] = [Prisma.sql`s."status" = 'POSTED'`];
   if (f.saleIds) {
     if (!f.saleIds.length) return [];
     conds.push(Prisma.sql`s."id" = ANY(${f.saleIds}::text[])`);
   }
   if (f.customerId) conds.push(Prisma.sql`s."customerId" = ${f.customerId}`);
+  if (f.customerIds) conds.push(Prisma.sql`s."customerId" = ANY(${f.customerIds}::text[])`);
   if (f.asOf) conds.push(Prisma.sql`s."date" <= ${f.asOf}::date`);
   const rows = await db.$queryRaw<SaleDue[]>`
     SELECT * FROM (

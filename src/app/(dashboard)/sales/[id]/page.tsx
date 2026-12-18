@@ -3,7 +3,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Pencil, Receipt, Undo2, Wallet } from "lucide-react";
 import { pageAccess } from "@/server/auth/current";
-import { can } from "@/server/auth/session";
+import { officeCan, scopeOf } from "@/server/modules/sr/scope";
 import { getSale, isDraftNo } from "@/server/modules/sales/service";
 import { moneyAccountOptions } from "@/server/modules/purchases/service";
 import { getCompany } from "@/server/modules/settings/service";
@@ -25,16 +25,16 @@ export const metadata = { title: "Invoice" };
 const btn = "inline-flex h-10 items-center gap-2 rounded-lg border border-zinc-300 bg-white px-4 text-sm font-medium text-zinc-700 hover:bg-zinc-50 print:hidden";
 
 export default async function SalePage({ params }: { params: Promise<{ id: string }> }) {
-  const { auth, allowed } = await pageAccess("sales");
+  const { auth, allowed } = await pageAccess("sales", "VIEW", { selfService: true });
   if (!allowed) return <AccessDenied />;
   const { id } = await params;
-  const s = await getSale(id).catch((e) => { if (e instanceof AppError && e.code === "NOT_FOUND") notFound(); throw e; });
+  const s = await getSale(id, scopeOf(auth)).catch((e) => { if (e instanceof AppError && e.code === "NOT_FOUND") notFound(); throw e; });
   const [accounts, company] = await Promise.all([moneyAccountOptions(), getCompany()]);
   const draft = s.status === "DRAFT";
   const posted = s.status === "POSTED";
   const pending = s.approvals.filter((a) => a.status === "PENDING");
   const approvedTypes = new Set(s.approvals.filter((a) => a.status === "APPROVED").map((a) => a.type));
-  const mayRequest = can(auth, "sales", "CREATE") || can(auth, "sales", "POST");
+  const mayRequest = officeCan(auth, "sales", "CREATE") || officeCan(auth, "sales", "POST");
   const decimals = (allow: boolean) => (allow ? 3 : 0);
   return (
     <>
@@ -47,16 +47,16 @@ export default async function SalePage({ params }: { params: Promise<{ id: strin
         title={draft ? "Draft invoice" : `Invoice ${s.invoiceNo}`}
         description={<>{s.customer.name} · {formatDate(s.date)} · {s.channel.toLowerCase()} <StatusBadge status={s.status} /> {posted && <><PaymentBadge status={s.paymentStatus} /> <DeliveryBadge status={s.deliveryStatus} /></>}</>}
         actions={<div className="flex flex-wrap items-center gap-2 print:hidden">
-          {draft && !pending.length && can(auth, "sales", "EDIT") && <Link href={`/sales/${id}/edit`} className={btn}><Pencil className="h-4 w-4" />Edit</Link>}
-          {draft && can(auth, "sales", "DELETE") && <DeleteDraftButton path={`/api/v1/sales/${id}`} back="/sales" />}
-          {draft && pending.length > 0 && can(auth, "sales", "EDIT") && <WithdrawApprovalsButton id={id} />}
+          {draft && !pending.length && officeCan(auth, "sales", "EDIT") && <Link href={`/sales/${id}/edit`} className={btn}><Pencil className="h-4 w-4" />Edit</Link>}
+          {draft && officeCan(auth, "sales", "DELETE") && <DeleteDraftButton path={`/api/v1/sales/${id}`} back="/sales" />}
+          {draft && pending.length > 0 && officeCan(auth, "sales", "EDIT") && <WithdrawApprovalsButton id={id} />}
           {draft && !pending.length && mayRequest && s.belowCost.length > 0 && !approvedTypes.has("PRICE_BELOW_COST") && <RequestApprovalDialog id={id} type="PRICE_BELOW_COST" label="Request below-cost approval" />}
           {draft && !pending.length && mayRequest && s.credit?.exceeded && !approvedTypes.has("CREDIT_LIMIT_OVERRIDE") && <RequestApprovalDialog id={id} type="CREDIT_LIMIT_OVERRIDE" label="Request credit override" />}
-          {draft && !pending.length && can(auth, "sales", "POST") && <PostSaleDialog id={id} grandTotal={formatNumber(s.grandTotal.toString(), 2)} accounts={accounts} walkIn={s.customer.isWalkIn} />}
-          {posted && !s.customer.isWalkIn && s.due && Number(s.due.due) > 0 && can(auth, "sales", "POST") && <Link href={`/sales/collections/new?customerId=${s.customerId}&saleId=${id}`} className={btn}><Wallet className="h-4 w-4" />Collect</Link>}
-          {posted && s.vatAmount.isZero() && can(auth, "sales", "CREATE") && <Link href={`/sales/returns/new?saleId=${id}`} className={btn}><Undo2 className="h-4 w-4" />Return goods</Link>}
-          {posted && can(auth, "sales", "EDIT") && <DeliveryDialog id={id} current={s.deliveryStatus} />}
-          {posted && can(auth, "sales", "APPROVE") && <ReverseDialog path={`/api/v1/sales/${id}/reverse`} what="invoice" note="Only possible while no return, later collection or later stock movement depends on it. A payment taken at sale is refunded from the same account." />}
+          {draft && !pending.length && officeCan(auth, "sales", "POST") && <PostSaleDialog id={id} grandTotal={formatNumber(s.grandTotal.toString(), 2)} accounts={accounts} walkIn={s.customer.isWalkIn} />}
+          {posted && !s.customer.isWalkIn && s.due && Number(s.due.due) > 0 && officeCan(auth, "sales", "POST") && <Link href={`/sales/collections/new?customerId=${s.customerId}&saleId=${id}`} className={btn}><Wallet className="h-4 w-4" />Collect</Link>}
+          {posted && s.vatAmount.isZero() && officeCan(auth, "sales", "CREATE") && <Link href={`/sales/returns/new?saleId=${id}`} className={btn}><Undo2 className="h-4 w-4" />Return goods</Link>}
+          {posted && officeCan(auth, "sales", "EDIT") && <DeliveryDialog id={id} current={s.deliveryStatus} />}
+          {posted && officeCan(auth, "sales", "APPROVE") && <ReverseDialog path={`/api/v1/sales/${id}/reverse`} what="invoice" note="Only possible while no return, later collection or later stock movement depends on it. A payment taken at sale is refunded from the same account." />}
           {!draft && <Link href={`/sales/${id}/receipt`} className={btn}><Receipt className="h-4 w-4" />80 mm receipt</Link>}
           {!draft && <PrintButton />}
         </div>}
@@ -117,7 +117,7 @@ export default async function SalePage({ params }: { params: Promise<{ id: strin
                     <tr key={a.paymentId} className={a.payment.status === "REVERSED" ? "text-zinc-400 line-through" : ""}>
                       <Td>{formatDate(a.payment.date)}</Td>
                       <Td className="font-mono text-xs">{a.payment.receiptNo}{a.payment.atSaleId === id ? " (at sale)" : ""}{a.payment.status === "REVERSED" && " (reversed)"}</Td>
-                      <Td>{a.payment.moneyAccount.name}</Td>
+                      <Td>{a.payment.moneyAccount?.name ?? "SR/DSR (field collection)"}</Td>
                       <Td align="right">{formatBDT(a.amount.toString(), { symbol: false })}</Td>
                     </tr>
                   ))}

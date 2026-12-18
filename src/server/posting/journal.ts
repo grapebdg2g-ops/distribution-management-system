@@ -5,7 +5,7 @@ import { audit } from "../audit";
 import { dec, money, moneyStr, D, type DecimalInput } from "@/lib/money";
 import { isValidISODate, isoToDbDate, dbDateToISO } from "@/lib/dates";
 import type { JournalSource } from "@/generated/prisma/enums";
-import { INVENTORY_POSTING_SOURCES, PARTY_REQUIRED, type SystemAccountKey } from "./accounts";
+import { ACCOUNTING_DOC_SOURCES, INVENTORY_POSTING_SOURCES, PARTY_REQUIRED, REP_ACCOUNT_SOURCES, type SystemAccountKey } from "./accounts";
 import { openFinancialYearFor } from "./period";
 import { nextDocNumber } from "./numbering";
 
@@ -66,6 +66,11 @@ export async function postJournal(tx: Tx, input: JournalInput) {
     if (dr.isZero() === cr.isZero()) throw new AppError("VALIDATION_ERROR", `Line ${i + 1}: enter either a debit or a credit`);
     if (acc.systemKey === "INVENTORY" && !INVENTORY_POSTING_SOURCES.includes(input.source)) {
       throw new AppError("VALIDATION_ERROR", `Line ${i + 1}: "${acc.name}" is a control account. Stock value changes only through purchases, returns, stock adjustments, opening stock and sales.`);
+    }
+    const repSources = acc.systemKey ? REP_ACCOUNT_SOURCES[acc.systemKey as SystemAccountKey] : undefined;
+    // Vouchers, expenses and income keep their Phase 4 refusal (D10: services and migration 20261219000100).
+    if (repSources && !repSources.includes(input.source) && !ACCOUNTING_DOC_SOURCES.includes(input.source)) {
+      throw new AppError("VALIDATION_ERROR", `Line ${i + 1}: "${acc.name}" is posted only by the SR/DSR collection, deposit, write-off, commission and offset documents.`);
     }
     const party = acc.systemKey ? PARTY_REQUIRED[acc.systemKey as SystemAccountKey] : undefined;
     if (party && !l[party]) throw new AppError("VALIDATION_ERROR", `Line ${i + 1}: "${acc.name}" requires a ${party.replace("Id", "")}`);

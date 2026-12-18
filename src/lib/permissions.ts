@@ -28,6 +28,11 @@ export const MODULES = {
   roles: { label: "Roles & Permissions", actions: ["VIEW", "CREATE", "EDIT", "DELETE"] },
   settings: { label: "Settings", actions: ["VIEW", "EDIT", "APPROVE"] }, // APPROVE = sensitive settings (VAT, stock policy)
   audit: { label: "Audit Logs & Login History", actions: ["VIEW", "EXPORT"] },
+  // Phase 5 (docs/PHASE5_PLAN.md §8). Salary amounts, sheets and salary reports live behind their own module, so the
+  // existing `staff` grants (employee profiles) never reveal salaries (B2).
+  salary: { label: "Salary", actions: ["VIEW", "CREATE", "POST", "APPROVE", "EXPORT", "PRINT"] },
+  // Entering a pending field collection (B3, C2). Deliberately not `sr:CREATE`, which creates reps; posting stays `sr:POST`.
+  field_collections: { label: "Field Collection Entry", actions: ["CREATE"] },
 } as const satisfies Record<string, { label: string; actions: readonly Action[] }>;
 
 export type Module = keyof typeof MODULES;
@@ -94,6 +99,8 @@ export const DEFAULT_ROLES: Record<RoleCode, { name: string; description: string
       customers: ["VIEW", "EDIT", "EXPORT", "PRINT"],
       sr: ["VIEW", "POST", "APPROVE", "EXPORT", "PRINT"],
       staff: ["VIEW"],
+      salary: "ALL", // Phase 5, B2: salary only for Admin and Accountant
+      field_collections: ["CREATE"], // Phase 5, C2: office entry
       reports: "ALL",
       imports: ["VIEW", "CREATE", "POST"],
       approvals: "ALL",
@@ -152,6 +159,7 @@ export const DEFAULT_ROLES: Record<RoleCode, { name: string; description: string
       products: ["VIEW"],
       stock: ["VIEW"],
       sr: ["VIEW"],
+      field_collections: ["CREATE"], // Phase 5, B3: own assigned customers only (scoped in the service)
     }),
   },
   DATA_ENTRY_OPERATOR: {

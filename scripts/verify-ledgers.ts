@@ -358,6 +358,227 @@ export const CHECKS: Check[] = [
            WHERE su."openingBalance" <> COALESCE(-ob.dr_cr, 0) OR su."openingBalanceDate" IS DISTINCT FROM ob.d`,
     describe: (r) => `${r.kind} ${r.code}: opening balance shown ${r.shown}, opening-balance ledger ${r.ledger} (dates must match too)`,
   },
+  // ---- Phase 5 R1: reversals of posted shortage write-offs and commission offsets (docs/PHASE5_PLAN.md §18) ----
+  {
+    name: "Every write-off / commission offset reversal is the mirror reversal of its own posted document's entry",
+    sql: `WITH o AS (
+            SELECT w."id", w."writeOffNo" no, w."status"::text st, w."repId", w."amount", w."journalEntryId" je, 'writeOffId' k FROM "sr_write_offs" w
+            UNION ALL
+            SELECT c."id", c."offsetNo", c."status"::text, c."repId", c."amount", c."journalEntryId", 'offsetId' FROM "commission_offsets" c)
+          SELECT r."reversalNo", o.no,
+                 CASE WHEN o.st <> 'POSTED' THEN 'the original is not posted'
+                      WHEN r."repId" <> o."repId" OR r."amount" <> o."amount" THEN 'rep or amount differs from the original'
+                      WHEN e."id" IS NULL OR e."source" <> 'REVERSAL' OR e."reversalOfId" IS DISTINCT FROM o.je THEN 'its entry is not the reversal of the original entry'
+                      ELSE 'the reversal entry total ' || e."totalDebit"::text || ' differs from ' || r."amount"::text END problem
+            FROM "sr_adjustment_reversals" r
+            JOIN o ON o."id" = COALESCE(r."writeOffId", r."offsetId")
+            LEFT JOIN "journal_entries" e ON e."id" = r."reversalEntryId"
+           WHERE o.st <> 'POSTED' OR r."repId" <> o."repId" OR r."amount" <> o."amount"
+              OR e."id" IS NULL OR e."source" <> 'REVERSAL' OR e."reversalOfId" IS DISTINCT FROM o.je OR e."totalDebit" <> r."amount"`,
+    describe: (r) => `${r.reversalNo} (of ${r.no}): ${r.problem}`,
+  },
+  {
+    name: "A posted write-off / commission offset entry is REVERSED exactly when it has one reversal document",
+    sql: `WITH o AS (
+            SELECT w."writeOffNo" no, w."journalEntryId" je, EXISTS (SELECT 1 FROM "sr_adjustment_reversals" r WHERE r."writeOffId" = w."id") has_rev
+              FROM "sr_write_offs" w WHERE w."status" = 'POSTED'
+            UNION ALL
+            SELECT c."offsetNo", c."journalEntryId", EXISTS (SELECT 1 FROM "sr_adjustment_reversals" r WHERE r."offsetId" = c."id")
+              FROM "commission_offsets" c WHERE c."status" = 'POSTED')
+          SELECT o.no, e."status"::text st, o.has_rev
+            FROM o JOIN "journal_entries" e ON e."id" = o.je
+           WHERE (e."status" = 'REVERSED') <> o.has_rev`,
+    describe: (r) => `${r.no}: journal entry ${r.st}, ${r.has_rev ? "has" : "has no"} reversal document`,
+  },
+  {
+    // The limit in force when the reversal was made (as for journal vouchers above). A direct reversal is never by
+    // the original poster (the approver whose decision posted the document); a reversal above the limit carries an
+    // approved request of the matching type for that document, decided by someone other than the requester (O1).
+    name: "Write-off / offset reversals above the approval limit were approved by a second person; direct ones were not made by the poster",
+    sql: `WITH r AS (
+            SELECT r."reversalNo", r."amount", r."approvalId", r."reversedById", COALESCE(r."writeOffId", r."offsetId") oid,
+                   CASE WHEN r."writeOffId" IS NOT NULL THEN 'SR_WRITE_OFF_REVERSAL' ELSE 'COMMISSION_OFFSET_REVERSAL' END t,
+                   COALESCE(w."decidedById", c."decidedById") poster, e."approvalRequestId" je_appr,
+                   COALESCE((SELECT CASE WHEN (a."before"->'posting.journalApprovalThreshold') #>> '{}' ~ '^\\d+(\\.\\d{1,2})?$'
+                                         THEN ((a."before"->'posting.journalApprovalThreshold') #>> '{}')::numeric ELSE 50000 END
+                               FROM "audit_logs" a
+                              WHERE a."action" = 'UPDATE_SETTINGS' AND a."entity" = 'SystemSetting'
+                                AND a."after" ? 'posting.journalApprovalThreshold' AND a."createdAt" > r."createdAt"
+                              ORDER BY a."createdAt" LIMIT 1), dms_approval_threshold()) lim
+              FROM "sr_adjustment_reversals" r
+              LEFT JOIN "sr_write_offs" w ON w."id" = r."writeOffId"
+              LEFT JOIN "commission_offsets" c ON c."id" = r."offsetId"
+              JOIN "journal_entries" e ON e."id" = r."reversalEntryId")
+          SELECT "reversalNo", "amount"::text amt, lim::text,
+                 CASE WHEN "approvalId" IS NULL AND "amount" > lim THEN 'above the limit without an approval request'
+                      WHEN "approvalId" IS NULL THEN 'reversed directly by the user who posted the original'
+                      WHEN "approvalId" IS DISTINCT FROM je_appr THEN 'the journal entry names another approval'
+                      ELSE 'its approval is not an approved ' || t || ' request for this document decided by a second person' END problem
+            FROM r
+           WHERE ("approvalId" IS NULL AND ("amount" > lim OR "reversedById" = poster))
+              OR ("approvalId" IS NOT NULL AND ("approvalId" IS DISTINCT FROM je_appr OR NOT dms_approval_ok("approvalId", t, ARRAY[oid], false)))`,
+    describe: (r) => `${r.reversalNo} for ${r.amt} (limit ${r.lim}): ${r.problem}`,
+  },
+  // ---- Phase 5 Step 4: commission (docs/PHASE5_PLAN.md M3, §19 G1–G9) ----
+  {
+    name: "Commission statements equal the sum of their lines; each line uses its rule's rate for a date the rule covers, rounded half up",
+    sql: `WITH t AS (SELECT "statementId", SUM("base") b, SUM("amount") a FROM "commission_statement_lines" GROUP BY 1)
+          SELECT s."statementNo" no, 'base / amount ' || s."base" || ' / ' || s."amount" || ' differ from its lines ' || COALESCE(t.b, 0) || ' / ' || COALESCE(t.a, 0) problem
+            FROM "commission_statements" s LEFT JOIN t ON t."statementId" = s."id"
+           WHERE s."status" <> 'DRAFT' AND (s."base" <> COALESCE(t.b, 0) OR s."amount" <> COALESCE(t.a, 0))
+          UNION ALL
+          SELECT s."statementNo", 'line ' || sa."invoiceNo" || ' ' || l."date" || ': ' ||
+                 CASE WHEN sa."salesRepId" IS DISTINCT FROM s."repId" THEN 'the invoice belongs to another SR / DSR'
+                      WHEN l."date" > s."periodEnd" OR l."priorPeriod" <> (l."date" < s."month") THEN 'dated outside the statement or wrongly marked prior-period'
+                      WHEN r."id" IS NULL OR (r."repId" IS NOT NULL AND r."repId" <> s."repId") THEN 'its rule is not for this SR / DSR'
+                      WHEN l."date" < r."effectiveFrom" OR l."date" > COALESCE(r."effectiveTo", l."date") THEN 'its rule does not cover the date'
+                      WHEN l."rate" <> r."rate" THEN 'rate ' || l."rate" || ' differs from the rule''s ' || r."rate"
+                      ELSE 'amount ' || l."amount" || ' is not base × rate ÷ 100 rounded (' || round(l."base" * l."rate" / 100, 2) || ')' END
+            FROM "commission_statement_lines" l
+            JOIN "commission_statements" s ON s."id" = l."statementId"
+            JOIN "sales" sa ON sa."id" = l."saleId"
+            LEFT JOIN "commission_rules" r ON r."id" = l."ruleId"
+           WHERE s."status" <> 'DRAFT'
+             AND (sa."salesRepId" IS DISTINCT FROM s."repId" OR l."date" > s."periodEnd" OR l."priorPeriod" <> (l."date" < s."month")
+                  OR r."id" IS NULL OR (r."repId" IS NOT NULL AND r."repId" <> s."repId")
+                  OR l."date" < r."effectiveFrom" OR l."date" > COALESCE(r."effectiveTo", l."date")
+                  OR l."rate" <> r."rate" OR l."amount" <> round(l."base" * l."rate" / 100, 2))`,
+    describe: (r) => `${r.no}: ${r.problem}`,
+  },
+  {
+    // G1 / G2: per invoice, the commissionable collected value on a date is max(0, min(A − F, N − C)) — F = cash refunded
+    // by the counted returns (their posted `refundAmount`) — from the events the posted statements counted; posted lines
+    // for each invoice and date add up to its change on that date.
+    name: "Posted commission statements recompute exactly from the collections, reversals and returns they counted",
+    sql: `WITH ev AS (
+            SELECT e."saleId", e."date",
+                   SUM(CASE WHEN e."kind" = 'RETURN' THEN 0 ELSE e."amount" END) da, SUM(CASE WHEN e."kind" = 'RETURN' THEN e."amount" ELSE 0 END) dc,
+                   SUM(CASE WHEN e."kind" = 'RETURN' THEN COALESCE(rt."refundAmount", 0) ELSE 0 END) df
+              FROM "commission_statement_events" e JOIN "commission_statements" s ON s."id" = e."statementId"
+              LEFT JOIN "sales_returns" rt ON rt."id" = e."returnId"
+             WHERE s."status" = 'POSTED' GROUP BY 1, 2),
+          cum AS (SELECT "saleId", "date", SUM(da) OVER w a, SUM(dc) OVER w c, SUM(df) OVER w f FROM ev WINDOW w AS (PARTITION BY "saleId" ORDER BY "date")),
+          val AS (SELECT cum."saleId", cum."date", GREATEST(LEAST(cum.a - cum.f, sa."subtotal" - sa."invoiceDiscount" - cum.c), 0) v
+                    FROM cum JOIN "sales" sa ON sa."id" = cum."saleId"),
+          dv AS (SELECT "saleId", "date", v - COALESCE(LAG(v) OVER (PARTITION BY "saleId" ORDER BY "date"), 0) d FROM val),
+          ln AS (SELECT l."saleId", l."date", SUM(l."base") b
+                   FROM "commission_statement_lines" l JOIN "commission_statements" s ON s."id" = l."statementId"
+                  WHERE s."status" = 'POSTED' GROUP BY 1, 2)
+          SELECT sa."invoiceNo", COALESCE(dv."date", ln."date")::text d, COALESCE(dv.d, 0)::text expected, COALESCE(ln.b, 0)::text counted
+            FROM dv FULL JOIN ln ON ln."saleId" = dv."saleId" AND ln."date" = dv."date"
+            JOIN "sales" sa ON sa."id" = COALESCE(dv."saleId", ln."saleId")
+           WHERE COALESCE(dv.d, 0) <> COALESCE(ln.b, 0)`,
+    describe: (r) => `${r.invoiceNo} on ${r.d}: posted statements count ${r.counted}, the recorded events give ${r.expected}`,
+  },
+  {
+    name: "Every event a posted commission statement counted matches its collection allocation, reversal or posted return",
+    sql: `SELECT s."statementNo", e."eventKey", e."kind", e."amount"::text amt, e."date"::text d
+            FROM "commission_statement_events" e
+            JOIN "commission_statements" s ON s."id" = e."statementId"
+            JOIN "sales" sa ON sa."id" = e."saleId"
+            LEFT JOIN "sales_payments" p ON p."id" = e."paymentId"
+            LEFT JOIN "sales_payment_allocations" al ON al."paymentId" = e."paymentId" AND al."saleId" = e."saleId"
+            LEFT JOIN "journal_entries" rv ON rv."reversalOfId" = p."journalEntryId" AND p."journalEntryId" IS NOT NULL
+            LEFT JOIN "sales_returns" rt ON rt."id" = e."returnId"
+           WHERE s."status" = 'POSTED'
+             AND (sa."salesRepId" IS DISTINCT FROM s."repId" OR sa."journalEntryId" IS NULL OR e."date" > s."periodEnd"
+                  OR NOT CASE e."kind"
+                    WHEN 'ALLOCATION' THEN al."amount" = e."amount" AND COALESCE(al."allocatedOn", p."date") = e."date"
+                                          AND e."eventKey" = 'A:' || e."paymentId" || ':' || e."saleId"
+                    WHEN 'ALLOCATION_REVERSAL' THEN p."status" = 'REVERSED' AND rv."date" = e."date" AND al."amount" = -e."amount"
+                                          AND e."eventKey" = 'X:' || e."paymentId" || ':' || e."saleId"
+                    WHEN 'RETURN' THEN rt."status" = 'POSTED' AND rt."saleId" = e."saleId" AND rt."total" = e."amount" AND rt."date" = e."date"
+                                          AND e."eventKey" = 'R:' || e."returnId"
+                    ELSE false END IS TRUE)`,
+    describe: (r) => `${r.statementNo}: event ${r.eventKey} (${r.kind} ${r.amt} on ${r.d}) does not match its source document`,
+  },
+  {
+    name: "Every posted commission statement was approved by a second person holding sr:APPROVE and accounting:APPROVE, and its journal names that approval",
+    sql: `SELECT s."statementNo",
+                 CASE WHEN NOT dms_approval_ok(s."approvalId", 'COMMISSION_STATEMENT', ARRAY[s."id"], false) THEN 'no approved request decided by a second person'
+                      WHEN s."decidedById" IS DISTINCT FROM (SELECT a."decidedById" FROM "approval_requests" a WHERE a."id" = s."approvalId") THEN 'the recorded approver differs from the request''s'
+                      WHEN s."decidedById" = s."submittedById" THEN 'approved by its submitter'
+                      WHEN (s."amount" <> 0) <> (s."journalEntryId" IS NOT NULL) THEN 'its journal entry is missing or unexpected'
+                      ELSE 'its journal entry names another approval or is not posted' END problem
+            FROM "commission_statements" s
+            LEFT JOIN "journal_entries" e ON e."id" = s."journalEntryId"
+           WHERE s."status" = 'POSTED'
+             AND (s."approvalId" IS NULL OR NOT dms_approval_ok(s."approvalId", 'COMMISSION_STATEMENT', ARRAY[s."id"], false)
+                  OR s."decidedById" IS DISTINCT FROM (SELECT a."decidedById" FROM "approval_requests" a WHERE a."id" = s."approvalId")
+                  OR s."decidedById" = s."submittedById"
+                  OR (s."amount" <> 0) <> (s."journalEntryId" IS NOT NULL)
+                  OR (e."id" IS NOT NULL AND (e."approvalRequestId" IS DISTINCT FROM s."approvalId" OR e."status" <> 'POSTED')))`,
+    describe: (r) => `${r.statementNo}: ${r.problem}`,
+  },
+  {
+    name: "Every commission payment has one matching journal: Dr Commission Payable (rep) / Cr its money account, same date and amount",
+    sql: `SELECT p."paymentNo"
+            FROM "commission_payments" p
+            JOIN "accounts" m ON m."id" = p."moneyAccountId"
+            LEFT JOIN "journal_entries" e ON e."id" = p."journalEntryId"
+           WHERE e."id" IS NULL OR e."source" <> 'COMMISSION_PAYMENT' OR e."sourceId" IS DISTINCT FROM p."id" OR e."date" <> p."date"
+              OR e."status" <> 'POSTED' OR e."totalDebit" <> p."amount"
+              OR (SELECT COUNT(*) FROM "journal_entry_lines" l WHERE l."journalEntryId" = e."id") <> 2
+              OR NOT EXISTS (SELECT 1 FROM "journal_entry_lines" l JOIN "chart_of_accounts" c ON c."id" = l."accountId"
+                              WHERE l."journalEntryId" = e."id" AND c."systemKey" = 'COMMISSION_PAYABLE' AND l."salesRepId" = p."repId" AND l."debit" = p."amount")
+              OR NOT EXISTS (SELECT 1 FROM "journal_entry_lines" l
+                              WHERE l."journalEntryId" = e."id" AND l."accountId" = m."coaId" AND l."credit" = p."amount")`,
+    describe: (r) => `${r.paymentNo}: its journal entry does not match the payment`,
+  },
+  {
+    // D10 / R1: Commission Payable moves only by posted statements, payments, posted offsets and offset reversals.
+    name: "Commission Payable (2300) per SR / DSR equals posted statements − payments − posted offsets + offset reversals",
+    sql: `WITH docs AS (
+            SELECT "journalEntryId" je FROM "commission_statements" WHERE "status" = 'POSTED' AND "journalEntryId" IS NOT NULL
+            UNION ALL SELECT "journalEntryId" FROM "commission_payments"
+            UNION ALL SELECT "journalEntryId" FROM "commission_offsets" WHERE "status" = 'POSTED'
+            UNION ALL SELECT "reversalEntryId" FROM "sr_adjustment_reversals" WHERE "offsetId" IS NOT NULL),
+          stray AS (
+            SELECT e."entryNo", l."salesRepId" FROM "journal_entry_lines" l
+              JOIN "chart_of_accounts" c ON c."id" = l."accountId" JOIN "journal_entries" e ON e."id" = l."journalEntryId"
+             WHERE c."systemKey" = 'COMMISSION_PAYABLE' AND l."journalEntryId" NOT IN (SELECT je FROM docs WHERE je IS NOT NULL)),
+          ledger AS (
+            SELECT l."salesRepId" rep, SUM(l."credit" - l."debit") bal FROM "journal_entry_lines" l
+              JOIN "chart_of_accounts" c ON c."id" = l."accountId" WHERE c."systemKey" = 'COMMISSION_PAYABLE' GROUP BY 1),
+          expected AS (
+            SELECT rep, SUM(v) bal FROM (
+              SELECT "repId" rep, "amount" v FROM "commission_statements" WHERE "status" = 'POSTED'
+              UNION ALL SELECT "repId", -"amount" FROM "commission_payments"
+              UNION ALL SELECT "repId", -"amount" FROM "commission_offsets" WHERE "status" = 'POSTED'
+              UNION ALL SELECT "repId", "amount" FROM "sr_adjustment_reversals" WHERE "offsetId" IS NOT NULL) x GROUP BY 1)
+          SELECT r."code", 'journal ' || st."entryNo" || ' moves Commission Payable without a commission document' problem
+            FROM stray st LEFT JOIN "sales_representatives" r ON r."id" = st."salesRepId"
+          UNION ALL
+          SELECT r."code", 'ledger ' || COALESCE(l.bal, 0) || ', documents ' || COALESCE(x.bal, 0)
+            FROM ledger l FULL JOIN expected x ON x.rep = l.rep
+            LEFT JOIN "sales_representatives" r ON r."id" = COALESCE(l.rep, x.rep)
+           WHERE COALESCE(l.bal, 0) <> COALESCE(x.bal, 0)`,
+    describe: (r) => `${r.code ?? "(no rep)"}: ${r.problem}`,
+  },
+  {
+    // Phase 5 Step 5 (M4, T1–T15): one target per SR/DSR and whole calendar month, amounts never negative.
+    name: "Targets cover whole calendar months of an existing SR / DSR, with sales and collection targets of zero or more",
+    sql: `SELECT COALESCE(r."code", t."repId") rep, to_char(t."periodStart", 'YYYY-MM') mon,
+                 CASE WHEN r."id" IS NULL THEN 'unknown SR / DSR'
+                      WHEN t."periodStart" <> date_trunc('month', t."periodStart")::date
+                        OR t."periodEnd" <> (date_trunc('month', t."periodStart") + interval '1 month - 1 day')::date THEN 'not a whole calendar month'
+                      ELSE 'negative target' END problem
+            FROM "sales_targets" t LEFT JOIN "sales_representatives" r ON r."id" = t."repId"
+           WHERE r."id" IS NULL OR t."salesTarget" < 0 OR t."collectionTarget" < 0
+              OR t."periodStart" <> date_trunc('month', t."periodStart")::date
+              OR t."periodEnd" <> (date_trunc('month', t."periodStart") + interval '1 month - 1 day')::date`,
+    describe: (r) => `${r.rep} ${r.mon}: ${r.problem}`,
+  },
+  {
+    // T4, T5: the freeze after a posted commission statement, and never deleting or truncating targets, are database rules.
+    name: "Targets are protected by the database: freeze, no delete or truncate, month and amount checks are in place",
+    sql: `WITH need(kind, name) AS (VALUES ('trigger', 'sales_targets_guard'), ('trigger', 'sales_targets_freeze_at_commit'), ('trigger', 'dms_no_truncate'),
+                                     ('constraint', 'sales_targets_month_start'), ('constraint', 'sales_targets_month_end'), ('constraint', 'sales_targets_amounts'))
+          SELECT n.kind, n.name FROM need n
+           WHERE (n.kind = 'trigger' AND NOT EXISTS (SELECT 1 FROM pg_trigger g WHERE g.tgrelid = '"sales_targets"'::regclass AND g.tgname = n.name AND g.tgenabled <> 'D'))
+              OR (n.kind = 'constraint' AND NOT EXISTS (SELECT 1 FROM pg_constraint c WHERE c.conrelid = '"sales_targets"'::regclass AND c.conname = n.name AND c.convalidated))`,
+    describe: (r) => `${r.kind} ${r.name} is missing or disabled on sales_targets`,
+  },
 ];
 
 export type CheckResult = { name: string; ok: boolean; problems: string[] };

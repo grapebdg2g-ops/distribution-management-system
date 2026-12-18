@@ -6,6 +6,7 @@ import { prisma } from "../db";
 import { AppError } from "../errors";
 import { CSRF_HEADER, SESSION_COOKIE, can, safeEqual, validateSession, type AuthContext } from "../auth/session";
 import type { Action, Module } from "@/lib/permissions";
+import { SELF_SERVICE_DENIED, SELF_SERVICE_OPEN_MODULES } from "../modules/sr/scope";
 
 export interface RequestMeta {
   ip: string;
@@ -31,6 +32,12 @@ interface Options<B, Q> {
   idempotent?: boolean;
   /** Allowed while the user must still change their password. */
   allowDuringPasswordChange?: boolean;
+  /**
+   * Phase 5 (P5-Q5): the route is available to SR self-service accounts and applies the rep scope itself
+   * (or returns only the caller's own data). Every other route refuses those accounts (default deny), except
+   * routes of modules that hold no customer or rep data (SELF_SERVICE_OPEN_MODULES).
+   */
+  selfService?: boolean;
 }
 
 const UNSAFE = new Set(["POST", "PUT", "PATCH", "DELETE"]);
@@ -71,9 +78,11 @@ export function toAppError(err: unknown): AppError {
   const locked = /DMS_PERIOD_LOCKED: ([^\n"]+)/.exec(msg);
   if (locked) return new AppError("PERIOD_CLOSED", locked[1].trim(), { code: "PERIOD_LOCKED" });
   if (msg.includes("DMS_IMMUTABLE")) return new AppError("CONFLICT", "Posted records cannot be changed or deleted. Use a reversal.");
+  const targetImmutable = /DMS_TARGET_IMMUTABLE: ([^\n"]+)/.exec(msg);
+  if (targetImmutable) return new AppError("CONFLICT", targetImmutable[1].trim().replace(/^./, (c) => c.toUpperCase()));
   // Phase 3 sales rules (walk-in, below-cost, returns...) and Phase 4 accounting rules carry user-facing text:
   // show it. Other DMS_ errors (integrity alarms, whose text names internal ids) stay INTERNAL, so they are logged.
-  const dbRule = /DMS_(?:SALE_INVALID|WALKIN|BELOW_COST|CREDIT_OVERRIDE|RETURN_INVALID|RETURN_EXCEEDS|ALLOCATION_INVALID|ACCOUNT_RESTRICTED|ACCOUNT_PROTECTED|ACCOUNT_INVALID|CATEGORY_INVALID|APPROVAL_REQUIRED|ADMIN_ONLY|FY_CLOSED_FINAL|FY_PROTECTED|ROLE_PROTECTED|LOCK_BLOCKED|CLOSE_INCOMPLETE|FORBIDDEN): ([^\n"]+)/.exec(msg);
+  const dbRule = /DMS_(?:SALE_INVALID|WALKIN|BELOW_COST|CREDIT_OVERRIDE|RETURN_INVALID|RETURN_EXCEEDS|ALLOCATION_INVALID|ACCOUNT_RESTRICTED|ACCOUNT_PROTECTED|ACCOUNT_INVALID|CATEGORY_INVALID|APPROVAL_REQUIRED|ADMIN_ONLY|FY_CLOSED_FINAL|FY_PROTECTED|ROLE_PROTECTED|LOCK_BLOCKED|CLOSE_INCOMPLETE|SR_INVALID|COMMISSION_ORDER|COMMISSION_STALE|COMMISSION_USED_PERIOD|COMMISSION_OVERLAP|TARGET_FROZEN|TARGET_REP_INACTIVE|TARGET_INVALID|FORBIDDEN): ([^\n"]+)/.exec(msg);
   if (dbRule) {
     const text = dbRule[1].trim().replace(/^./, (c) => c.toUpperCase());
     if (/DMS_(?:ADMIN_ONLY|ROLE_PROTECTED|FORBIDDEN)/.test(msg)) return new AppError("FORBIDDEN", text);
@@ -133,6 +142,9 @@ export function handler<B = undefined, Q = undefined>(
       }
       if (opts.permission && !can(auth, opts.permission[0], opts.permission[1])) {
         throw new AppError("FORBIDDEN", "You do not have permission to perform this action");
+      }
+      if (auth.selfServiceRepId && !opts.selfService && !(opts.permission && SELF_SERVICE_OPEN_MODULES.has(opts.permission[0]))) {
+        throw new AppError("FORBIDDEN", SELF_SERVICE_DENIED);
       }
 
       const params = routeCtx ? await routeCtx.params : {};

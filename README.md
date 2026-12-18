@@ -3,7 +3,7 @@
 Wholesale and retail distribution management for a Bangladeshi distributor. It covers products and inventory (weighted average cost), purchases, sales, customers, suppliers, double-entry accounting, SR/DSR and reports.
 Currency is BDT (৳), dates are DD-MM-YYYY, and the time zone is Asia/Dhaka.
 
-> **Status:** Phase 1 (foundation) and Phase 2 (products, inventory, purchasing, imports) are complete. Phase 3 (customers, sales invoices, collections, returns, orders, stock counts, registers) is implemented on branch `phase-3` and awaiting review. See [DEVELOPMENT.md](DEVELOPMENT.md) for progress and [docs/](docs) for the design.
+> **Status:** Phases 1–4 (foundation; products, inventory, purchasing, imports; customers, sales, collections, returns, orders, stock counts; accounting) are complete and merged into `main`. Phase 5 (SR/DSR, commission, staff and salary, SMS / e-mail, targets, reports and exports) is in progress on branch `phase-5`. See [DEVELOPMENT.md](DEVELOPMENT.md) for progress and [docs/](docs) for the design.
 
 ## Requirements
 

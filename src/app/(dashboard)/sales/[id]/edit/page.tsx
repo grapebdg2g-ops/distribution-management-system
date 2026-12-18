@@ -1,7 +1,6 @@
 import { notFound, redirect } from "next/navigation";
 import { pageAccess } from "@/server/auth/current";
 import { getSale } from "@/server/modules/sales/service";
-import { repOptions } from "@/server/modules/sr/service";
 import { getOrder } from "@/server/modules/sales/orders";
 import { dec, qtyStr } from "@/lib/money";
 import { AppError } from "@/server/errors";
@@ -19,7 +18,7 @@ export default async function EditSalePage({ params }: { params: Promise<{ id: s
   const { id } = await params;
   const s = await getSale(id).catch((e) => { if (e instanceof AppError && e.code === "NOT_FOUND") notFound(); throw e; });
   if (s.status !== "DRAFT") redirect(`/sales/${id}`);
-  const [reps, settings] = await Promise.all([repOptions([s.salesRepId]), saleFormSettings(auth)]);
+  const settings = await saleFormSettings(auth);
   const pending = s.approvals.some((a) => a.status === "PENDING");
   const order = s.order ? await getOrder(s.order.id) : null;
   const left = new Map<string, string>();
@@ -30,10 +29,10 @@ export default async function EditSalePage({ params }: { params: Promise<{ id: s
       <PageHeader title="Edit draft invoice" />
       {pending && <Alert tone="warning" className="mb-4">This draft is waiting for approval. Withdraw the request on the invoice page before editing.</Alert>}
       {s.approvals.some((a) => a.status === "APPROVED") && <Alert tone="info" className="mb-4">Saving changes cancels the approval given for this draft.</Alert>}
-      <SaleForm id={id} reps={reps} settings={settings} initial={{
+      <SaleForm id={id} settings={settings} initial={{
         date: dbDateToISO(s.date),
         customer: { id: c.id, code: c.code, name: c.name, businessName: c.businessName, type: c.type, defaultTier: c.defaultTier, isWalkIn: c.isWalkIn, creditLimit: c.creditLimit.toString(), mobile: c.mobile },
-        channel: s.channel as "WHOLESALE" | "RETAIL", salesRepId: s.salesRepId ?? "", note: s.note ?? "",
+        channel: s.channel as "WHOLESALE" | "RETAIL", note: s.note ?? "",
         invoiceDiscount: s.invoiceDiscount.toString(), deliveryCharge: s.deliveryCharge.toString(), roundOff: s.roundOff.toString(),
         order: s.order ?? null,
         items: s.items.map((i) => ({

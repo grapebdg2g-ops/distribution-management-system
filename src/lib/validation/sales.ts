@@ -17,11 +17,19 @@ export const saleItemSchema = z.object({
   discount: moneyInput("Item discount").default("0"),
 });
 
+/**
+ * P5-Q4 / B6: the SR/DSR of an order or invoice is never chosen by hand: it is the customer's assigned rep
+ * (for an invoice, stamped at posting). A request naming one is refused.
+ */
+export const noManualRep = z.unknown()
+  .refine((v) => v === undefined || v === null || v === "", { message: "The SR/DSR is taken automatically from the customer's assignment and cannot be chosen" })
+  .transform(() => undefined).optional();
+
 export const saleSchema = z.object({
   date: isoDate,
   customerId: id("the customer"),
   channel: z.enum(saleChannels, { error: "Select wholesale or retail" }),
-  salesRepId: optionalId,
+  salesRepId: noManualRep,
   orderId: optionalId,
   note: optionalText(500),
   invoiceDiscount: moneyInput("Invoice discount").default("0"),
@@ -60,7 +68,8 @@ export const collectionSchema = z.object({
   customerId: id("the customer"),
   moneyAccountId: id("the account the money goes into"),
   amount: moneyInput("Amount", { positive: true }),
-  collectedByRepId: optionalId,
+  /** Phase 5 D3: the customer's active SR/DSR is recorded at posting, for reports only; it cannot be chosen. */
+  collectedByRepId: noManualRep,
   reference: optionalText(100),
   note: optionalText(300),
   /** Allocate to these invoices first (in this order), then oldest first. */
@@ -101,7 +110,7 @@ export const salesOrderSchema = z.object({
   date: isoDate,
   customerId: id("the customer"),
   channel: z.enum(saleChannels, { error: "Select wholesale or retail" }),
-  salesRepId: optionalId,
+  salesRepId: noManualRep,
   deliveryDate: z.preprocess((v) => (v === "" ? null : v), isoDate.nullable().optional()),
   note: optionalText(500),
   items: z.array(saleItemSchema).min(1, "Add at least one product").max(200),

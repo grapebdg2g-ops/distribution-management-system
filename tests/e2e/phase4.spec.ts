@@ -1,4 +1,5 @@
 import { test, expect, type Page } from "@playwright/test";
+import { signIn } from "./session";
 
 /**
  * Phase 4 accounting. Runs after the phase 1–3 specs: salma (Accountant) and rina (Data Entry
@@ -7,28 +8,6 @@ import { test, expect, type Page } from "@playwright/test";
 const ADMIN = { username: "superadmin", password: "Admin@67890xyz" };
 const SALMA = { username: "salma", password: "SalmaPass2026" };
 const RINA = { username: "rina", password: "RinaPass2026" };
-
-type Cookies = Awaited<ReturnType<import("@playwright/test").BrowserContext["cookies"]>>;
-const sessions = new Map<string, Cookies>();
-
-/** Sign in once per user and reuse the session cookie (the login rate limit stays as it is). */
-async function signIn(page: Page, who: { username: string; password: string }) {
-  const ctx = page.context();
-  await ctx.clearCookies();
-  const saved = sessions.get(who.username);
-  if (saved) {
-    await ctx.addCookies(saved);
-    await page.goto("/");
-    await expect(page).not.toHaveURL(/\/login/);
-    return;
-  }
-  await page.goto("/login");
-  await page.getByLabel("Username or email").fill(who.username);
-  await page.locator("#password").fill(who.password);
-  await page.getByRole("button", { name: "Sign in" }).click();
-  await expect(page).not.toHaveURL(/\/login/);
-  sessions.set(who.username, await ctx.cookies());
-}
 
 async function lineSet(page: Page, n: number, account: RegExp, side: "debit" | "credit", amount: string) {
   const select = page.getByLabel(`Line ${n} account`);

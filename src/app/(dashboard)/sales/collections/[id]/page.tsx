@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { pageAccess } from "@/server/auth/current";
-import { can } from "@/server/auth/session";
+import { officeCan, scopeOf } from "@/server/modules/sr/scope";
 import { getCollection } from "@/server/modules/sales/collections";
 import { getCompany } from "@/server/modules/settings/service";
 import { AppError } from "@/server/errors";
@@ -17,10 +17,10 @@ import { ReverseCollectionDialog } from "../reverse-dialog";
 export const metadata = { title: "Collection" };
 
 export default async function CollectionPage({ params }: { params: Promise<{ id: string }> }) {
-  const { auth, allowed } = await pageAccess("sales");
+  const { auth, allowed } = await pageAccess("sales", "VIEW", { selfService: true });
   if (!allowed) return <AccessDenied />;
   const { id } = await params;
-  const p = await getCollection(id).catch((e) => { if (e instanceof AppError && e.code === "NOT_FOUND") notFound(); throw e; });
+  const p = await getCollection(id, scopeOf(auth)).catch((e) => { if (e instanceof AppError && e.code === "NOT_FOUND") notFound(); throw e; });
   const company = await getCompany();
   const posted = p.status === "POSTED";
   return (
@@ -34,7 +34,7 @@ export default async function CollectionPage({ params }: { params: Promise<{ id:
         title={`Money receipt ${p.receiptNo}`}
         description={<>{p.customer.name} · {formatDate(p.date)} <Badge tone={posted ? "green" : "red"}>{p.status.toLowerCase()}</Badge></>}
         actions={<div className="flex flex-wrap gap-2 print:hidden">
-          {posted && !p.atSaleId && can(auth, "sales", "APPROVE") && <ReverseCollectionDialog id={id} />}
+          {posted && !p.atSaleId && officeCan(auth, "sales", "APPROVE") && <ReverseCollectionDialog id={id} />}
           <PrintButton />
         </div>}
       />
@@ -66,7 +66,7 @@ export default async function CollectionPage({ params }: { params: Promise<{ id:
             <hr className="border-zinc-100" />
             <dl className="space-y-1 text-xs text-zinc-500">
               <div>Customer: {p.customer.code} · {p.customer.mobile}</div>
-              <div>Received into {p.moneyAccount.name}{p.reference ? ` · ref ${p.reference}` : ""}</div>
+              <div>{p.moneyAccount ? `Received into ${p.moneyAccount.name}` : "Field collection: held by the SR/DSR (SR/DSR Receivable)"}{p.reference ? ` · ref ${p.reference}` : ""}</div>
               {p.collectedByRep && <div>Collected by {p.collectedByRep.employee.name} ({p.collectedByRep.code})</div>}
               {p.atSale && <div>Payment at sale of <Link href={`/sales/${p.atSale.id}`} className="text-brand-700 hover:underline">{p.atSale.invoiceNo}</Link></div>}
               {p.note && <div>Note: {p.note}</div>}
