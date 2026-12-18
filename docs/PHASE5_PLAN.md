@@ -548,7 +548,7 @@ Implemented exactly as §19 G1–G9 and M3; migration `20261220000600_phase5_com
 
 Open items: reversal of a posted commission payment (G7, not in the plan); the Phase 2–3 raw-reversal gap (Phase 6, unchanged).
 
-## 20. Step 5 (Targets) as built (17-12-2026) — for the owner's review
+## 20. Step 5 (Targets) as built (17-12-2026) — APPROVED (owner, 18-12-2026, commit `48930cb`)
 
 Implemented as docs/PHASE5_STEP5_PLAN.md (revision 2) with owner decisions T1–T15 and U1–U5 (17-12-2026); migration `20261220000700_phase5_targets` (docs/DATABASE.md §12). This resolves §19.1 item 8 (target freeze, now built) and item 10 (step numbering: Step 5 = Targets, as authorized).
 
@@ -559,5 +559,5 @@ Implemented as docs/PHASE5_STEP5_PLAN.md (revision 2) with owner decisions T1–
 - **Concurrent edits.** An edit carries the version it was read at; a change made meanwhile by another user is refused ("changed by someone else"). Two creates for the same rep and month: one wins and the other gets "already exists".
 - **List size.** The list and CSV return every rep × month row of the requested range (at most 24 months, U5) without paging. Totals cover all rows.
 
-Open items (unchanged): reversal of a posted commission payment (G7); the Phase 2–3 raw-reversal gap (Phase 6). Customer refunds made by journal voucher are not seen by commission or targets: as in Step 4, only return documents count. The dashboard widget is Step 9 (T12).
+Open items (unchanged): reversal of a posted commission payment (G7); the Phase 2–3 raw-reversal gap (Phase 6). Customer refunds made by journal voucher are not seen by commission or targets: as in Step 4, only return documents count (limitation explicitly accepted by the owner, 18-12-2026). The dashboard widget is Step 9 (T12).
 

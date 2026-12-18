@@ -1,6 +1,6 @@
 # Phase 5 Step 5 — Targets and performance: implementation plan
 
-> **Status:** APPROVED and IMPLEMENTED — awaiting owner review. Revision 2 approved 17-12-2026 (T1–T15, §2; U1–U5, §14, final rules below). Implemented on branch `phase-5` in the Step 5 commit (see DEVELOPMENT.md, Phase 5 table, and docs/PHASE5_PLAN.md §20).
+> **Status:** APPROVED and IMPLEMENTED — implementation approved by the owner 18-12-2026 (commit `48930cb`). Revision 2 approved 17-12-2026 (T1–T15, §2; U1–U5, §14, final rules below). Implemented on branch `phase-5` in commit `48930cb` (see DEVELOPMENT.md, Phase 5 table, and docs/PHASE5_PLAN.md §20).
 >
 > **U1–U5 as approved:** U1 original document dates; the Accounting Period Lock prevents posting into locked periods. U2 negative achievement and percentages are shown as they are. U3 CSV exports audited with user, time, filters and row count, no exported data. U4 existing targets of inactive representatives may be edited while unfrozen; no new targets for inactive representatives. U5 list and CSV requests cover at most 24 months; this does not restrict which unfrozen month can receive a target.
 >
