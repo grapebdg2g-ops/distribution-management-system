@@ -64,7 +64,7 @@ export default async function SrPage({ searchParams }: { searchParams: Promise<R
                 <Td className="text-xs">{r.user ? r.user.username : ""}</Td>
                 <Td className="text-xs">{formatDate(r.createdAt)}</Td>
                 <Td><Badge tone={r.status === "ACTIVE" ? "green" : "gray"}>{r.status.toLowerCase()}</Badge></Td>
-                {canEdit && <Td align="right" className="print:hidden"><RepDialog rep={{ id: r.id, code: r.code, name: r.name, type: r.type, mobile: r.mobile, status: r.status, areaId: r.areaId ?? "", supervisorId: r.supervisorId ?? "" }} /></Td>}
+                {canEdit && <Td align="right" className="print:hidden"><RepDialog rep={{ id: r.id, code: r.code, name: r.name, type: r.type, mobile: r.mobile, status: r.status, areaId: r.areaId ?? "", supervisorId: r.supervisorId ?? "", exitDate: r.exitDate ?? "" }} /></Td>}
               </tr>
             ))}
           </TBody>

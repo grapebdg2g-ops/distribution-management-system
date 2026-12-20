@@ -4,6 +4,10 @@
  * role is always re-synchronised to hold every permission.
  */
 import type { PrismaClient } from "../../src/generated/prisma/client";
+import type { LEGACY_OMIT } from "../../src/lib/legacy-omit";
+
+/** The application's client and the seed's own both omit the legacy employee columns (S13). */
+export type SeedClient = PrismaClient<never, typeof LEGACY_OMIT>;
 import argon2 from "argon2";
 import { DEFAULT_ROLES, ROLE_CODES, SUPER_ADMIN, allPermissionKeys, MODULES, type Module, type Action } from "../../src/lib/permissions";
 import { DOC_TYPES, fyCode, type DocType } from "../../src/lib/settings-registry";
@@ -23,7 +27,7 @@ const ACTION_LABEL: Record<Action, string> = {
   VIEW: "View", CREATE: "Create", EDIT: "Edit", POST: "Post", APPROVE: "Approve", DELETE: "Delete", EXPORT: "Export", PRINT: "Print",
 };
 
-export async function runSeed(prisma: PrismaClient, o: SeedOptions) {
+export async function runSeed(prisma: SeedClient, o: SeedOptions) {
   const log = o.log ?? (() => {});
 
   // 1. Permissions. Remember which keys already existed: a key added by a later phase is granted below to the

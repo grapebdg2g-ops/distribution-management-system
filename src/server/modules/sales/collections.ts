@@ -1,5 +1,5 @@
 import "server-only";
-import { prisma, withTx, Prisma } from "../../db";
+import { prisma, withTx, Prisma, type Db, type Tx } from "../../db";
 import { AppError, notFound, rule } from "../../errors";
 import { audit } from "../../audit";
 import { parseInput } from "../../validate";
@@ -61,7 +61,7 @@ export async function createCollection(actor: AuthContext, raw: unknown, meta: M
 }
 
 /** Unallocated part of each posted collection of a customer (its credit from overpayments). */
-async function unallocated(db: Prisma.TransactionClient | typeof prisma, customerId: string) {
+async function unallocated(db: Db, customerId: string) {
   return db.$queryRaw<{ id: string; receiptNo: string; amount: string; left: string }[]>`
     SELECT p."id", p."receiptNo", p."amount"::text,
            (p."amount" - COALESCE((SELECT SUM(a."amount") FROM "sales_payment_allocations" a WHERE a."paymentId" = p."id"), 0))::text AS "left"
@@ -98,7 +98,7 @@ export async function allocateCustomerCredit(actor: AuthContext, customerId: str
  * A return refund paid out of this collection would be left uncovered (refunds never exceed what was collected on an
  * invoice: owner's rule, 16-12-2026). Shared by office and field collection reversals (Phase 5 E1).
  */
-export async function assertNoRefundFromCollection(tx: Prisma.TransactionClient, id: string, allocations: { saleId: string }[]) {
+export async function assertNoRefundFromCollection(tx: Tx, id: string, allocations: { saleId: string }[]) {
   for (const a of allocations) {
     const [x] = await tx.$queryRaw<{ collected: string; refunded: string; invoiceNo: string }[]>`
       SELECT s."invoiceNo",

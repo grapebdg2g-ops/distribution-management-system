@@ -311,7 +311,7 @@ describe("inactive reps (T8, U4) and audit (R12, T14)", () => {
   it("no new target for an inactive rep; its existing unfrozen target stays editable; history stays visible", async () => {
     const rep = await createRep(admin, { name: "Rahim", type: "SR", mobile: "01911000003" }, meta);
     const t = await createTarget(mgr.auth, { repId: rep.id, month: "2026-11", salesTarget: "100", collectionTarget: "0", note: "First" }, meta);
-    await updateRep(admin, rep.id, { name: "Rahim", type: "SR", mobile: "01911000003", status: "INACTIVE" }, meta);
+    await updateRep(admin, rep.id, { name: "Rahim", type: "SR", mobile: "01911000003", status: "INACTIVE", exitDate: "2026-12-15" }, meta); // P2: an exit date (Phase 5 Step 6b)
     expect(await fail(createTarget(mgr.auth, { repId: rep.id, month: "2026-12", salesTarget: "1", collectionTarget: "1" }, meta))).toMatch(/inactive/i);
     expect(await sqlFail(`INSERT INTO "sales_targets" ("id","repId","periodStart","periodEnd","salesTarget","collectionTarget","createdById")
       VALUES ('t-inactive','${rep.id}','2026-12-01','2026-12-31',1,1,'${adminId}')`)).toMatch(/DMS_TARGET_REP_INACTIVE/);
@@ -430,7 +430,7 @@ describe("db:verify (36 → 38)", () => {
     const url = process.env.DATABASE_URL!;
     const ok = await runChecks(url);
     expect(ok.filter((r) => !r.ok)).toEqual([]);
-    expect(ok.length).toBe(38);
+    expect(ok.length).toBe(47); // + 9 Phase 5 Step 6 staff / salary checks
     await prisma.$executeRawUnsafe(`ALTER TABLE "sales_targets" DISABLE TRIGGER "sales_targets_guard"`);
     try {
       const failed = (await runChecks(url)).filter((r) => !r.ok);

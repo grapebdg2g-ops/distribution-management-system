@@ -5,7 +5,7 @@ import { audit } from "../audit";
 import { dec, money, moneyStr, D, type DecimalInput } from "@/lib/money";
 import { isValidISODate, isoToDbDate, dbDateToISO } from "@/lib/dates";
 import type { JournalSource } from "@/generated/prisma/enums";
-import { ACCOUNTING_DOC_SOURCES, INVENTORY_POSTING_SOURCES, PARTY_REQUIRED, REP_ACCOUNT_SOURCES, type SystemAccountKey } from "./accounts";
+import { ACCOUNTING_DOC_SOURCES, INVENTORY_POSTING_SOURCES, PARTY_REQUIRED, PAYROLL_PAYABLE_SOURCES, REP_ACCOUNT_SOURCES, SALARY_SOURCES, type SystemAccountKey } from "./accounts";
 import { openFinancialYearFor } from "./period";
 import { nextDocNumber } from "./numbering";
 
@@ -72,8 +72,15 @@ export async function postJournal(tx: Tx, input: JournalInput) {
     if (repSources && !repSources.includes(input.source) && !ACCOUNTING_DOC_SOURCES.includes(input.source)) {
       throw new AppError("VALIDATION_ERROR", `Line ${i + 1}: "${acc.name}" is posted only by the SR/DSR collection, deposit, write-off, commission and offset documents.`);
     }
+    if (acc.systemKey === "PAYROLL_PAYABLE" && !PAYROLL_PAYABLE_SOURCES.includes(input.source)) {
+      throw new AppError("VALIDATION_ERROR", `Line ${i + 1}: "${acc.name}" is posted only by salary sheets, salary payments and their reversals.`);
+    }
     const party = acc.systemKey ? PARTY_REQUIRED[acc.systemKey as SystemAccountKey] : undefined;
-    if (party && !l[party]) throw new AppError("VALIDATION_ERROR", `Line ${i + 1}: "${acc.name}" requires a ${party.replace("Id", "")}`);
+    if (party === "employeeId" && !l.employeeId) throw new AppError("VALIDATION_ERROR", `Line ${i + 1}: "${acc.name}" requires an employee`);
+    if (party && party !== "employeeId" && !l[party]) throw new AppError("VALIDATION_ERROR", `Line ${i + 1}: "${acc.name}" requires a ${party.replace("Id", "")}`);
+    if (SALARY_SOURCES.includes(input.source) && !l.employeeId) {
+      throw new AppError("VALIDATION_ERROR", `Line ${i + 1}: every line of a salary journal must name the employee`);
+    }
     totalDr = totalDr.plus(dr);
     totalCr = totalCr.plus(cr);
     return { acc, dr, cr, l };

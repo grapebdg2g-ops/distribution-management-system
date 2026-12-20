@@ -78,6 +78,9 @@ export function toAppError(err: unknown): AppError {
   const locked = /DMS_PERIOD_LOCKED: ([^\n"]+)/.exec(msg);
   if (locked) return new AppError("PERIOD_CLOSED", locked[1].trim(), { code: "PERIOD_LOCKED" });
   if (msg.includes("DMS_IMMUTABLE")) return new AppError("CONFLICT", "Posted records cannot be changed or deleted. Use a reversal.");
+  // Phase 5 Step 6b (P2): the employee guard's exit-date rule (normally caught by the services first, e.g. a race).
+  const exitDate = /DMS_EMPLOYEE_EXIT_DATE_REQUIRED: ([^\n"`]+)/.exec(msg);
+  if (exitDate) return new AppError("BUSINESS_RULE", exitDate[1].trim().replace(/^./, (c) => c.toUpperCase()));
   const targetImmutable = /DMS_TARGET_IMMUTABLE: ([^\n"]+)/.exec(msg);
   if (targetImmutable) return new AppError("CONFLICT", targetImmutable[1].trim().replace(/^./, (c) => c.toUpperCase()));
   // Phase 3 sales rules (walk-in, below-cost, returns...) and Phase 4 accounting rules carry user-facing text:

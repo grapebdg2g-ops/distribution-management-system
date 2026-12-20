@@ -217,6 +217,9 @@ enum ApprovalType {
   SALARY_SHEET
   SR_WRITE_OFF_REVERSAL // above the reversal threshold (R1)
   COMMISSION_OFFSET_REVERSAL // above the reversal threshold (R1)
+  // Phase 5 Step 6: above the reversal threshold, decided with salary:APPROVE (P1; S10, P5, Q1, Q3)
+  SALARY_SHEET_REVERSAL
+  SALARY_PAYMENT_REVERSAL
 }
 
 enum ApprovalStatus {
@@ -389,6 +392,8 @@ model User {
   assignmentsEnded    CustomerRepAssignment[] @relation("AssignmentEndedBy")
   salesTargetsCreated SalesTarget[]           @relation("SalesTargetCreatedBy")
   salesTargetsUpdated SalesTarget[]           @relation("SalesTargetUpdatedBy")
+  employeesCreated    Employee[]              @relation("EmployeeCreatedBy")
+  employeesUpdated    Employee[]              @relation("EmployeeUpdatedBy")
 
   @@map("users")
 }
@@ -510,24 +515,37 @@ model Attachment {
 
 // ============================ STAFF / HR =====================================
 
+/// Phase 5 Step 6 (docs/PHASE5_STEP6_PLAN.md §4.1): never deleted; `nid` and `salary` are legacy columns that the
+/// application never reads or writes (S13) — the database refuses new values, changes and clearing, and the Prisma
+/// client omits both from every query (src/server/db.ts).
 model Employee {
   id          String       @id @default(cuid())
   code        String       @unique
   name        String
   designation String?
+  department  String? // S1-dept: optional, at most 80 characters
   mobile      String?
   email       String?
   address     String?
-  nid         String?
+  nid         String? // legacy, never used (S13)
   joinDate    DateTime?    @db.Date
-  salary      Decimal?     @db.Decimal(18, 2)
+  exitDate    DateTime?    @db.Date // S5; required before deactivation (P2, sub-step 6b)
+  salary      Decimal?     @db.Decimal(18, 2) // legacy, never used (S13)
   status      RecordStatus @default(ACTIVE)
+  createdById String?
+  createdBy   User?        @relation("EmployeeCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
+  updatedById String?
+  updatedBy   User?        @relation("EmployeeUpdatedBy", fields: [updatedById], references: [id], onDelete: Restrict)
   createdAt   DateTime     @default(now())
   updatedAt   DateTime     @updatedAt
 
-  user         User?
-  salesRep     SalesRepresentative?
-  journalLines JournalLine[]
+  user             User?
+  salesRep         SalesRepresentative?
+  journalLines     JournalLine[]
+  p2LegacyInactive EmployeeP2LegacyInactive?
+  salaryStructures EmployeeSalaryStructure[]
+  salaryLines      SalarySheetLine[]
+  salaryPayments   SalaryPayment[]
 
   @@map("employees")
 }
@@ -1221,6 +1239,7 @@ model MoneyAccount {
   salesPayments      SalesPayment[]
   srDeposits         SrDeposit[]
   commissionPayments CommissionPayment[]
+  salaryPayments     SalaryPayment[]
   expenses           Expense[]
   incomes            Income[]
 
@@ -1260,14 +1279,18 @@ model JournalEntry {
   expense                 Expense?
   income                  Income?
   commission              Commission?
-  srDeposit               SrDeposit?            @relation("SrDepositEntry")
-  srDepositReversal       SrDeposit?            @relation("SrDepositReversal")
-  fieldCollectionReversal FieldCollection?      @relation("FieldCollectionReversal")
+  srDeposit               SrDeposit?             @relation("SrDepositEntry")
+  srDepositReversal       SrDeposit?             @relation("SrDepositReversal")
+  fieldCollectionReversal FieldCollection?       @relation("FieldCollectionReversal")
   srWriteOff              SrWriteOff?
   commissionOffset        CommissionOffset?
-  srAdjustmentReversal    SrAdjustmentReversal? @relation("SrAdjustmentReversalEntry")
-  commissionStatement     CommissionStatement?  @relation("CommissionStatementEntry")
-  commissionPayment       CommissionPayment?    @relation("CommissionPaymentEntry")
+  srAdjustmentReversal    SrAdjustmentReversal?  @relation("SrAdjustmentReversalEntry")
+  commissionStatement     CommissionStatement?   @relation("CommissionStatementEntry")
+  commissionPayment       CommissionPayment?     @relation("CommissionPaymentEntry")
+  salarySheet             SalarySheet?           @relation("SalarySheetEntry")
+  salaryPayment           SalaryPayment?         @relation("SalaryPaymentEntry")
+  salarySheetReversal     SalarySheetReversal?   @relation("SalarySheetReversalEntry")
+  salaryPaymentReversal   SalaryPaymentReversal? @relation("SalaryPaymentReversalEntry")
 
   // one live posting per document: partial UNIQUE index in raw SQL (DATABASE.md §6)
   @@index([source, sourceId])
@@ -1960,4 +1983,211 @@ model RateLimit {
   count       Int      @default(0)
 
   @@map("rate_limits")
+}
+
+// ============================ STAFF / SALARY (Phase 5 Step 6) ================
+
+/// P2 (Phase 5 Step 6b, migration 20261220001000): employees that were already inactive without an exit date when
+/// the exit-date rule arrived — kept unchanged, no exit date inferred (Q2). Written once by the migration; never changes.
+model EmployeeP2LegacyInactive {
+  employeeId String   @id
+  employee   Employee @relation(fields: [employeeId], references: [id], onDelete: Restrict)
+  recordedAt DateTime @default(now())
+
+  @@map("employee_p2_legacy_inactive")
+}
+
+// docs/PHASE5_STEP6_PLAN.md §4. Guards, commit checks and the salary journal rules live in migration
+// 20261220000900_phase5_staff_salary; nothing here is ever deleted.
+
+enum SalaryComponentType {
+  ALLOWANCE
+  DEDUCTION
+}
+
+/// P4: approval and posting happen in one transaction, so there is no stored APPROVED status.
+enum SalarySheetStatus {
+  DRAFT
+  SUBMITTED
+  POSTED
+  REVERSED
+}
+
+/// Gross salary and recurring components from the first day of a month (S2, S4). Locked once a submitted or
+/// posted sheet used it; none for an employee inactive without an exit date (Q2).
+model EmployeeSalaryStructure {
+  id            String    @id @default(cuid())
+  employeeId    String
+  employee      Employee  @relation(fields: [employeeId], references: [id], onDelete: Restrict)
+  effectiveFrom DateTime  @db.Date
+  gross         Decimal   @db.Decimal(18, 2)
+  note          String?
+  createdById   String
+  createdAt     DateTime  @default(now())
+  updatedById   String?
+  updatedAt     DateTime?
+
+  components EmployeeSalaryStructureComponent[]
+  lines      SalarySheetLine[]
+
+  @@unique([employeeId, effectiveFrom])
+  @@map("employee_salary_structures")
+}
+
+model EmployeeSalaryStructureComponent {
+  id          String                  @id @default(cuid())
+  structureId String
+  structure   EmployeeSalaryStructure @relation(fields: [structureId], references: [id], onDelete: Restrict)
+  name        String
+  type        SalaryComponentType
+  amount      Decimal                 @db.Decimal(18, 2)
+  note        String?
+
+  @@index([structureId])
+  @@map("employee_salary_structure_components")
+}
+
+/// One sheet per month (a new one only after a full reversal, S8). DRAFT → SUBMITTED → POSTED (approved and posted
+/// together from the 1st of the next month, P4, P7; journal dated the month's last day, S3) → REVERSED.
+model SalarySheet {
+  id             String            @id @default(cuid())
+  sheetNo        String            @unique
+  month          DateTime          @db.Date // first day of the month
+  periodEnd      DateTime          @db.Date // last day of the month (journal date)
+  status         SalarySheetStatus @default(DRAFT)
+  createdById    String
+  createdAt      DateTime          @default(now())
+  calculatedById String
+  calculatedAt   DateTime          @default(now())
+  submittedById  String?
+  submittedAt    DateTime?
+  approvalId     String?           @unique
+  approvedById   String?
+  approvedAt     DateTime?
+  postedAt       DateTime?
+  journalEntryId String?           @unique
+  journalEntry   JournalEntry?     @relation("SalarySheetEntry", fields: [journalEntryId], references: [id], onDelete: Restrict)
+
+  editors     SalarySheetEditor[]
+  lines       SalarySheetLine[]
+  adjustments SalarySheetLineComponent[] @relation("SalaryAdjustmentOf")
+  reversal    SalarySheetReversal?
+
+  @@index([month])
+  @@map("salary_sheets")
+}
+
+/// Every user who changed the draft (S7 makers); written by the database only.
+model SalarySheetEditor {
+  id          String      @id @default(cuid())
+  sheetId     String
+  sheet       SalarySheet @relation(fields: [sheetId], references: [id], onDelete: Restrict)
+  userId      String
+  firstEditAt DateTime    @default(now())
+  lastEditAt  DateTime    @default(now())
+
+  @@unique([sheetId, userId])
+  @@map("salary_sheet_editors")
+}
+
+/// net = gross + allowances − deductions, all ≥ 0 (B4, M7); allowances / deductions = the components' sums (S2).
+model SalarySheetLine {
+  id          String                  @id @default(cuid())
+  sheetId     String
+  sheet       SalarySheet             @relation(fields: [sheetId], references: [id], onDelete: Restrict)
+  employeeId  String
+  employee    Employee                @relation(fields: [employeeId], references: [id], onDelete: Restrict)
+  structureId String
+  structure   EmployeeSalaryStructure @relation(fields: [structureId], references: [id], onDelete: Restrict)
+  gross       Decimal                 @db.Decimal(18, 2)
+  allowances  Decimal                 @default(0) @db.Decimal(18, 2)
+  deductions  Decimal                 @default(0) @db.Decimal(18, 2)
+  net         Decimal                 @db.Decimal(18, 2)
+  note        String?
+
+  components SalarySheetLineComponent[]
+  payments   SalaryPayment[]
+
+  @@unique([sheetId, employeeId])
+  @@index([employeeId])
+  @@index([structureId])
+  @@map("salary_sheet_lines")
+}
+
+model SalarySheetLineComponent {
+  id             String              @id @default(cuid())
+  lineId         String
+  line           SalarySheetLine     @relation(fields: [lineId], references: [id], onDelete: Restrict)
+  name           String
+  type           SalaryComponentType
+  amount         Decimal             @db.Decimal(18, 2)
+  note           String?
+  recurring      Boolean
+  adjustsSheetId String? // S8: the earlier posted sheet a one-time adjustment corrects
+  adjustsSheet   SalarySheet?        @relation("SalaryAdjustmentOf", fields: [adjustsSheetId], references: [id], onDelete: Restrict)
+
+  @@index([lineId])
+  @@index([adjustsSheetId])
+  @@map("salary_sheet_line_components")
+}
+
+/// Dr 2410 (employee) / Cr money account; one sheet line of one month; never above its unpaid net (S6); never to
+/// the recorder's own employee record (S10b); never changed or deleted.
+model SalaryPayment {
+  id             String          @id @default(cuid())
+  paymentNo      String          @unique
+  date           DateTime        @db.Date
+  sheetLineId    String
+  sheetLine      SalarySheetLine @relation(fields: [sheetLineId], references: [id], onDelete: Restrict)
+  employeeId     String
+  employee       Employee        @relation(fields: [employeeId], references: [id], onDelete: Restrict)
+  moneyAccountId String
+  moneyAccount   MoneyAccount    @relation(fields: [moneyAccountId], references: [id], onDelete: Restrict)
+  amount         Decimal         @db.Decimal(18, 2)
+  reference      String?
+  note           String?
+  createdById    String // the recorder (P5)
+  createdAt      DateTime        @default(now())
+  journalEntryId String          @unique
+  journalEntry   JournalEntry    @relation("SalaryPaymentEntry", fields: [journalEntryId], references: [id], onDelete: Restrict)
+
+  reversal SalaryPaymentReversal?
+
+  @@index([sheetLineId])
+  @@index([employeeId, date])
+  @@map("salary_payments")
+}
+
+/// Whole-sheet reversal (S8, P1): only if no payment was ever recorded on the sheet (P3, C2).
+model SalarySheetReversal {
+  id             String        @id @default(cuid())
+  reversalNo     String        @unique
+  sheetId        String        @unique
+  sheet          SalarySheet   @relation(fields: [sheetId], references: [id], onDelete: Restrict)
+  reason         String
+  date           DateTime      @db.Date
+  approvalId     String?       @unique
+  createdById    String
+  createdAt      DateTime      @default(now())
+  journalEntryId String?       @unique
+  journalEntry   JournalEntry? @relation("SalarySheetReversalEntry", fields: [journalEntryId], references: [id], onDelete: Restrict)
+
+  @@map("salary_sheet_reversals")
+}
+
+/// Payment reversal (S9, S10): never by the recorder (P5, Q1) or the payee's login (Q3).
+model SalaryPaymentReversal {
+  id             String        @id @default(cuid())
+  reversalNo     String        @unique
+  paymentId      String        @unique
+  payment        SalaryPayment @relation(fields: [paymentId], references: [id], onDelete: Restrict)
+  reason         String
+  date           DateTime      @db.Date
+  approvalId     String?       @unique
+  createdById    String
+  createdAt      DateTime      @default(now())
+  journalEntryId String        @unique
+  journalEntry   JournalEntry  @relation("SalaryPaymentReversalEntry", fields: [journalEntryId], references: [id], onDelete: Restrict)
+
+  @@map("salary_payment_reversals")
 }

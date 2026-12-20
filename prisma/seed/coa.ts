@@ -29,6 +29,8 @@ export const COA: CoaSeed[] = [
   { code: "2200", name: "VAT Payable", type: "LIABILITY", parent: "2000", key: "VAT_OUTPUT", inactive: true },
   { code: "2300", name: "Commission Payable", type: "LIABILITY", parent: "2000", key: "COMMISSION_PAYABLE" },
   { code: "2400", name: "Salaries Payable", type: "LIABILITY", parent: "2000" },
+  // Phase 5 Step 6 (S1): salary documents only; 2400 above stays unchanged.
+  { code: "2410", name: "Salaries Payable (Payroll)", type: "LIABILITY", parent: "2000", key: "PAYROLL_PAYABLE" },
   { code: "2500", name: "Loans", type: "LIABILITY", parent: "2000" },
 
   { code: "3000", name: "Equity", type: "EQUITY", group: true },
@@ -51,7 +53,7 @@ export const COA: CoaSeed[] = [
   { code: "5300", name: "Damaged Stock Write-off", type: "EXPENSE", parent: "5000", key: "STOCK_DAMAGE" },
 
   { code: "6000", name: "Operating Expenses", type: "EXPENSE", group: true },
-  { code: "6100", name: "Salaries & Wages", type: "EXPENSE", parent: "6000" },
+  { code: "6100", name: "Salaries & Wages", type: "EXPENSE", parent: "6000", key: "SALARIES_EXPENSE" }, // system account from Phase 5 Step 6 (S1)
   { code: "6200", name: "Rent", type: "EXPENSE", parent: "6000" },
   { code: "6300", name: "Electricity & Utilities", type: "EXPENSE", parent: "6000" },
   { code: "6400", name: "Transportation", type: "EXPENSE", parent: "6000" },

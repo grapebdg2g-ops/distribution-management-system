@@ -211,7 +211,7 @@ describe("inactive SR/DSR (§18.3 point 3) and other refusals", () => {
     const w = await posted("writeOff", "90"); // Kamal holds nothing now
     await setCustomerRep(admin, rahim.id, { repId: null, reason: "Route closed" }, meta);
     const r = await prisma.salesRepresentative.findUniqueOrThrow({ where: { id: kamal.id }, include: { employee: true } });
-    const edit = (status: string) => updateRep(admin, kamal.id, { name: r.employee.name, type: r.type, mobile: r.employee.mobile, status }, meta);
+    const edit = (status: string) => updateRep(admin, kamal.id, { name: r.employee.name, type: r.type, mobile: r.employee.mobile, status, ...(status === "INACTIVE" ? { exitDate: "2026-12-15" } : {}) }, meta); // P2: an exit date (Phase 5 Step 6b)
     await edit("INACTIVE");
     expect(await fail(reverseAdjustment(third.auth, "writeOff", w.id, { reason: "Cash was found" }, meta))).toMatch(/inactive/);
     await edit("ACTIVE");

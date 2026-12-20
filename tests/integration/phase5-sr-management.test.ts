@@ -133,7 +133,7 @@ describe("rep hierarchy and deactivation (P5-Q2, M1)", () => {
     await expect(prisma.salesRepresentative.update({ where: { id: sr.id }, data: { status: "INACTIVE" } })).rejects.toThrow(/supervises active DSRs/);
 
     await setCustomerRep(admin, c.id, { repId: null, reason: "Customer moved" }, meta);
-    await repEdit(dsr.id, { status: "INACTIVE" });
+    await repEdit(dsr.id, { status: "INACTIVE", exitDate: TODAY }); // P2: an exit date (Phase 5 Step 6b)
     // An open SR Receivable balance (from journal lines) blocks it too.
     await withTx((tx) => postJournal(tx, { date: TODAY, source: "SR_COLLECTION", narration: "field cash", userId: admin.user.id,
       lines: [{ account: { key: "SR_RECEIVABLE" }, debit: "500.00", salesRepId: sr.id }, { account: { key: "AR" }, credit: "500.00", customerId: c.id }] }));
@@ -156,7 +156,7 @@ describe("customer assignment (P5-Q4, B5)", () => {
     expect(h.map((x) => [x.rep.id, x.startReason, x.endReason, !!x.endedAt])).toEqual([[b.id, "Kamal moved to Gazipur", null, false], [a.id, "New route", "Kamal moved to Gazipur", true]]);
     const walkIn = await prisma.customer.findFirstOrThrow({ where: { isWalkIn: true } });
     expect(await fail(setCustomerRep(admin, walkIn.id, { repId: a.id, reason: "x" }, meta))).toMatch(/Walk-in/);
-    const off = await rep("Off", "SR", "01911000009", { status: "INACTIVE" });
+    const off = await rep("Off", "SR", "01911000009", { status: "INACTIVE", exitDate: TODAY }); // P2
     expect(await fail(setCustomerRep(admin, c.id, { repId: off.id, reason: "x" }, meta))).toMatch(/active SR\/DSR/);
   });
 

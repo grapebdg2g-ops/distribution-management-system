@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { bdMobile, id, isoDate, moneyInput, optionalCode, optionalEmail, optionalId, optionalText, requiredText, statusField } from "./common";
+import { repExitDate } from "./staff";
 
 export const customerTypes = ["WHOLESALE", "RETAIL", "BOTH"] as const;
 export const priceTiers = ["WHOLESALE", "RETAIL"] as const;
@@ -47,6 +48,8 @@ export const repSchema = z.object({
   // Phase 5 (M1): managed area and, for a DSR, its supervising SR (P5-Q2). Omitted = unchanged on edit.
   areaId: optionalId,
   supervisorId: optionalId,
+  // Phase 5 Step 6b (P2): the employee's exit date, required when the rep is made inactive. Omitted = unchanged on edit.
+  exitDate: repExitDate,
 });
 
 /** Managed area (P5-Q3, B1). */

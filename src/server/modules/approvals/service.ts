@@ -28,6 +28,8 @@ export const APPROVAL_LABELS: Record<ApprovalType, string> = {
   SALARY_SHEET: "Salary sheet",
   SR_WRITE_OFF_REVERSAL: "SR/DSR shortage write-off reversal",
   COMMISSION_OFFSET_REVERSAL: "Commission offset reversal",
+  SALARY_SHEET_REVERSAL: "Salary sheet reversal",
+  SALARY_PAYMENT_REVERSAL: "Salary payment reversal",
 };
 
 /**
@@ -103,7 +105,10 @@ export function canDecide(auth: AuthContext, type: ApprovalType) {
   if (type === "PRICE_BELOW_COST" || type === "CREDIT_LIMIT_OVERRIDE") return can(auth, "sales", "APPROVE");
   // Phase 5 (B2, B3, C3, E1): mirrored by dms_may_decide() in migration 20261220000100.
   if (SR_ACCOUNTING_APPROVALS.includes(type)) return can(auth, "sr", "APPROVE") && can(auth, "accounting", "APPROVE");
-  if (type === "SALARY_SHEET") return can(auth, "salary", "APPROVE");
+  // Phase 5 Step 6 (docs/PHASE5_STEP6_PLAN.md §4.5.1): type level, mirrored by dms_may_decide() in migration
+  // 20261220000900. The payment-reversal record rules (P5, Q1, Q3) are enforced by the database from 6a and by the
+  // application's record-level check in 6d, before any such request can exist.
+  if (type === "SALARY_SHEET" || type === "SALARY_SHEET_REVERSAL" || type === "SALARY_PAYMENT_REVERSAL") return can(auth, "salary", "APPROVE");
   return true;
 }
 

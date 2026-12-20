@@ -59,7 +59,7 @@ export default async function RepPage({ params, searchParams }: { params: Promis
         actions={<div className="flex gap-2">
           {!scope && <Link href="/sr" className="inline-flex h-10 items-center rounded-lg border border-zinc-300 bg-white px-4 text-sm font-medium text-zinc-700 hover:bg-zinc-50">All SR / DSRs</Link>}
           {canEdit && <LinkUserDialog repId={r.id} repName={r.name} current={r.user ? { id: r.user.id, username: r.user.username } : null} />}
-          {canEdit && <RepDialog rep={{ id: r.id, code: r.code, name: r.name, type: r.type, mobile: r.mobile, status: r.status, areaId: r.areaId ?? "", supervisorId: r.supervisorId ?? "" }} />}
+          {canEdit && <RepDialog rep={{ id: r.id, code: r.code, name: r.name, type: r.type, mobile: r.mobile, status: r.status, areaId: r.areaId ?? "", supervisorId: r.supervisorId ?? "", exitDate: r.exitDate ?? "" }} />}
         </div>} />
       <div className="mb-4 grid gap-4 sm:grid-cols-4">
         <Card><CardBody><p className="text-xs uppercase text-zinc-500">Area</p><p className="mt-1 text-lg font-semibold text-zinc-900">{r.areaName ?? "—"}</p>{r.areaActive === false && <p className="text-xs text-amber-700">area inactive</p>}</CardBody></Card>

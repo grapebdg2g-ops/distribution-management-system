@@ -1,18 +1,22 @@
 import "server-only";
 import { PrismaPg } from "@prisma/adapter-pg";
 import { PrismaClient, Prisma } from "@/generated/prisma/client";
+import { LEGACY_OMIT } from "@/lib/legacy-omit";
 
-export type Tx = Prisma.TransactionClient;
-export type Db = PrismaClient | Tx;
+// S13: every query omits the legacy employee `nid` and `salary` columns (src/lib/legacy-omit.ts).
 
 function create(url: string) {
-  return new PrismaClient({ adapter: new PrismaPg({ connectionString: url }) });
+  return new PrismaClient({ adapter: new PrismaPg({ connectionString: url }), omit: LEGACY_OMIT });
 }
 
-const g = globalThis as unknown as { __dmsPrisma?: PrismaClient };
+type DmsPrismaClient = ReturnType<typeof create>;
+export type Tx = Omit<DmsPrismaClient, "$connect" | "$disconnect" | "$on" | "$transaction" | "$extends">;
+export type Db = DmsPrismaClient | Tx;
+
+const g = globalThis as unknown as { __dmsPrisma?: DmsPrismaClient };
 
 /** Singleton (survives Next.js dev hot reloads). */
-export const prisma: PrismaClient = g.__dmsPrisma ?? create(process.env.DATABASE_URL ?? "");
+export const prisma: DmsPrismaClient = g.__dmsPrisma ?? create(process.env.DATABASE_URL ?? "");
 if (process.env.NODE_ENV !== "production") g.__dmsPrisma = prisma;
 
 export { Prisma };

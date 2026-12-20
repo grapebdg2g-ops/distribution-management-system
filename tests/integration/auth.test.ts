@@ -105,7 +105,7 @@ describe("role-based permissions from the seeded matrix", () => {
     await runSeed(prisma, { adminUsername: "superadmin", adminPassword: ADMIN_PASSWORD, adminFullName: "x", companyName: "x", fyStartISO: "2026-07-01" });
     expect(await prisma.rolePermission.count({ where: { roleId: role.id } })).toBe(0);
     expect(await prisma.user.count()).toBe(1);
-    expect(await prisma.chartOfAccount.count()).toBe(47); // 46 + Phase 5 SR/DSR Cash Shortage Write-off (B7)
+    expect(await prisma.chartOfAccount.count()).toBe(48); // 46 + Phase 5 SR/DSR Cash Shortage Write-off (B7) + Step 6 2410 Salaries Payable (Payroll)
     expect(await prisma.company.count()).toBe(1);
   });
 });

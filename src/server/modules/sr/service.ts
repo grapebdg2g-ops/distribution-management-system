@@ -9,6 +9,10 @@ import { repSchema, repUserSchema } from "@/lib/validation/customers";
 import { SUPER_ADMIN } from "@/lib/permissions";
 import type { RepScope } from "./scope";
 import { nextCode } from "../catalog/service";
+import { dbDateToISO, isoToDbDate } from "@/lib/dates";
+
+/** P2 (docs/PHASE5_STEP6_PLAN.md §4.1, §15.2 item 8): the same message as the employee page; the database refuses the same. */
+const EXIT_DATE_REQUIRED = "Set the exit date before making this employee inactive.";
 
 type Meta = { ip?: string | null; requestId?: string | null };
 const ci = "insensitive" as const;
@@ -25,7 +29,7 @@ function fieldError(field: string, message: string) {
 }
 
 const REP_INCLUDE = {
-  employee: { select: { name: true, mobile: true, user: { select: { id: true, username: true, fullName: true, status: true } } } },
+  employee: { select: { name: true, mobile: true, exitDate: true, user: { select: { id: true, username: true, fullName: true, status: true } } } },
   areaRef: { select: { id: true, name: true, status: true } },
   supervisor: { select: { id: true, code: true, employee: { select: { name: true } } } },
   _count: { select: { assignments: { where: { endedAt: null } }, team: { where: { status: "ACTIVE" as const } } } },
@@ -34,6 +38,7 @@ type RepRow = Prisma.SalesRepresentativeGetPayload<{ include: typeof REP_INCLUDE
 
 const view = (r: RepRow) => ({
   id: r.id, code: r.code, type: r.type, status: r.status, createdAt: r.createdAt, name: r.employee.name, mobile: r.employee.mobile ?? "",
+  exitDate: r.employee.exitDate ? dbDateToISO(r.employee.exitDate) : null, // P2 (Phase 5 Step 6b)
   areaId: r.areaId, areaName: r.areaRef?.name ?? null, areaActive: r.areaRef ? r.areaRef.status === "ACTIVE" : null,
   supervisorId: r.supervisorId, supervisorName: r.supervisor ? `${r.supervisor.employee.name} (${r.supervisor.code})` : null,
   user: r.employee.user ? { id: r.employee.user.id, username: r.employee.user.username, fullName: r.employee.user.fullName, status: r.employee.user.status } : null,
@@ -115,11 +120,15 @@ export async function createRep(actor: AuthContext, raw: unknown, meta: Meta) {
   return withTx(async (tx) => {
     await assertMobileFree(tx, v.mobile);
     await checkProfile(tx, { type: v.type, areaId: v.areaId, supervisorId: v.supervisorId });
-    const empCode = await nextCode(tx, "employee_code_seq", "EMP", async (c) => !!(await tx.employee.findUnique({ where: { code: c } })));
+    if (v.status === "INACTIVE" && !v.exitDate) throw fieldError("exitDate", EXIT_DATE_REQUIRED);
+    const empCode = await nextCode(tx, "employee_code_seq", "EMP", async (c) => !!(await tx.employee.findUnique({ where: { code: c }, select: { id: true } })));
     const code = await nextCode(tx, "rep_code_seq", v.type, async (c) => !!(await tx.salesRepresentative.findUnique({ where: { code: c } })));
-    const employee = await tx.employee.create({ data: { code: empCode, name: v.name, mobile: v.mobile, designation: DESIGNATION[v.type], status: v.status } });
+    const employee = await tx.employee.create({
+      data: { code: empCode, name: v.name, mobile: v.mobile, designation: DESIGNATION[v.type], status: v.status, exitDate: v.exitDate ? isoToDbDate(v.exitDate) : null, createdById: actor.user.id, updatedById: actor.user.id },
+      select: { id: true },
+    });
     const rep = await tx.salesRepresentative.create({ data: { code, type: v.type, employeeId: employee.id, status: v.status, areaId: v.areaId, supervisorId: v.supervisorId } });
-    const after = { id: rep.id, code, type: v.type, name: v.name, mobile: v.mobile, status: v.status, areaId: v.areaId, supervisorId: v.supervisorId };
+    const after = { id: rep.id, code, type: v.type, name: v.name, mobile: v.mobile, status: v.status, areaId: v.areaId, supervisorId: v.supervisorId, ...(v.exitDate ? { exitDate: v.exitDate } : {}) };
     await audit(tx, { userId: actor.user.id, action: "CREATE", entity: "SalesRepresentative", entityId: rep.id, after, ...meta });
     return after;
   });
@@ -131,7 +140,8 @@ export async function updateRep(actor: AuthContext, id: string, raw: unknown, me
   const given = (raw ?? {}) as Record<string, unknown>;
   return withTx(async (tx) => {
     await tx.$queryRaw`SELECT "id" FROM "sales_representatives" WHERE "id" = ${id} FOR UPDATE`;
-    const rep = await tx.salesRepresentative.findUnique({ where: { id }, include: { employee: true } });
+    // S13: only the employee fields used here (never the legacy `nid` / `salary` columns).
+    const rep = await tx.salesRepresentative.findUnique({ where: { id }, include: { employee: { select: { name: true, mobile: true, status: true, joinDate: true, exitDate: true } } } });
     if (!rep) throw notFound("SR/DSR");
     // A client that does not send the Phase 5 fields keeps them as they are.
     const areaId = "areaId" in given ? v.areaId : rep.areaId;
@@ -142,10 +152,25 @@ export async function updateRep(actor: AuthContext, id: string, raw: unknown, me
       throw fieldError("type", "This SR supervises DSRs and cannot become a DSR");
     }
     if (rep.status === "ACTIVE" && v.status === "INACTIVE") await assertMayDeactivate(tx, id);
+    // P2 (Phase 5 Step 6b): the employee's exit date is given here, or already on the employee record.
+    const exitGiven = "exitDate" in given;
+    const exitDate = exitGiven ? v.exitDate : rep.employee.exitDate ? dbDateToISO(rep.employee.exitDate) : null;
+    // The employee's own status decides (it is the row the database guard checks), as does the rep's.
+    if (v.status === "INACTIVE" && !exitDate && (rep.status === "ACTIVE" || rep.employee.status === "ACTIVE" || rep.employee.exitDate)) {
+      throw fieldError("exitDate", EXIT_DATE_REQUIRED);
+    }
+    // The exit date is never before the join date (database check employees_exit_after_join).
+    if (exitGiven && exitDate && rep.employee.joinDate && exitDate < dbDateToISO(rep.employee.joinDate)) {
+      throw fieldError("exitDate", "The exit date cannot be before the join date");
+    }
     const before = { code: rep.code, type: rep.type, name: rep.employee.name, mobile: rep.employee.mobile, status: rep.status, areaId: rep.areaId, supervisorId: rep.supervisorId };
-    await tx.employee.update({ where: { id: rep.employeeId }, data: { name: v.name, mobile: v.mobile, designation: DESIGNATION[v.type], status: v.status } });
+    await tx.employee.update({
+      where: { id: rep.employeeId },
+      data: { name: v.name, mobile: v.mobile, designation: DESIGNATION[v.type], status: v.status, ...(exitGiven ? { exitDate: exitDate ? isoToDbDate(exitDate) : null } : {}), updatedById: actor.user.id },
+      select: { id: true },
+    });
     await tx.salesRepresentative.update({ where: { id }, data: { type: v.type, status: v.status, areaId, supervisorId } });
-    const after = { code: rep.code, type: v.type, name: v.name, mobile: v.mobile, status: v.status, areaId, supervisorId };
+    const after = { code: rep.code, type: v.type, name: v.name, mobile: v.mobile, status: v.status, areaId, supervisorId, ...(exitGiven ? { exitDate } : {}) };
     const action = before.status !== v.status ? (v.status === "ACTIVE" ? "ACTIVATE" : "DEACTIVATE") : "UPDATE";
     await audit(tx, { userId: actor.user.id, action, entity: "SalesRepresentative", entityId: id, before, after, ...meta });
     return { id, ...after };
@@ -160,7 +185,7 @@ export async function updateRep(actor: AuthContext, id: string, raw: unknown, me
 export async function setRepUser(actor: AuthContext, id: string, raw: unknown, meta: Meta) {
   const v = parseInput(repUserSchema, raw);
   return withTx(async (tx) => {
-    const rep = await tx.salesRepresentative.findUnique({ where: { id }, include: { employee: { include: { user: true } } } });
+    const rep = await tx.salesRepresentative.findUnique({ where: { id }, include: { employee: { select: { user: { select: { id: true } } } } } });
     if (!rep) throw notFound("SR/DSR");
     const current = rep.employee.user;
     if (current?.id === v.userId) return { id, userId: v.userId };

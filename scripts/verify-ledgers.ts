@@ -579,6 +579,207 @@ export const CHECKS: Check[] = [
               OR (n.kind = 'constraint' AND NOT EXISTS (SELECT 1 FROM pg_constraint c WHERE c.conrelid = '"sales_targets"'::regclass AND c.conname = n.name AND c.convalidated))`,
     describe: (r) => `${r.kind} ${r.name} is missing or disabled on sales_targets`,
   },
+  // ---- Phase 5 Step 6: staff and salary (docs/PHASE5_STEP6_PLAN.md §12). Problems name documents and employee
+  // codes only: never a salary amount, and never a legacy NID / salary value (S11, S13, C6). ----
+  {
+    name: "Salary journal lines and every Salaries Payable (Payroll, 2410) line name the employee; 2410 is posted only by salary documents",
+    sql: `SELECT e."entryNo", c."code",
+                 CASE WHEN l."employeeId" IS NULL THEN 'a line without its employee' ELSE '2410 posted by a non-salary entry' END problem
+            FROM "journal_entry_lines" l JOIN "journal_entries" e ON e."id" = l."journalEntryId" JOIN "chart_of_accounts" c ON c."id" = l."accountId"
+           WHERE (dms_is_salary_entry(e."id") AND l."employeeId" IS NULL)
+              OR (c."systemKey" = 'PAYROLL_PAYABLE' AND (l."employeeId" IS NULL OR NOT dms_is_salary_entry(e."id")))`,
+    describe: (r) => `${r.entryNo} (account ${r.code}): ${r.problem}`,
+  },
+  {
+    name: "Salaries Payable (Payroll) per employee equals posted salary − payments + payment reversals, and is never negative",
+    sql: `WITH exp AS (
+            SELECT l."employeeId" emp, SUM(l."net") amt FROM "salary_sheet_lines" l JOIN "salary_sheets" s ON s."id" = l."sheetId"
+             WHERE s."status" = 'POSTED' GROUP BY 1
+            UNION ALL
+            SELECT p."employeeId", -SUM(p."amount") FROM "salary_payments" p
+             WHERE NOT EXISTS (SELECT 1 FROM "salary_payment_reversals" r WHERE r."paymentId" = p."id") GROUP BY 1),
+          e AS (SELECT emp, SUM(amt) amt FROM exp GROUP BY 1),
+          g AS (SELECT l."employeeId" emp, SUM(l."credit" - l."debit") amt FROM "journal_entry_lines" l
+                  JOIN "chart_of_accounts" c ON c."id" = l."accountId" WHERE c."systemKey" = 'PAYROLL_PAYABLE' GROUP BY 1)
+          SELECT COALESCE(em."code", '(no employee)') code,
+                 CASE WHEN COALESCE(g.amt, 0) < 0 THEN 'the balance is negative' ELSE 'the balance differs from the salary documents' END problem
+            FROM e FULL JOIN g ON g.emp = e.emp LEFT JOIN "employees" em ON em."id" = COALESCE(e.emp, g.emp)
+           WHERE COALESCE(e.amt, 0) <> COALESCE(g.amt, 0) OR COALESCE(g.amt, 0) < 0`,
+    describe: (r) => `${r.code}: ${r.problem}`,
+  },
+  {
+    name: "Salary sheet lines follow net = gross + allowances − deductions and their components; posted sheets' journals equal their lines, dated the month's last day",
+    sql: `SELECT s."sheetNo", em."code", 'the line does not equal its components' problem
+            FROM "salary_sheet_lines" l JOIN "salary_sheets" s ON s."id" = l."sheetId" JOIN "employees" em ON em."id" = l."employeeId"
+           WHERE l."net" <> l."gross" + l."allowances" - l."deductions" OR l."net" < 0
+              OR l."allowances" <> COALESCE((SELECT SUM("amount") FROM "salary_sheet_line_components" WHERE "lineId" = l."id" AND "type" = 'ALLOWANCE'), 0)
+              OR l."deductions" <> COALESCE((SELECT SUM("amount") FROM "salary_sheet_line_components" WHERE "lineId" = l."id" AND "type" = 'DEDUCTION'), 0)
+          UNION ALL
+          SELECT s."sheetNo", NULL, 'the salary journal does not match the sheet (source, date, Dr 6100 / Cr 2410 per employee)'
+            FROM "salary_sheets" s JOIN "journal_entries" j ON j."id" = s."journalEntryId"
+           WHERE s."status" IN ('POSTED', 'REVERSED') AND (
+                 j."source" <> 'SALARY' OR j."sourceId" IS DISTINCT FROM s."id" OR j."date" <> s."periodEnd"
+              OR j."totalDebit" <> (SELECT COALESCE(SUM("net"), 0) FROM "salary_sheet_lines" WHERE "sheetId" = s."id")
+              OR EXISTS ((SELECT "employeeId", "net" FROM "salary_sheet_lines" WHERE "sheetId" = s."id" AND "net" > 0
+                          EXCEPT ALL
+                          SELECT jl."employeeId", jl."debit" FROM "journal_entry_lines" jl JOIN "chart_of_accounts" c ON c."id" = jl."accountId"
+                           WHERE jl."journalEntryId" = j."id" AND c."systemKey" = 'SALARIES_EXPENSE')
+                         UNION ALL
+                         (SELECT jl."employeeId", jl."credit" FROM "journal_entry_lines" jl JOIN "chart_of_accounts" c ON c."id" = jl."accountId"
+                           WHERE jl."journalEntryId" = j."id" AND c."systemKey" = 'PAYROLL_PAYABLE'
+                          EXCEPT ALL
+                          SELECT "employeeId", "net" FROM "salary_sheet_lines" WHERE "sheetId" = s."id" AND "net" > 0))
+              OR (SELECT COUNT(*) FROM "journal_entry_lines" WHERE "journalEntryId" = j."id")
+                 <> 2 * (SELECT COUNT(*) FROM "salary_sheet_lines" WHERE "sheetId" = s."id" AND "net" > 0))`,
+    describe: (r) => `${r.sheetNo}${r.code ? ` (${r.code})` : ""}: ${r.problem}`,
+  },
+  {
+    // P4, P7, S7, S10b.
+    name: "Every posted salary sheet was approved, from the next month's 1st, by a second person holding salary:APPROVE who neither made the sheet nor is on it",
+    sql: `SELECT s."sheetNo",
+                 CASE WHEN a."id" IS NULL OR a."status" <> 'APPROVED' OR a."type" <> 'SALARY_SHEET' OR a."entityId" <> s."id" THEN 'no approved salary sheet request of its own'
+                      WHEN a."decidedById" IS DISTINCT FROM s."approvedById" OR a."decidedById" = a."requestedById" THEN 'not decided by a second person'
+                      WHEN s."approvedById" IN (s."createdById", s."calculatedById", s."submittedById")
+                        OR EXISTS (SELECT 1 FROM "salary_sheet_editors" x WHERE x."sheetId" = s."id" AND x."userId" = s."approvedById") THEN 'approved by a maker (S7)'
+                      WHEN EXISTS (SELECT 1 FROM "salary_sheet_lines" l WHERE l."sheetId" = s."id" AND l."employeeId" = dms_employee_of_user(s."approvedById")) THEN 'approved by a user on the sheet (S10b)'
+                      WHEN (s."approvedAt" AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Dhaka')::date <= s."periodEnd" THEN 'approved before the month ended (P7)'
+                      ELSE 'the journal names another approval' END problem
+            FROM "salary_sheets" s LEFT JOIN "approval_requests" a ON a."id" = s."approvalId"
+            LEFT JOIN "journal_entries" j ON j."id" = s."journalEntryId"
+           WHERE s."status" IN ('POSTED', 'REVERSED') AND (
+                 a."id" IS NULL OR a."status" <> 'APPROVED' OR a."type" <> 'SALARY_SHEET' OR a."entityId" <> s."id"
+              OR a."decidedById" IS DISTINCT FROM s."approvedById" OR a."decidedById" = a."requestedById"
+              OR s."approvedById" IN (s."createdById", s."calculatedById", s."submittedById")
+              OR EXISTS (SELECT 1 FROM "salary_sheet_editors" x WHERE x."sheetId" = s."id" AND x."userId" = s."approvedById")
+              OR EXISTS (SELECT 1 FROM "salary_sheet_lines" l WHERE l."sheetId" = s."id" AND l."employeeId" = dms_employee_of_user(s."approvedById"))
+              OR (s."approvedAt" AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Dhaka')::date <= s."periodEnd"
+              OR j."approvalRequestId" IS DISTINCT FROM s."approvalId")
+          UNION ALL
+          SELECT a."id", 'an approved salary sheet request whose sheet is not posted (P4)'
+            FROM "approval_requests" a
+           WHERE a."type" = 'SALARY_SHEET' AND a."status" = 'APPROVED'
+             AND NOT EXISTS (SELECT 1 FROM "salary_sheets" s WHERE s."approvalId" = a."id" AND s."status" IN ('POSTED', 'REVERSED'))`,
+    describe: (r) => `${r.sheetNo}: ${r.problem}`,
+  },
+  {
+    name: "Salary payments: one matching journal each, on a posted sheet line, dated on or after the month's end, never above the line's net, never recorded by the payee's own login",
+    sql: `SELECT p."paymentNo",
+                 CASE WHEN s."status" <> 'POSTED' THEN 'the sheet is not posted'
+                      WHEN p."employeeId" <> l."employeeId" THEN 'paid to another employee than the line''s'
+                      WHEN p."date" < s."periodEnd" THEN 'dated before the salary month''s last day'
+                      WHEN dms_employee_of_user(p."createdById") = p."employeeId" THEN 'recorded by the payee''s own login (S10b)'
+                      WHEN dms_salary_line_paid(l."id") > l."net" THEN 'the line is paid above its net (S6)'
+                      ELSE 'the journal does not match the payment (Dr 2410 / Cr money account, employee on both lines)' END problem
+            FROM "salary_payments" p JOIN "salary_sheet_lines" l ON l."id" = p."sheetLineId" JOIN "salary_sheets" s ON s."id" = l."sheetId"
+            JOIN "accounts" m ON m."id" = p."moneyAccountId" JOIN "journal_entries" j ON j."id" = p."journalEntryId"
+           WHERE s."status" <> 'POSTED' OR p."employeeId" <> l."employeeId" OR p."date" < s."periodEnd"
+              OR dms_employee_of_user(p."createdById") = p."employeeId" OR dms_salary_line_paid(l."id") > l."net"
+              OR j."source" <> 'SALARY_PAYMENT' OR j."sourceId" IS DISTINCT FROM p."id" OR j."date" <> p."date" OR j."totalDebit" <> p."amount"
+              OR (SELECT COUNT(*) FROM "journal_entry_lines" WHERE "journalEntryId" = j."id") <> 2
+              OR NOT EXISTS (SELECT 1 FROM "journal_entry_lines" jl JOIN "chart_of_accounts" c ON c."id" = jl."accountId"
+                              WHERE jl."journalEntryId" = j."id" AND c."systemKey" = 'PAYROLL_PAYABLE' AND jl."debit" = p."amount" AND jl."employeeId" = p."employeeId")
+              OR NOT EXISTS (SELECT 1 FROM "journal_entry_lines" jl
+                              WHERE jl."journalEntryId" = j."id" AND jl."accountId" = m."coaId" AND jl."credit" = p."amount" AND jl."employeeId" = p."employeeId")`,
+    describe: (r) => `${r.paymentNo}: ${r.problem}`,
+  },
+  {
+    // S9, S10, P5, Q1, Q3.
+    name: "Salary payment reversals: mirror journal; above the limit approved by a second person; never by the recorder or the payee's login",
+    sql: `WITH r AS (
+            SELECT r.*, p."createdById" recorder, p."employeeId" payee, p."amount", p."journalEntryId" pje, a."decidedById" decider,
+                   COALESCE((SELECT CASE WHEN (a."before"->'posting.journalApprovalThreshold') #>> '{}' ~ '^\\d+(\\.\\d{1,2})?$'
+                                         THEN ((a."before"->'posting.journalApprovalThreshold') #>> '{}')::numeric ELSE 50000 END
+                               FROM "audit_logs" a
+                              WHERE a."action" = 'UPDATE_SETTINGS' AND a."entity" = 'SystemSetting'
+                                AND a."after" ? 'posting.journalApprovalThreshold' AND a."createdAt" > r."createdAt"
+                              ORDER BY a."createdAt" LIMIT 1), dms_approval_threshold()) lim
+              FROM "salary_payment_reversals" r JOIN "salary_payments" p ON p."id" = r."paymentId"
+              LEFT JOIN "approval_requests" a ON a."id" = r."approvalId")
+          SELECT r."reversalNo",
+                 CASE WHEN NOT EXISTS (SELECT 1 FROM "journal_entries" j WHERE j."id" = r."journalEntryId" AND j."source" = 'REVERSAL' AND j."reversalOfId" = r.pje)
+                        THEN 'not the mirror reversal of the payment''s journal'
+                      WHEN r."createdById" = r.recorder OR r.decider = r.recorder THEN 'reversed or approved by the payment''s recorder (P5, Q1)'
+                      WHEN dms_employee_of_user(r."createdById") = r.payee OR dms_employee_of_user(r.decider) = r.payee THEN 'reversed or approved by the payee''s login (Q3)'
+                      WHEN r."approvalId" IS NULL THEN 'above the limit without an approval request'
+                      ELSE 'its approval is not an approved SALARY_PAYMENT_REVERSAL request for this payment decided by a second person' END problem
+            FROM r
+           WHERE NOT EXISTS (SELECT 1 FROM "journal_entries" j WHERE j."id" = r."journalEntryId" AND j."source" = 'REVERSAL' AND j."reversalOfId" = r.pje)
+              OR r."createdById" = r.recorder OR r.decider = r.recorder
+              OR dms_employee_of_user(r."createdById") = r.payee OR dms_employee_of_user(r.decider) = r.payee
+              OR (r."approvalId" IS NULL AND r."amount" > r.lim)
+              OR (r."approvalId" IS NOT NULL AND NOT dms_approval_ok(r."approvalId", 'SALARY_PAYMENT_REVERSAL', ARRAY[r."paymentId"], false))`,
+    describe: (r) => `${r.reversalNo}: ${r.problem}`,
+  },
+  {
+    // S8, P1, P3, O1.
+    name: "Salary sheet reversals: mirror journal, sheet reversed, never after a payment; above the limit approved by a second person; direct ones not by the sheet's approver",
+    sql: `WITH r AS (
+            SELECT r.*, s."status"::text st, s."approvedById" poster, s."journalEntryId" sje, j."totalDebit" total,
+                   COALESCE((SELECT CASE WHEN (a."before"->'posting.journalApprovalThreshold') #>> '{}' ~ '^\\d+(\\.\\d{1,2})?$'
+                                         THEN ((a."before"->'posting.journalApprovalThreshold') #>> '{}')::numeric ELSE 50000 END
+                               FROM "audit_logs" a
+                              WHERE a."action" = 'UPDATE_SETTINGS' AND a."entity" = 'SystemSetting'
+                                AND a."after" ? 'posting.journalApprovalThreshold' AND a."createdAt" > r."createdAt"
+                              ORDER BY a."createdAt" LIMIT 1), dms_approval_threshold()) lim
+              FROM "salary_sheet_reversals" r JOIN "salary_sheets" s ON s."id" = r."sheetId" JOIN "journal_entries" j ON j."id" = s."journalEntryId")
+          SELECT r."reversalNo",
+                 CASE WHEN r.st <> 'REVERSED' THEN 'the sheet is not marked reversed'
+                      WHEN NOT EXISTS (SELECT 1 FROM "journal_entries" j WHERE j."id" = r."journalEntryId" AND j."source" = 'REVERSAL' AND j."reversalOfId" = r.sje)
+                        THEN 'not the mirror reversal of the sheet''s journal'
+                      WHEN EXISTS (SELECT 1 FROM "salary_payments" p JOIN "salary_sheet_lines" l ON l."id" = p."sheetLineId" WHERE l."sheetId" = r."sheetId")
+                        THEN 'the sheet had a payment (P3)'
+                      WHEN r."approvalId" IS NULL AND r."createdById" = r.poster THEN 'reversed directly by the sheet''s approver'
+                      WHEN r."approvalId" IS NULL THEN 'above the limit without an approval request'
+                      ELSE 'its approval is not an approved SALARY_SHEET_REVERSAL request for this sheet decided by a second person' END problem
+            FROM r
+           WHERE r.st <> 'REVERSED'
+              OR NOT EXISTS (SELECT 1 FROM "journal_entries" j WHERE j."id" = r."journalEntryId" AND j."source" = 'REVERSAL' AND j."reversalOfId" = r.sje)
+              OR EXISTS (SELECT 1 FROM "salary_payments" p JOIN "salary_sheet_lines" l ON l."id" = p."sheetLineId" WHERE l."sheetId" = r."sheetId")
+              OR (r."approvalId" IS NULL AND (r.total > r.lim OR r."createdById" = r.poster))
+              OR (r."approvalId" IS NOT NULL AND NOT dms_approval_ok(r."approvalId", 'SALARY_SHEET_REVERSAL', ARRAY[r."sheetId"], false))
+          UNION ALL
+          SELECT s."sheetNo", 'reversed without a sheet reversal document' FROM "salary_sheets" s
+           WHERE s."status" = 'REVERSED' AND NOT EXISTS (SELECT 1 FROM "salary_sheet_reversals" r WHERE r."sheetId" = s."id")`,
+    describe: (r) => `${r.reversalNo}: ${r.problem}`,
+  },
+  {
+    // Q2 (6a) and P2 (6b): an employee inactive without an exit date is only one recorded as such by migration
+    // 20261220001000 (a legacy row, kept as it was); none of them has a salary structure.
+    name: "Every inactive employee has an exit date unless recorded as legacy (P2), and none inactive without one has a salary structure (Q2)",
+    sql: `SELECT e."code", 'inactive without an exit date and not a recorded legacy row' AS problem
+            FROM "employees" e
+           WHERE e."status" = 'INACTIVE' AND e."exitDate" IS NULL
+             AND NOT EXISTS (SELECT 1 FROM "employee_p2_legacy_inactive" l WHERE l."employeeId" = e."id")
+          UNION ALL
+          SELECT e."code", 'a structure from ' || to_char(st."effectiveFrom", 'MM-YYYY') || ' while inactive without an exit date'
+            FROM "employee_salary_structures" st JOIN "employees" e ON e."id" = st."employeeId"
+           WHERE e."status" = 'INACTIVE' AND e."exitDate" IS NULL`,
+    describe: (r) => `${r.code}: ${r.problem}`,
+  },
+  {
+    name: "Staff and salary are protected by the database: guards, commit checks and no-truncate in place; 6100 and 2410 are the salary system accounts",
+    sql: `WITH need(tbl, name) AS (VALUES
+              ('employees', 'employees_guard'), ('employees', 'dms_no_truncate'),
+              ('employee_p2_legacy_inactive', 'employee_p2_legacy_inactive_guard'), ('employee_p2_legacy_inactive', 'dms_no_truncate'),
+              ('employee_salary_structures', 'employee_salary_structures_guard'), ('employee_salary_structures', 'dms_no_truncate'),
+              ('employee_salary_structure_components', 'employee_salary_structure_components_guard'), ('employee_salary_structure_components', 'dms_no_truncate'),
+              ('salary_sheets', 'salary_sheets_guard'), ('salary_sheets', 'salary_sheets_check'), ('salary_sheets', 'dms_no_truncate'),
+              ('salary_sheet_editors', 'salary_sheet_editors_guard'), ('salary_sheet_editors', 'dms_no_truncate'),
+              ('salary_sheet_lines', 'salary_sheet_lines_guard'), ('salary_sheet_lines', 'salary_sheet_lines_sums'), ('salary_sheet_lines', 'dms_no_truncate'),
+              ('salary_sheet_line_components', 'salary_sheet_line_components_guard'), ('salary_sheet_line_components', 'salary_sheet_line_components_sums'),
+              ('salary_sheet_line_components', 'dms_no_truncate'),
+              ('salary_payments', 'salary_payments_guard'), ('salary_payments', 'salary_payments_journal'), ('salary_payments', 'dms_no_truncate'),
+              ('salary_sheet_reversals', 'salary_sheet_reversals_guard'), ('salary_sheet_reversals', 'salary_sheet_reversals_check'), ('salary_sheet_reversals', 'dms_no_truncate'),
+              ('salary_payment_reversals', 'salary_payment_reversals_guard'), ('salary_payment_reversals', 'dms_no_truncate'),
+              ('journal_entry_lines', 'jel_salary_lines'), ('journal_entries', 'jes_salary_document'), ('approval_requests', 'approval_requests_salary_sheet'))
+          SELECT 'trigger ' || n.name || ' on ' || n.tbl AS problem FROM need n
+           WHERE NOT EXISTS (SELECT 1 FROM pg_trigger g WHERE g.tgrelid = to_regclass('"' || n.tbl || '"') AND g.tgname = n.name AND g.tgenabled <> 'D')
+          UNION ALL
+          SELECT 'system account ' || k.key || ' (' || k.code || ')' FROM (VALUES ('SALARIES_EXPENSE', '6100', 'EXPENSE'), ('PAYROLL_PAYABLE', '2410', 'LIABILITY')) k(key, code, type)
+           WHERE NOT EXISTS (SELECT 1 FROM "chart_of_accounts" c WHERE c."systemKey" = k.key AND c."code" = k.code AND c."type"::text = k.type
+                               AND c."isSystem" AND NOT c."isGroup" AND c."isActive")`,
+    describe: (r) => `${r.problem} is missing or disabled`,
+  },
 ];
 
 export type CheckResult = { name: string; ok: boolean; problems: string[] };
