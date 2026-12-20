@@ -81,6 +81,14 @@ export function toAppError(err: unknown): AppError {
   // Phase 5 Step 6b (P2): the employee guard's exit-date rule (normally caught by the services first, e.g. a race).
   const exitDate = /DMS_EMPLOYEE_EXIT_DATE_REQUIRED: ([^\n"`]+)/.exec(msg);
   if (exitDate) return new AppError("BUSINESS_RULE", exitDate[1].trim().replace(/^./, (c) => c.toUpperCase()));
+  // Phase 5 Step 6c: the salary guards' rules (normally caught by the services first). Their texts name no amount or
+  // employee. A dedicated pattern that stops before Prisma's closing backtick; the shared pattern below is unchanged.
+  const salary = /DMS_(SALARY_(?:INVALID|STALE|MAKER|OWN_LINE|MONTH_OPEN|SHEET_PAID|STRUCTURE_LOCKED|STRUCTURE_EXIT_DATE_REQUIRED|OVERPAID|OWN_PAYMENT|RECORDER)): ([^\n"`]+)/.exec(msg);
+  if (salary) {
+    const text = salary[2].trim().replace(/^./, (c) => c.toUpperCase());
+    if (/^SALARY_(?:MAKER|OWN_LINE|OWN_PAYMENT|RECORDER)$/.test(salary[1])) return new AppError("FORBIDDEN", text, { code: salary[1] });
+    return new AppError("BUSINESS_RULE", text, { code: salary[1] });
+  }
   const targetImmutable = /DMS_TARGET_IMMUTABLE: ([^\n"]+)/.exec(msg);
   if (targetImmutable) return new AppError("CONFLICT", targetImmutable[1].trim().replace(/^./, (c) => c.toUpperCase()));
   // Phase 3 sales rules (walk-in, below-cost, returns...) and Phase 4 accounting rules carry user-facing text:

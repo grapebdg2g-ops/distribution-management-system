@@ -12,6 +12,11 @@ import { formatDate, formatDateTime } from "@/lib/dates";
 import { EmployeeForm, type ProfileValues } from "../employee-form";
 import { DeactivateEmployee, ReactivateEmployee } from "./status-dialogs";
 import { LinkLoginDialog } from "./link-login";
+import { listStructures, structureEmployees } from "@/server/modules/salary/structures";
+import { employeeSalaryLines } from "@/server/modules/salary/sheets";
+import { formatBDT } from "@/lib/money";
+import { StructureDialog } from "../../salary/salary-actions";
+import { SheetStatusBadge } from "../../salary/tabs";
 
 export const metadata = { title: "Employee" };
 
@@ -27,7 +32,7 @@ function changed(before: unknown, after: unknown): string {
   return (before ? keys.join(", ") : "") + r;
 }
 
-/** Employee profile (staff:VIEW; edit with staff:EDIT). No NID and no salary data (S13, B2). */
+/** Employee profile (staff:VIEW; edit with staff:EDIT). No NID, and no legacy salary fields (S13, B2); the salary section (Step 6c) is rendered only for salary:VIEW holders. */
 export default async function EmployeePage({ params }: { params: Promise<{ id: string }> }) {
   const { auth, allowed } = await pageAccess("staff");
   if (!allowed) return <AccessDenied />;
@@ -35,6 +40,9 @@ export default async function EmployeePage({ params }: { params: Promise<{ id: s
   const e = await getEmployee(id).catch((err) => { if (err instanceof AppError && err.code === "NOT_FOUND") notFound(); throw err; });
   const history = await employeeHistory(id);
   const canEdit = can(auth, "staff", "EDIT");
+  // Phase 5 Step 6c: the salary section is rendered on the server only for salary:VIEW holders.
+  const salaryView = can(auth, "salary", "VIEW");
+  const salary = salaryView ? await Promise.all([listStructures({ employeeId: id }), employeeSalaryLines(id), can(auth, "salary", "CREATE") ? structureEmployees() : Promise.resolve(null)]) : null;
   const values: ProfileValues = {
     name: e.name, designation: e.designation ?? "", department: e.department ?? "", mobile: e.mobile ?? "", email: e.email ?? "",
     address: e.address ?? "", joinDate: e.joinDate ?? "", exitDate: e.exitDate ?? "", status: e.status,
@@ -67,6 +75,44 @@ export default async function EmployeePage({ params }: { params: Promise<{ id: s
               </dl>}
         </CardBody>
       </Card>
+      {salary && (
+        <Card className="mb-4">
+          <CardHeader title="Salary" action={salary[2] && (salary[2].find((x) => x.id === e.id)?.needsExitDate
+            ? <span className="text-xs text-amber-800">Enter the exit date on the profile first</span>
+            : <StructureDialog employees={salary[2].filter((x) => x.id === e.id)} employeeId={e.id} />)} />
+          <Table>
+            <THead><tr><Th>Structure from</Th><Th align="right">Gross</Th><Th>Recurring components</Th><Th>State</Th></tr></THead>
+            <TBody>
+              {salary[0].length === 0 && <EmptyRow colSpan={4}>No salary structure.</EmptyRow>}
+              {salary[0].map((r) => (
+                <tr key={r.id}>
+                  <Td className="text-xs">{r.month}</Td>
+                  <Td align="right">{formatBDT(r.gross)}</Td>
+                  <Td className="text-xs text-zinc-600">{r.components.length === 0 ? "—" : r.components.map((c) => <div key={c.id}>{c.type === "DEDUCTION" ? "−" : "+"} {c.name} {formatBDT(c.amount)}</div>)}</Td>
+                  <Td>{r.locked ? <Badge tone="gray">locked</Badge> : <Badge tone="green">open</Badge>}</Td>
+                </tr>
+              ))}
+            </TBody>
+          </Table>
+          <Table>
+            <THead><tr><Th>Sheet</Th><Th>Month</Th><Th align="right">Gross</Th><Th align="right">Allowances</Th><Th align="right">Deductions</Th><Th align="right">Net</Th><Th>Status</Th></tr></THead>
+            <TBody>
+              {salary[1].length === 0 && <EmptyRow colSpan={7}>Not on any salary sheet.</EmptyRow>}
+              {salary[1].map((l) => (
+                <tr key={l.id}>
+                  <Td><Link href={`/salary/${l.sheetId}`} className="font-mono text-xs text-brand-700 hover:underline">{l.sheetNo}</Link></Td>
+                  <Td className="text-xs">{l.monthLabel}</Td>
+                  <Td align="right">{formatBDT(l.gross)}</Td>
+                  <Td align="right">{formatBDT(l.allowances)}</Td>
+                  <Td align="right">{formatBDT(l.deductions)}</Td>
+                  <Td align="right" className="font-medium">{formatBDT(l.net)}</Td>
+                  <Td><SheetStatusBadge status={l.status} /></Td>
+                </tr>
+              ))}
+            </TBody>
+          </Table>
+        </Card>
+      )}
       <Card>
         <CardHeader title="History" />
         <Table>

@@ -712,7 +712,7 @@ export const CHECKS: Check[] = [
   },
   {
     // S8, P1, P3, O1.
-    name: "Salary sheet reversals: mirror journal, sheet reversed, never after a payment; above the limit approved by a second person; direct ones not by the sheet's approver",
+    name: "Salary sheet reversals: mirror journal, sheet reversed, never after a payment; above the limit approved by a second person; direct ones not by the sheet's approver; never reversed or approved by a user on the sheet (OD-1)",
     sql: `WITH r AS (
             SELECT r.*, s."status"::text st, s."approvedById" poster, s."journalEntryId" sje, j."totalDebit" total,
                    COALESCE((SELECT CASE WHEN (a."before"->'posting.journalApprovalThreshold') #>> '{}' ~ '^\\d+(\\.\\d{1,2})?$'
@@ -728,6 +728,9 @@ export const CHECKS: Check[] = [
                         THEN 'not the mirror reversal of the sheet''s journal'
                       WHEN EXISTS (SELECT 1 FROM "salary_payments" p JOIN "salary_sheet_lines" l ON l."id" = p."sheetLineId" WHERE l."sheetId" = r."sheetId")
                         THEN 'the sheet had a payment (P3)'
+                      WHEN dms_salary_user_on_sheet(r."createdById", r."sheetId") THEN 'reversed by a user on the sheet (S10b, OD-1)'
+                      WHEN r."approvalId" IS NOT NULL AND EXISTS (SELECT 1 FROM "approval_requests" a WHERE a."id" = r."approvalId" AND dms_salary_user_on_sheet(a."decidedById", r."sheetId"))
+                        THEN 'its reversal was approved by a user on the sheet (S10b, OD-1)'
                       WHEN r."approvalId" IS NULL AND r."createdById" = r.poster THEN 'reversed directly by the sheet''s approver'
                       WHEN r."approvalId" IS NULL THEN 'above the limit without an approval request'
                       ELSE 'its approval is not an approved SALARY_SHEET_REVERSAL request for this sheet decided by a second person' END problem
@@ -735,6 +738,8 @@ export const CHECKS: Check[] = [
            WHERE r.st <> 'REVERSED'
               OR NOT EXISTS (SELECT 1 FROM "journal_entries" j WHERE j."id" = r."journalEntryId" AND j."source" = 'REVERSAL' AND j."reversalOfId" = r.sje)
               OR EXISTS (SELECT 1 FROM "salary_payments" p JOIN "salary_sheet_lines" l ON l."id" = p."sheetLineId" WHERE l."sheetId" = r."sheetId")
+              OR dms_salary_user_on_sheet(r."createdById", r."sheetId")
+              OR (r."approvalId" IS NOT NULL AND EXISTS (SELECT 1 FROM "approval_requests" a WHERE a."id" = r."approvalId" AND dms_salary_user_on_sheet(a."decidedById", r."sheetId")))
               OR (r."approvalId" IS NULL AND (r.total > r.lim OR r."createdById" = r.poster))
               OR (r."approvalId" IS NOT NULL AND NOT dms_approval_ok(r."approvalId", 'SALARY_SHEET_REVERSAL', ARRAY[r."sheetId"], false))
           UNION ALL
@@ -771,7 +776,8 @@ export const CHECKS: Check[] = [
               ('salary_payments', 'salary_payments_guard'), ('salary_payments', 'salary_payments_journal'), ('salary_payments', 'dms_no_truncate'),
               ('salary_sheet_reversals', 'salary_sheet_reversals_guard'), ('salary_sheet_reversals', 'salary_sheet_reversals_check'), ('salary_sheet_reversals', 'dms_no_truncate'),
               ('salary_payment_reversals', 'salary_payment_reversals_guard'), ('salary_payment_reversals', 'dms_no_truncate'),
-              ('journal_entry_lines', 'jel_salary_lines'), ('journal_entries', 'jes_salary_document'), ('approval_requests', 'approval_requests_salary_sheet'))
+              ('journal_entry_lines', 'jel_salary_lines'), ('journal_entries', 'jes_salary_document'), ('approval_requests', 'approval_requests_salary_sheet'),
+              ('salary_sheet_reversals', 'salary_sheet_reversals_own_line'), ('approval_requests', 'approval_requests_salary_sheet_reversal_own_line'))
           SELECT 'trigger ' || n.name || ' on ' || n.tbl AS problem FROM need n
            WHERE NOT EXISTS (SELECT 1 FROM pg_trigger g WHERE g.tgrelid = to_regclass('"' || n.tbl || '"') AND g.tgname = n.name AND g.tgenabled <> 'D')
           UNION ALL

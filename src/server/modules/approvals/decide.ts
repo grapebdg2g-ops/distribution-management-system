@@ -13,6 +13,9 @@ import { decideFieldCollectionReversal, FIELD_COLLECTION_ENTITY } from "../sr/fi
 import { decideDepositReversal, DEPOSIT_ENTITY } from "../sr/deposits";
 import { ADJUSTMENT_ENTITIES, decideAdjustment as decideSrAdjustment, decideAdjustmentReversal } from "../sr/adjustments";
 import { COMMISSION_STATEMENT_ENTITY, decideStatement } from "../sr/commission";
+import { decideSalarySheet } from "../salary/sheets";
+import { decideSheetReversal } from "../salary/reversals";
+import { SALARY_SHEET_ENTITY, SALARY_SHEET_REVERSAL_ENTITY } from "../salary/shared";
 
 type Meta = { ip?: string | null; requestId?: string | null };
 
@@ -39,5 +42,8 @@ export async function decide(actor: AuthContext, id: string, decision: "APPROVED
   if ((r.type === "SR_SHORTAGE_WRITE_OFF" || r.type === "COMMISSION_OFFSET") && ADJUSTMENT_ENTITIES[r.entity]) return decideSrAdjustment(actor, id, decision, note, meta);
   // Phase 5 Step 4: a commission statement posts (or returns to draft) in the approval's transaction.
   if (r.type === "COMMISSION_STATEMENT" && r.entity === COMMISSION_STATEMENT_ENTITY) return decideStatement(actor, id, decision, note, meta);
+  // Phase 5 Step 6c: a salary sheet posts (or returns to draft), and a sheet reversal is applied, in the approval's transaction.
+  if (r.type === "SALARY_SHEET" && r.entity === SALARY_SHEET_ENTITY) return decideSalarySheet(actor, id, decision, note, meta);
+  if (r.type === "SALARY_SHEET_REVERSAL" && r.entity === SALARY_SHEET_REVERSAL_ENTITY) return decideSheetReversal(actor, id, decision, note, meta);
   return decideApproval(actor, id, decision, note ?? undefined, meta);
 }

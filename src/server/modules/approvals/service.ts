@@ -58,8 +58,18 @@ const ACCOUNTING_ENTITIES = new Set(ACCOUNTING_APPROVAL_ENTITIES);
 export const SR_APPROVAL_ENTITIES = ["FieldCollection", "SrDeposit", "SrWriteOff", "CommissionOffset", "CommissionStatement"];
 const SR_ENTITIES = new Set(SR_APPROVAL_ENTITIES);
 
+/**
+ * Phase 5 Step 6c (docs/PHASE5_STEP6C_PLAN.md §7; parent plan §7.4): salary requests are private. They are listed only
+ * on the salary approvals screen (salary:VIEW), never in the general approvals lists, and their notifications go only
+ * to users who may decide them (salary:APPROVE + approvals:APPROVE). Reasons and payloads carry no amounts or names.
+ */
+export const SALARY_APPROVAL_ENTITIES = ["SalarySheet", "SalarySheetReversal", "SalaryPayment"];
+const SALARY_ENTITIES = new Set(SALARY_APPROVAL_ENTITIES);
+export const SALARY_APPROVAL_TYPES: readonly ApprovalType[] = ["SALARY_SHEET", "SALARY_SHEET_REVERSAL", "SALARY_PAYMENT_REVERSAL"];
+
 /** The approvals screen that lists requests for this kind of document. */
 export function approvalsInbox(entity: string) {
+  if (SALARY_ENTITIES.has(entity)) return "/salary/approvals";
   if (entity === "Sale") return "/sales/approvals";
   if (ACCOUNTING_ENTITIES.has(entity)) return "/accounting/approvals";
   if (SR_ENTITIES.has(entity)) return "/sr/approvals";
@@ -84,6 +94,8 @@ export function approvalLink(entity: string, entityId: string) {
     case "SrWriteOff": return `/sr/write-offs`;
     case "CommissionStatement": return `/sr/commission/${entityId}`;
     case "CommissionOffset": return `/sr/offsets`;
+    case "SalarySheet": return `/salary/${entityId}`;
+    case "SalarySheetReversal": return `/salary/${entityId}`;
     default: return "/stock/approvals";
   }
 }
@@ -148,12 +160,9 @@ export async function requestApprovalIn(
       data: { type: req.type, entity: req.entity, entityId: req.entityId, reason: req.reason, payload: req.payload ?? Prisma.JsonNull, requestedById: actor.user.id },
     });
     await audit(tx, { userId: actor.user.id, action: "REQUEST_APPROVAL", entity: req.entity, entityId: req.entityId, after: { type: req.type, reason: req.reason }, ...meta });
-    await notifyPermitted(tx, "approvals", "APPROVE", {
-      type: "APPROVAL_PENDING",
-      title: `${APPROVAL_LABELS[req.type]} needs approval`,
-      body: req.reason,
-      link: approvalsInbox(req.entity),
-    });
+    const n = { type: "APPROVAL_PENDING", title: `${APPROVAL_LABELS[req.type]} needs approval`, body: req.reason, link: approvalsInbox(req.entity) };
+    if (SALARY_APPROVAL_TYPES.includes(req.type) || SALARY_ENTITIES.has(req.entity)) await notifySalaryApprovers(tx, n);
+    else await notifyPermitted(tx, "approvals", "APPROVE", n);
     return created;
   }
 }
@@ -166,9 +175,24 @@ export async function approvedRequest(db: Db, type: ApprovalType, entity: string
   return db.approvalRequest.findFirst({ where: { type, entity, entityId, status: "APPROVED" }, orderBy: { decidedAt: "desc" } });
 }
 
+/** Salary requests go only to active users who may decide them: salary:APPROVE and approvals:APPROVE (or Super Admin). */
+async function notifySalaryApprovers(db: Db, n: { type: string; title: string; body?: string; link?: string }) {
+  const has = (module: string, action: "APPROVE"): Prisma.UserWhereInput => ({ role: { permissions: { some: { permission: { module, action } } } } });
+  const users = await db.user.findMany({
+    where: { status: "ACTIVE", OR: [{ role: { code: "SUPER_ADMIN" } }, { AND: [has("salary", "APPROVE"), has("approvals", "APPROVE")] }] },
+    select: { id: true },
+  });
+  if (!users.length) return;
+  await db.notification.createMany({ data: users.map((u) => ({ userId: u.id, type: n.type, title: n.title, body: n.body ?? null, link: n.link ?? null })) });
+}
+
+/**
+ * Requests for an approvals screen. Without an entity filter (the general lists) salary requests are left out; the
+ * salary approvals screen asks for them by entity (§7.4).
+ */
 export async function listApprovals(q: ListQuery & { status?: string; type?: string; entity?: string; entities?: string[] }) {
   const where: Prisma.ApprovalRequestWhereInput = {
-    ...(q.entity ? { entity: q.entity } : q.entities ? { entity: { in: q.entities } } : {}),
+    ...(q.entity ? { entity: q.entity } : q.entities ? { entity: { in: q.entities } } : { entity: { notIn: SALARY_APPROVAL_ENTITIES } }),
     ...(q.status ? { status: q.status as never } : {}),
     ...(q.type ? { type: q.type as never } : {}),
     ...(q.search ? { reason: { contains: q.search, mode: "insensitive" as const } } : {}),
