@@ -777,7 +777,8 @@ export const CHECKS: Check[] = [
               ('salary_sheet_reversals', 'salary_sheet_reversals_guard'), ('salary_sheet_reversals', 'salary_sheet_reversals_check'), ('salary_sheet_reversals', 'dms_no_truncate'),
               ('salary_payment_reversals', 'salary_payment_reversals_guard'), ('salary_payment_reversals', 'dms_no_truncate'),
               ('journal_entry_lines', 'jel_salary_lines'), ('journal_entries', 'jes_salary_document'), ('approval_requests', 'approval_requests_salary_sheet'),
-              ('salary_sheet_reversals', 'salary_sheet_reversals_own_line'), ('approval_requests', 'approval_requests_salary_sheet_reversal_own_line'))
+              ('salary_sheet_reversals', 'salary_sheet_reversals_own_line'), ('salary_payments', 'salary_payments_a_sheet_lock'),
+              ('approval_requests', 'approval_requests_salary_sheet_reversal_own_line'))
           SELECT 'trigger ' || n.name || ' on ' || n.tbl AS problem FROM need n
            WHERE NOT EXISTS (SELECT 1 FROM pg_trigger g WHERE g.tgrelid = to_regclass('"' || n.tbl || '"') AND g.tgname = n.name AND g.tgenabled <> 'D')
           UNION ALL

@@ -586,6 +586,94 @@ describe("concurrency", () => {
     else expect([s.status, paid]).toEqual(["POSTED", 1]);
   });
 
+  it("database: a payment written past the application waits for an uncommitted sheet reversal and is then refused", async () => {
+    // Migration 20261221000100: the payment insert takes the sheet row FOR SHARE, so the database itself serializes
+    // it against a sheet reversal (sheet row FOR UPDATE). Both sides here bypass the services' locks.
+    await setThreshold("1000000");
+    const sheetId = await posted("2026-01");
+    const lineA = (await lineOf(sheetId, E.a)).id;
+    let release!: () => void;
+    const hold = new Promise<void>((r) => { release = r; });
+    let reversalDone!: () => void;
+    const reversalWritten = new Promise<void>((r) => { reversalDone = r; });
+    const reversal = withTx(async (tx) => {
+      const s = await tx.salarySheet.findUniqueOrThrow({ where: { id: sheetId } });
+      await tx.$queryRaw`SELECT "id" FROM "salary_sheets" WHERE "id" = ${sheetId} FOR UPDATE`;
+      const { reverseJournal } = await import("@/server/posting/journal");
+      const rev = await reverseJournal(tx, s.journalEntryId!, { date: dbDate(s.periodEnd), reason: "raw race", userId: adminC.user.id, approvalRequestId: null });
+      await tx.salarySheetReversal.create({ data: { reversalNo: `SSR-RAW-${Date.now()}`, sheetId, reason: "raw race", date: s.periodEnd, approvalId: null, createdById: adminC.user.id, journalEntryId: rev.id } });
+      await tx.salarySheet.update({ where: { id: sheetId }, data: { status: "REVERSED" } });
+      reversalDone();
+      await hold; // the reversal has checked "no payment" and is not yet committed
+    }, { timeout: 30_000 });
+    await reversalWritten;
+    let settled = false;
+    const payment = rawPayment(lineA, "100", accountant.user.id).finally(() => { settled = true; });
+    payment.catch(() => undefined);
+    // The payment's insert is waiting on the sheet row lock held by the reversal.
+    let waiting = 0;
+    for (let i = 0; i < 100 && waiting === 0; i++) {
+      await new Promise((r) => setTimeout(r, 50));
+      waiting = Number((await prisma.$queryRaw<{ n: bigint }[]>`
+        SELECT COUNT(*) AS n FROM pg_stat_activity
+         WHERE datname = current_database() AND wait_event_type = 'Lock' AND query ILIKE '%INSERT INTO "public"."salary_payments"%'`)[0].n);
+    }
+    expect(waiting).toBe(1);
+    expect(settled).toBe(false);
+    release();
+    await reversal;
+    const e = await err(payment);
+    expect(e.message).toMatch(/salary is paid only on a line of a posted salary sheet/);
+    expect((await prisma.salarySheet.findUniqueOrThrow({ where: { id: sheetId } })).status).toBe("REVERSED");
+    expect(await prisma.salaryPayment.count({ where: { sheetLineId: lineA } })).toBe(0);
+  });
+
+  it("database: a sheet reversal written past the application waits for an uncommitted payment and is then refused (P3)", async () => {
+    const sheetId = await posted("2026-02");
+    const lineA = (await lineOf(sheetId, E.a)).id;
+    let release!: () => void;
+    const hold = new Promise<void>((r) => { release = r; });
+    let paid!: () => void;
+    const paymentWritten = new Promise<void>((r) => { paid = r; });
+    const payment = withTx(async (tx) => {
+      const line = await tx.salarySheetLine.findUniqueOrThrow({ where: { id: lineA } });
+      const id = `sp-6d-race-${Date.now()}`;
+      const je = await postJournal(tx, {
+        date: TODAY, source: "SALARY_PAYMENT", sourceId: id, narration: "raw race", userId: accountant.user.id,
+        lines: [{ account: { key: "PAYROLL_PAYABLE" }, debit: "100", employeeId: line.employeeId }, { account: { id: cash.coaId }, credit: "100", employeeId: line.employeeId }],
+      });
+      await tx.salaryPayment.create({ data: { id, paymentNo: `SLP-RACE-${id.slice(-6)}`, date: d(TODAY), sheetLineId: lineA, employeeId: line.employeeId, moneyAccountId: cash.id, amount: "100", createdById: accountant.user.id, journalEntryId: je.id } });
+      paid();
+      await hold; // the payment holds the sheet row FOR SHARE and is not yet committed
+    }, { timeout: 30_000 });
+    await paymentWritten;
+    let settled = false;
+    const reversal = withTx(async (tx) => {
+      const s = await tx.salarySheet.findUniqueOrThrow({ where: { id: sheetId } });
+      await tx.$queryRaw`SELECT "id" FROM "salary_sheets" WHERE "id" = ${sheetId} FOR UPDATE`;
+      const { reverseJournal } = await import("@/server/posting/journal");
+      const rev = await reverseJournal(tx, s.journalEntryId!, { date: dbDate(s.periodEnd), reason: "raw race", userId: adminC.user.id, approvalRequestId: null });
+      await tx.salarySheetReversal.create({ data: { reversalNo: `SSR-RAW-${Date.now()}`, sheetId, reason: "raw race", date: s.periodEnd, approvalId: null, createdById: adminC.user.id, journalEntryId: rev.id } });
+      await tx.salarySheet.update({ where: { id: sheetId }, data: { status: "REVERSED" } });
+    }, { timeout: 30_000 }).finally(() => { settled = true; });
+    reversal.catch(() => undefined);
+    let waiting = 0;
+    for (let i = 0; i < 100 && waiting === 0; i++) {
+      await new Promise((r) => setTimeout(r, 50));
+      waiting = Number((await prisma.$queryRaw<{ n: bigint }[]>`
+        SELECT COUNT(*) AS n FROM pg_stat_activity
+         WHERE datname = current_database() AND wait_event_type = 'Lock' AND query ILIKE '%FROM "salary_sheets"%FOR UPDATE%'`)[0].n);
+    }
+    expect(waiting).toBe(1);
+    expect(settled).toBe(false);
+    release();
+    await payment;
+    const e = await err(reversal);
+    expect(e.message).toMatch(/DMS_SALARY_SHEET_PAID/);
+    expect((await prisma.salarySheet.findUniqueOrThrow({ where: { id: sheetId } })).status).toBe("POSTED");
+    expect(await prisma.salaryPayment.count({ where: { sheetLineId: lineA } })).toBe(1);
+  });
+
   it("two reversals of one payment: exactly one", async () => {
     const sheetId = (await prisma.salarySheet.findFirstOrThrow({ where: { month: d("2026-08-01") } })).id;
     const p = await pay(accountant, (await lineOf(sheetId, E.a)).id, "50");
