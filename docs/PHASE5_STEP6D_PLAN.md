@@ -2,7 +2,7 @@
 
 > **Status:** PLAN — written 21-12-2026. Owner decisions OD-7 – OD-10 **OWNER APPROVED** as recommended (21-12-2026, §10). Branch `phase-5` at `907029f` when written (CI on `907029f`: both jobs succeeded); committed as a plan document only (`b87e14b`).
 >
-> **Step 6d is NOT implemented.** No code, migration, schema, seed, test, fixture, permission or configuration was written or changed for this plan. Implementation starts only after the owner approves this plan and authorizes Step 6d (S15, C7).
+> **Plan approved and Step 6d authorized by the owner on 21-12-2026 ("Approve and implement"). Step 6d is IMPLEMENTED — awaiting owner review (S15).** Implementation record: §13. No migration, schema, seed, permission or configuration change. Step 6e not started.
 >
 > **Steps 6a, 6b and 6c are complete, approved and unchanged** (6c approved 21-12-2026). This plan builds on their database objects and services as they are and modifies none of them, except the small additive changes named in §5.4 (approval routing and the record-level decision check that the parent plan §4.5.1 assigns to 6d).
 >
@@ -159,3 +159,22 @@ The owner accepted every recommendation below on 21-12-2026 (for OD-7 and OD-8 t
 - Approved decisions are applied as written. Points they did not settle are listed in §10 and were decided by the owner (21-12-2026).
 
 *End of Step 6d plan. OD-7 – OD-10 owner approved as recommended (21-12-2026). Awaiting the owner's approval of the plan and authorization to implement Step 6d.*
+
+## 13. Implementation record (21-12-2026)
+
+Implemented as planned; no migration and no change to any 6a / 6b / 6c database object.
+
+| Area | Files |
+|---|---|
+| Services | `src/server/modules/salary/payments.ts` (`recordPayment`, `paySheet`, `paySheetPreview`, `listPayments`, `getPayment`, `unpaidLines`, `paidByLine`), `src/server/modules/salary/payment-reversals.ts` (`reversePayment`, `decidePaymentReversal`); paid / reversed / unpaid added to `getSheet`, `listSheets`, `employeeSalaryLines`; payment reversal requests on `salaryApprovals` with their record-level blockers |
+| Record-level check (§5.4) | `paymentReversalBlockers` / `mayDecideSalaryPaymentReversal` in `src/server/modules/approvals/service.ts`, called by `decideApprovalIn` for `SALARY_PAYMENT_REVERSAL` only (approve and reject); notification targets exclude the requester, the recorder and every login linked to the payee; `approvalLink("SalaryPayment")` → `/salary/payments/{id}`; `decide()` routes the type |
+| API | `GET/POST /api/v1/salary-payments`, `GET /api/v1/salary-payments/{id}`, `POST /api/v1/salary-payments/{id}/reverse`, `GET/POST /api/v1/salary-sheets/{id}/pay` (GET = what Pay sheet would pay and skip), `GET /api/v1/salary/unpaid` |
+| Pages | `/salary/[id]` (Paid / Unpaid, Pay, Pay sheet, the sheet's payments), `/salary/payments` (register, Unpaid view), `/salary/payments/[id]`, `/salary` (Paid / Unpaid columns), `/salary/approvals` (payment reversal requests), `/staff/[id]` (paid / unpaid per month, the employee's payments). Menus stay hidden |
+| Tests | `tests/integration/phase5-salary-payments.test.ts` (24 tests, §8 cases 1–17) |
+
+**Points found during implementation**
+
+1. **Payment vs whole-sheet reversal race (database level).** The 6a payment guard locks only the sheet line (`FOR UPDATE OF ln`), and the sheet reversal guard locks only the sheet row and checks for payments with a statement snapshot. Two transactions that run at the same moment, one inserting a payment and one inserting the sheet reversal, do not wait for each other in the database. As far as the code shows, both could commit: a payment on a reversed sheet. §3's statement that "whichever commits second fails" holds for the application only after this fix: the payment services take the sheet row `FOR SHARE` before the line, so a payment and a sheet reversal (`FOR UPDATE` on the sheet) now serialize, and the second sees the first (test §8 #15). Writers that bypass the application are not serialized. `db:verify` check 43 ("on a posted sheet line") would report such a payment afterwards. This was found by reading the code; it was not reproduced. **Not changed in the database** (plan §2: a missing database rule goes to the owner). Proposed for the owner's decision: a forward-only, additive migration in which `dms_guard_salary_payment` takes the sheet row `FOR SHARE`.
+2. **6a test updated (assertion, not weakened).** `phase5-salary-foundation.test.ts` expected the database's message when the payee's login decides a payment reversal request through `decideApprovalIn`. The 6d record-level check now refuses first with "This payment is your own salary, so another user must decide its reversal (Q3)". The test now asserts that app refusal. It also writes the same decision by direct SQL and asserts the database's refusal, so both layers are covered.
+3. Payment amounts in error messages: only the unpaid amount of the line the actor is paying (`salary:POST` holders). Reasons, payloads and notifications carry the payment number and month only.
+
