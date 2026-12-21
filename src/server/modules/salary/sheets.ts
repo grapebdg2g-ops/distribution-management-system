@@ -7,7 +7,8 @@ import type { AuthContext } from "../../auth/session";
 import type { ListQuery } from "../../http/handler";
 import { nextDocNumber } from "../../posting/numbering";
 import { postJournal } from "../../posting/journal";
-import { decideApprovalIn, listApprovals, requestApprovalIn } from "../approvals/service";
+import { decideApprovalIn, listApprovals, paymentReversalBlockers, requestApprovalIn } from "../approvals/service";
+import { lineSettlement, paidByLine } from "./payments";
 import { approvalThreshold } from "../accounting/reversals";
 import { generateSheetSchema, lineEditSchema, recalculateSchema } from "@/lib/validation/salary";
 import { approvableFrom, eligibleForMonth, lineTotals, monthLabel, needsDateCheck, salaryMonthBounds, salaryMonthClosed } from "@/lib/salary-calc";
@@ -15,7 +16,7 @@ import { D, dec, moneyStr } from "@/lib/money";
 import { dbDateToISO, isoToDMY, isoToDbDate, todayISO } from "@/lib/dates";
 import type { SalaryComponentType, SalarySheetStatus } from "@/generated/prisma/enums";
 import {
-  auditSalaryRefusal, conflict, employeeOfUser, recordMaker, salaryTx, SALARY_SHEET_ENTITY, SALARY_SHEET_REVERSAL_ENTITY, type Meta,
+  auditSalaryRefusal, conflict, employeeOfUser, recordMaker, salaryTx, SALARY_PAYMENT_ENTITY, SALARY_SHEET_ENTITY, SALARY_SHEET_REVERSAL_ENTITY, type Meta,
 } from "./shared";
 import { userNames } from "./structures";
 
@@ -370,10 +371,21 @@ export async function listSheets(q: SheetListQuery) {
     ? await prisma.salarySheetLine.groupBy({ by: ["sheetId"], where: { sheetId: { in: rows.map((r) => r.id) } }, _sum: { net: true }, _count: true })
     : [];
   const by = new Map(sums.map((x) => [x.sheetId, x]));
+  // Step 6d: paid (payments less reversed payments) per sheet, never stored; unpaid = total net − paid.
+  const paidRows = rows.length
+    ? await prisma.$queryRaw<{ sheetId: string; paid: string }[]>`
+        SELECT l."sheetId", (COALESCE(SUM(p."amount"), 0) - COALESCE(SUM(p."amount") FILTER (WHERE r."id" IS NOT NULL), 0))::text AS paid
+          FROM "salary_payments" p JOIN "salary_sheet_lines" l ON l."id" = p."sheetLineId"
+          LEFT JOIN "salary_payment_reversals" r ON r."paymentId" = p."id"
+         WHERE l."sheetId" = ANY(${rows.map((r) => r.id)}::text[]) GROUP BY l."sheetId"`
+    : [];
+  const paidBy = new Map(paidRows.map((x) => [x.sheetId, dec(x.paid)]));
   return {
     rows: rows.map((r) => ({
       id: r.id, sheetNo: r.sheetNo, month: iso(r.month), monthLabel: monthLabel(iso(r.month)), status: r.status,
       employees: by.get(r.id)?._count ?? 0, totalNet: moneyStr(by.get(r.id)?._sum.net?.toString() ?? "0"), createdAt: r.createdAt.toISOString(),
+      paid: moneyStr(paidBy.get(r.id) ?? 0),
+      unpaid: r.status === "POSTED" ? moneyStr(dec(by.get(r.id)?._sum.net?.toString() ?? "0").minus(paidBy.get(r.id) ?? 0)) : null,
     })),
     total,
   };
@@ -403,6 +415,15 @@ export async function getSheet(id: string, actor?: AuthContext) {
   const paymentsEver = s.status === "POSTED" ? await prisma.salaryPayment.count({ where: { sheetLine: { sheetId: id } } }) : 0;
   const pendingReversal = requests.find((r) => r.type === "SALARY_SHEET_REVERSAL" && r.status === "PENDING") ?? null;
   const ownEmployee = actor ? await employeeOfUser(prisma, actor.user.id) : null;
+  const paid = await paidByLine(prisma, lines.map((l) => l.id));
+  const settled = new Map(lines.map((l) => [l.id, lineSettlement(l.net.toString(), paid.get(l.id))]));
+  const totalPaid = [...settled.values()].reduce((a, x) => a.plus(dec(x.paid)), new D(0));
+  const payments = s.status === "POSTED" || s.status === "REVERSED"
+    ? await prisma.salaryPayment.findMany({
+        where: { sheetLine: { sheetId: id } }, orderBy: [{ date: "asc" }, { paymentNo: "asc" }],
+        select: { id: true, paymentNo: true, date: true, amount: true, sheetLineId: true, employee: { select: { code: true, name: true } }, moneyAccount: { select: { name: true } }, reversal: { select: { reversalNo: true } } },
+      })
+    : [];
   return {
     id: s.id, sheetNo: s.sheetNo, month: iso(s.month), monthLabel: monthLabel(iso(s.month)), periodEnd: iso(s.periodEnd), status: s.status,
     approvableFrom: approvableFrom(iso(s.periodEnd)), calculatedAt: s.calculatedAt.toISOString(),
@@ -413,9 +434,11 @@ export async function getSheet(id: string, actor?: AuthContext) {
     lines: lines.map((l) => ({
       id: l.id, employeeId: l.employeeId, code: l.employee.code, name: l.employee.name, gross: l.gross.toString(), allowances: l.allowances.toString(),
       deductions: l.deductions.toString(), net: l.net.toString(), note: l.note, own: !!ownEmployee && ownEmployee === l.employeeId,
+      ...settled.get(l.id)!,
       components: l.components.map((c) => ({ id: c.id, name: c.name, type: c.type, amount: c.amount.toString(), note: c.note, recurring: c.recurring, adjustsSheetId: c.adjustsSheetId })),
     })),
-    total: moneyStr(total), notIncluded, stale,
+    total: moneyStr(total), totalPaid: moneyStr(totalPaid), totalUnpaid: moneyStr(total.minus(totalPaid)), notIncluded, stale,
+    payments: payments.map((p) => ({ id: p.id, paymentNo: p.paymentNo, date: iso(p.date), amount: p.amount.toString(), lineId: p.sheetLineId, code: p.employee.code, name: p.employee.name, account: p.moneyAccount.name, reversalNo: p.reversal?.reversalNo ?? null })),
     requests: requests.map((r) => ({ ...r, requestedBy: name(r.requestedById), decidedBy: name(r.decidedById), createdAt: r.createdAt.toISOString(), decidedAt: r.decidedAt?.toISOString() ?? null })),
     reversal: s.reversal ? { id: s.reversal.id, reversalNo: s.reversal.reversalNo, date: iso(s.reversal.date), reason: s.reversal.reason, by: name(s.reversal.createdById), approvalId: s.reversal.approvalId } : null,
     threshold: moneyStr(threshold), reversalNeedsApproval: total.gt(threshold), paymentsEver, pendingReversalId: pendingReversal?.id ?? null,
@@ -429,11 +452,16 @@ export async function adjustableSheets(beforeMonth: string) {
   return rows.map((r) => ({ id: r.id, sheetNo: r.sheetNo, monthLabel: monthLabel(iso(r.month)) }));
 }
 
-/** The salary approvals screen (§7.4): salary sheet and sheet reversal requests only. */
+/** The salary approvals screen (§7.4): salary sheet, sheet reversal and (Step 6d) payment reversal requests only. */
 export async function salaryApprovals(q: ListQuery & { status?: string }, actor?: AuthContext) {
-  const { rows, total } = await listApprovals({ ...q, entities: [SALARY_SHEET_ENTITY, SALARY_SHEET_REVERSAL_ENTITY] });
+  const { rows, total } = await listApprovals({ ...q, entities: [SALARY_SHEET_ENTITY, SALARY_SHEET_REVERSAL_ENTITY, SALARY_PAYMENT_ENTITY] });
+  const payments = new Map((await prisma.salaryPayment.findMany({
+    where: { id: { in: rows.filter((r) => r.entity === SALARY_PAYMENT_ENTITY).map((r) => r.entityId) } },
+    select: { id: true, paymentNo: true, reversal: { select: { reversalNo: true } }, sheetLine: { select: { sheetId: true } } },
+  })).map((p) => [p.id, p]));
+  const sheetOf = (r: { entity: string; entityId: string }) => (r.entity === SALARY_PAYMENT_ENTITY ? payments.get(r.entityId)?.sheetLine.sheetId : r.entityId);
   const sheets = new Map((await prisma.salarySheet.findMany({
-    where: { id: { in: rows.map((r) => r.entityId) } },
+    where: { id: { in: rows.map(sheetOf).filter((x): x is string => !!x) } },
     select: { id: true, sheetNo: true, month: true, status: true, createdById: true, calculatedById: true, submittedById: true, periodEnd: true },
   })).map((s) => [s.id, s]));
   // Why this user may not approve a pending row (§6.2): hidden or disabled on the screen; the decision re-checks all of it.
@@ -441,9 +469,10 @@ export async function salaryApprovals(q: ListQuery & { status?: string }, actor?
   if (actor) {
     const emp = await employeeOfUser(prisma, actor.user.id);
     for (const r of rows) {
-      const s = sheets.get(r.entityId);
+      const s = sheets.get(sheetOf(r) ?? "");
       if (r.status !== "PENDING" || !s) continue;
-      if (r.type === "SALARY_SHEET") blockers.set(r.id, await approvalBlockers(prisma, actor.user.id, s));
+      if (r.type === "SALARY_PAYMENT_REVERSAL") blockers.set(r.id, await paymentReversalBlockers(prisma, actor.user.id, r));
+      else if (r.type === "SALARY_SHEET") blockers.set(r.id, await approvalBlockers(prisma, actor.user.id, s));
       else if (emp && (await prisma.salarySheetLine.count({ where: { sheetId: s.id, employeeId: emp } }))) {
         blockers.set(r.id, [{ code: "OWN_LINE", message: "This sheet contains your own salary, so another user must decide its reversal (S10b)" }]);
       }
@@ -451,12 +480,14 @@ export async function salaryApprovals(q: ListQuery & { status?: string }, actor?
   }
   return {
     rows: rows.map((r) => {
-      const s = sheets.get(r.entityId);
+      const s = sheets.get(sheetOf(r) ?? "");
+      const p = r.entity === SALARY_PAYMENT_ENTITY ? payments.get(r.entityId) : undefined;
       return {
         blockers: blockers.get(r.id) ?? [],
         id: r.id, type: r.type, status: r.status, reason: r.reason, entity: r.entity, entityId: r.entityId, decisionNote: r.decisionNote,
         requestedById: r.requestedById, requestedBy: r.requestedBy?.fullName ?? "", decidedBy: r.decidedBy?.fullName ?? null,
         createdAt: r.createdAt.toISOString(), sheetNo: s?.sheetNo ?? null, monthLabel: s ? monthLabel(iso(s.month)) : null, sheetStatus: s?.status ?? null,
+        sheetId: s?.id ?? null, paymentNo: p?.paymentNo ?? null, paymentReversed: !!p?.reversal,
       };
     }),
     total,
@@ -471,7 +502,9 @@ export async function employeeSalaryLines(employeeId: string) {
     orderBy: { sheet: { month: "desc" } },
     take: 36,
   });
+  const paid = await paidByLine(prisma, rows.map((l) => l.id));
   return rows.map((l) => ({
+    ...lineSettlement(l.net.toString(), paid.get(l.id)),
     id: l.id, sheetId: l.sheet.id, sheetNo: l.sheet.sheetNo, monthLabel: monthLabel(iso(l.sheet.month)), status: l.sheet.status,
     gross: l.gross.toString(), allowances: l.allowances.toString(), deductions: l.deductions.toString(), net: l.net.toString(),
   }));

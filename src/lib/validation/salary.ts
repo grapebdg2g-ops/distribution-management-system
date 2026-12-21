@@ -63,3 +63,30 @@ export const recalculateSchema = z.strictObject({ confirm: z.boolean().default(f
 export const sheetReverseSchema = z.strictObject({
   reason: requiredText("Reason", 300),
 });
+
+/**
+ * Phase 5 Step 6d (docs/PHASE5_STEP6D_PLAN.md §3, §4): salary payments, Pay sheet (OD-9) and payment reversal.
+ */
+const paymentDate = isoDate.refine((v) => isValidISODate(v), { message: "Enter a valid date" });
+
+export const paymentSchema = z.strictObject({
+  sheetLineId: id("a salary sheet line"),
+  moneyAccountId: id("a cash or bank account"),
+  amount: moneyInput("Amount", { positive: true }),
+  date: paymentDate,
+  reference: optionalText(100),
+  note: optionalText(300),
+  overdrawReason: optionalText(300),
+});
+export type PaymentInput = z.infer<typeof paymentSchema>;
+
+export const paySheetSchema = z.strictObject({
+  moneyAccountId: id("a cash or bank account"),
+  date: paymentDate,
+  reference: optionalText(100),
+  overdrawReason: optionalText(300),
+});
+
+export const paymentReverseSchema = z.strictObject({
+  reason: requiredText("Reason", 300),
+});

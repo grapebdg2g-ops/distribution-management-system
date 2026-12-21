@@ -546,7 +546,11 @@ describe("payments, payment reversals and sheet reversals (S5-pay, S6, S8, S9, S
       .rejects.toThrow(/approval_not_self|not an active user allowed to decide/);
     // Q3: the payee's login cannot decide it.
     await prisma.user.update({ where: { id: adminC.user.id }, data: { employeeId: big } });
-    await expect(approve(req.id, adminC)).rejects.toThrow(/not an active user allowed to decide SALARY_PAYMENT_REVERSAL/);
+    // Step 6d adds the application's record-level check (decideApprovalIn), which refuses first; the database still
+    // refuses the same decision written directly.
+    await expect(approve(req.id, adminC)).rejects.toThrow(/your own salary, so another user must decide its reversal \(Q3\)/);
+    await expect(withTx(async (tx) => { await tx.$executeRawUnsafe(`UPDATE "approval_requests" SET "status" = 'APPROVED', "decidedById" = '${adminC.user.id}', "decidedAt" = now() WHERE "id" = '${req.id}'`); }))
+      .rejects.toThrow(/not an active user allowed to decide SALARY_PAYMENT_REVERSAL/);
     expect((await one<{ ok: boolean }>(`SELECT dms_may_decide('${adminC.user.id}', 'SALARY_PAYMENT_REVERSAL', 'SalaryPayment', '${p.id}') ok`)).ok).toBe(false);
     expect((await one<{ ok: boolean }>(`SELECT dms_may_decide('${accountant.user.id}', 'SALARY_PAYMENT_REVERSAL', 'SalaryPayment', '${p.id}') ok`)).ok).toBe(false);
     expect((await one<{ ok: boolean }>(`SELECT dms_may_decide('${adminB.user.id}', 'SALARY_PAYMENT_REVERSAL', 'SalaryPayment', '${p.id}') ok`)).ok).toBe(true);

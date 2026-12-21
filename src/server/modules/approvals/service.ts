@@ -96,6 +96,7 @@ export function approvalLink(entity: string, entityId: string) {
     case "CommissionOffset": return `/sr/offsets`;
     case "SalarySheet": return `/salary/${entityId}`;
     case "SalarySheetReversal": return `/salary/${entityId}`;
+    case "SalaryPayment": return `/salary/payments/${entityId}`;
     default: return "/stock/approvals";
   }
 }
@@ -122,6 +123,30 @@ export function canDecide(auth: AuthContext, type: ApprovalType) {
   // application's record-level check in 6d, before any such request can exist.
   if (type === "SALARY_SHEET" || type === "SALARY_SHEET_REVERSAL" || type === "SALARY_PAYMENT_REVERSAL") return can(auth, "salary", "APPROVE");
   return true;
+}
+
+/**
+ * Phase 5 Step 6d (docs/PHASE5_STEP6D_PLAN.md §5.4; parent plan §4.5.1): the record-level rule for deciding a
+ * SALARY_PAYMENT_REVERSAL request, mirroring dms_may_decide (migration 20261220000900): the request is for a salary
+ * payment, and the decider is neither the user who recorded it (P5, Q1) nor linked to the paid employee (Q3).
+ * Returns why this user may not decide (empty = may decide, given canDecide). No other approval type uses it.
+ */
+export async function paymentReversalBlockers(db: Db, userId: string, req: { entity: string; entityId: string }) {
+  if (req.entity !== "SalaryPayment") return [{ code: "NOT_A_PAYMENT", message: "This request is not for a salary payment" }];
+  const [p, u] = await Promise.all([
+    db.salaryPayment.findUnique({ where: { id: req.entityId }, select: { createdById: true, employeeId: true } }),
+    db.user.findUnique({ where: { id: userId }, select: { employeeId: true } }),
+  ]);
+  if (!p) return [{ code: "NOT_A_PAYMENT", message: "Salary payment not found" }];
+  const out: { code: string; message: string }[] = [];
+  if (p.createdById === userId) out.push({ code: "RECORDER", message: "You recorded this salary payment, so another user must decide its reversal (P5)" });
+  if (u?.employeeId && u.employeeId === p.employeeId) out.push({ code: "OWN_PAYMENT", message: "This payment is your own salary, so another user must decide its reversal (Q3)" });
+  return out;
+}
+
+/** canDecide plus the record-level rule above, for a SALARY_PAYMENT_REVERSAL request. */
+export async function mayDecideSalaryPaymentReversal(db: Db, auth: AuthContext, req: { type: ApprovalType; entity: string; entityId: string }) {
+  return req.type === "SALARY_PAYMENT_REVERSAL" && canDecide(auth, req.type) && (await paymentReversalBlockers(db, auth.user.id, req)).length === 0;
 }
 
 /**
@@ -161,7 +186,7 @@ export async function requestApprovalIn(
     });
     await audit(tx, { userId: actor.user.id, action: "REQUEST_APPROVAL", entity: req.entity, entityId: req.entityId, after: { type: req.type, reason: req.reason }, ...meta });
     const n = { type: "APPROVAL_PENDING", title: `${APPROVAL_LABELS[req.type]} needs approval`, body: req.reason, link: approvalsInbox(req.entity) };
-    if (SALARY_APPROVAL_TYPES.includes(req.type) || SALARY_ENTITIES.has(req.entity)) await notifySalaryApprovers(tx, n);
+    if (SALARY_APPROVAL_TYPES.includes(req.type) || SALARY_ENTITIES.has(req.entity)) await notifySalaryApprovers(tx, n, req.type === "SALARY_PAYMENT_REVERSAL" ? await paymentReversalExcluded(tx, actor.user.id, req) : []);
     else await notifyPermitted(tx, "approvals", "APPROVE", n);
     return created;
   }
@@ -175,11 +200,24 @@ export async function approvedRequest(db: Db, type: ApprovalType, entity: string
   return db.approvalRequest.findFirst({ where: { type, entity, entityId, status: "APPROVED" }, orderBy: { decidedAt: "desc" } });
 }
 
+/**
+ * Who must not be told about a payment reversal request (Step 6d §5.3): they may not decide it — the requester, the
+ * payment's recorder (P5) and every login linked to the paid employee (Q3).
+ */
+async function paymentReversalExcluded(db: Db, requesterId: string, req: { entity: string; entityId: string }) {
+  const p = req.entity === "SalaryPayment" ? await db.salaryPayment.findUnique({ where: { id: req.entityId }, select: { createdById: true, employeeId: true } }) : null;
+  const payees = p ? await db.user.findMany({ where: { employeeId: p.employeeId }, select: { id: true } }) : [];
+  return [requesterId, ...(p ? [p.createdById] : []), ...payees.map((u) => u.id)];
+}
+
 /** Salary requests go only to active users who may decide them: salary:APPROVE and approvals:APPROVE (or Super Admin). */
-async function notifySalaryApprovers(db: Db, n: { type: string; title: string; body?: string; link?: string }) {
+async function notifySalaryApprovers(db: Db, n: { type: string; title: string; body?: string; link?: string }, exclude: string[] = []) {
   const has = (module: string, action: "APPROVE"): Prisma.UserWhereInput => ({ role: { permissions: { some: { permission: { module, action } } } } });
   const users = await db.user.findMany({
-    where: { status: "ACTIVE", OR: [{ role: { code: "SUPER_ADMIN" } }, { AND: [has("salary", "APPROVE"), has("approvals", "APPROVE")] }] },
+    where: {
+      status: "ACTIVE", OR: [{ role: { code: "SUPER_ADMIN" } }, { AND: [has("salary", "APPROVE"), has("approvals", "APPROVE")] }],
+      ...(exclude.length ? { id: { notIn: exclude } } : {}),
+    },
     select: { id: true },
   });
   if (!users.length) return;
@@ -226,6 +264,10 @@ export async function decideApprovalIn(tx: Tx, actor: AuthContext, id: string, d
     if (r.status !== "PENDING") throw rule(`This request is already ${r.status.toLowerCase()}`);
     if (r.requestedById === actor.user.id) throw forbidden("You cannot approve or reject your own request");
     if (!canDecide(actor, r.type)) throw forbidden(r.type === "BACKDATED_STOCK" ? "Back-dated stock entries need an Admin to approve them" : undefined);
+    if (r.type === "SALARY_PAYMENT_REVERSAL") {
+      const [b] = await paymentReversalBlockers(tx, actor.user.id, r);
+      if (b) throw new AppError("FORBIDDEN", b.message, { code: b.code });
+    }
     if (decision === "REJECTED" && !note?.trim()) throw new AppError("VALIDATION_ERROR", "Give a reason for the rejection", { fieldErrors: { note: ["Required when rejecting"] } });
     const updated = await tx.approvalRequest.update({
       where: { id },

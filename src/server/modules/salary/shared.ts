@@ -11,6 +11,8 @@ export type Meta = { ip?: string | null; requestId?: string | null };
 export const SALARY_SHEET_ENTITY = "SalarySheet";
 export const SALARY_SHEET_REVERSAL_ENTITY = "SalarySheetReversal";
 export const SALARY_STRUCTURE_ENTITY = "SalaryStructure";
+/** Phase 5 Step 6d: a salary payment; also the entity of its SALARY_PAYMENT_REVERSAL request (dms_may_decide). */
+export const SALARY_PAYMENT_ENTITY = "SalaryPayment";
 
 /**
  * The acting user for the database (migration 20261220000900, dms_salary_actor): the line and component guards record
