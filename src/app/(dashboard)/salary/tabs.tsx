@@ -1,10 +1,11 @@
 import Link from "next/link";
 import { cn } from "@/lib/cn";
 
-/** Sheets · Structures · Approvals (Phase 5 Step 6c). Menus stay hidden until Step 9; the URLs work. */
-export function SalaryTabs({ active }: { active: "sheets" | "structures" | "approvals" }) {
+/** Sheets · Payments · Structures · Approvals (Phase 5 Steps 6c, 6d). Menus stay hidden until Step 9; the URLs work. */
+export function SalaryTabs({ active }: { active: "sheets" | "payments" | "structures" | "approvals" }) {
   const tabs = [
     { key: "sheets", label: "Salary sheets", href: "/salary" },
+    { key: "payments", label: "Payments", href: "/salary/payments" },
     { key: "structures", label: "Structures", href: "/salary/structures" },
     { key: "approvals", label: "Approvals", href: "/salary/approvals" },
   ];
@@ -23,4 +24,12 @@ export function SheetStatusBadge({ status }: { status: string }) {
     : status === "REVERSED" ? "bg-zinc-100 text-zinc-600"
     : "bg-brand-100 text-brand-800";
   return <span className={cn("inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium", tone)}>{status.toLowerCase()}</span>;
+}
+
+export function PaymentStatusBadge({ status }: { status: "PAID" | "REVERSED" | "REVERSAL_PENDING" | string }) {
+  const tone = status === "PAID" ? "bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200"
+    : status === "REVERSAL_PENDING" ? "bg-amber-50 text-amber-800 ring-1 ring-amber-200"
+    : "bg-zinc-100 text-zinc-600";
+  const label = status === "REVERSAL_PENDING" ? "reversal pending" : status.toLowerCase();
+  return <span className={cn("inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium", tone)}>{label}</span>;
 }

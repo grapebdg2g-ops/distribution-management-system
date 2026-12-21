@@ -14,9 +14,10 @@ import { DeactivateEmployee, ReactivateEmployee } from "./status-dialogs";
 import { LinkLoginDialog } from "./link-login";
 import { listStructures, structureEmployees } from "@/server/modules/salary/structures";
 import { employeeSalaryLines } from "@/server/modules/salary/sheets";
+import { listPayments } from "@/server/modules/salary/payments";
 import { formatBDT } from "@/lib/money";
 import { StructureDialog } from "../../salary/salary-actions";
-import { SheetStatusBadge } from "../../salary/tabs";
+import { PaymentStatusBadge, SheetStatusBadge } from "../../salary/tabs";
 
 export const metadata = { title: "Employee" };
 
@@ -42,7 +43,7 @@ export default async function EmployeePage({ params }: { params: Promise<{ id: s
   const canEdit = can(auth, "staff", "EDIT");
   // Phase 5 Step 6c: the salary section is rendered on the server only for salary:VIEW holders.
   const salaryView = can(auth, "salary", "VIEW");
-  const salary = salaryView ? await Promise.all([listStructures({ employeeId: id }), employeeSalaryLines(id), can(auth, "salary", "CREATE") ? structureEmployees() : Promise.resolve(null)]) : null;
+  const salary = salaryView ? await Promise.all([listStructures({ employeeId: id }), employeeSalaryLines(id), can(auth, "salary", "CREATE") ? structureEmployees() : Promise.resolve(null), listPayments({ employeeId: id, page: 1, pageSize: 24, dir: "desc" })]) : null;
   const values: ProfileValues = {
     name: e.name, designation: e.designation ?? "", department: e.department ?? "", mobile: e.mobile ?? "", email: e.email ?? "",
     address: e.address ?? "", joinDate: e.joinDate ?? "", exitDate: e.exitDate ?? "", status: e.status,
@@ -95,9 +96,9 @@ export default async function EmployeePage({ params }: { params: Promise<{ id: s
             </TBody>
           </Table>
           <Table>
-            <THead><tr><Th>Sheet</Th><Th>Month</Th><Th align="right">Gross</Th><Th align="right">Allowances</Th><Th align="right">Deductions</Th><Th align="right">Net</Th><Th>Status</Th></tr></THead>
+            <THead><tr><Th>Sheet</Th><Th>Month</Th><Th align="right">Gross</Th><Th align="right">Allowances</Th><Th align="right">Deductions</Th><Th align="right">Net</Th><Th align="right">Paid</Th><Th align="right">Unpaid</Th><Th>Status</Th></tr></THead>
             <TBody>
-              {salary[1].length === 0 && <EmptyRow colSpan={7}>Not on any salary sheet.</EmptyRow>}
+              {salary[1].length === 0 && <EmptyRow colSpan={9}>Not on any salary sheet.</EmptyRow>}
               {salary[1].map((l) => (
                 <tr key={l.id}>
                   <Td><Link href={`/salary/${l.sheetId}`} className="font-mono text-xs text-brand-700 hover:underline">{l.sheetNo}</Link></Td>
@@ -106,7 +107,25 @@ export default async function EmployeePage({ params }: { params: Promise<{ id: s
                   <Td align="right">{formatBDT(l.allowances)}</Td>
                   <Td align="right">{formatBDT(l.deductions)}</Td>
                   <Td align="right" className="font-medium">{formatBDT(l.net)}</Td>
+                  <Td align="right">{l.status === "DRAFT" || l.status === "SUBMITTED" ? "—" : formatBDT(l.paid)}</Td>
+                  <Td align="right">{l.status === "POSTED" ? formatBDT(l.unpaid) : "—"}</Td>
                   <Td><SheetStatusBadge status={l.status} /></Td>
+                </tr>
+              ))}
+            </TBody>
+          </Table>
+          <Table>
+            <THead><tr><Th>Payment</Th><Th>Date</Th><Th>Month</Th><Th>Account</Th><Th align="right">Amount</Th><Th>Status</Th></tr></THead>
+            <TBody>
+              {salary[3].rows.length === 0 && <EmptyRow colSpan={6}>No salary payments.</EmptyRow>}
+              {salary[3].rows.map((p) => (
+                <tr key={p.id}>
+                  <Td><Link href={`/salary/payments/${p.id}`} className="font-mono text-xs text-brand-700 hover:underline">{p.paymentNo}</Link></Td>
+                  <Td className="text-xs">{formatDate(p.date)}</Td>
+                  <Td className="text-xs">{p.sheet.monthLabel}</Td>
+                  <Td className="text-xs">{p.moneyAccount.name}</Td>
+                  <Td align="right">{formatBDT(p.amount)}</Td>
+                  <Td><PaymentStatusBadge status={p.status} /></Td>
                 </tr>
               ))}
             </TBody>

@@ -32,15 +32,17 @@ export default async function SalaryPage({ searchParams }: { searchParams: Promi
           <FilterSelect name="status" label="Status" options={[{ value: "DRAFT", label: "Draft" }, { value: "SUBMITTED", label: "Submitted" }, { value: "POSTED", label: "Posted" }, { value: "REVERSED", label: "Reversed" }]} />
         </div>
         <Table>
-          <THead><tr><Th>Sheet</Th><Th>Month</Th><Th align="right">Employees</Th><Th align="right">Total net</Th><Th>Status</Th><Th>Created</Th></tr></THead>
+          <THead><tr><Th>Sheet</Th><Th>Month</Th><Th align="right">Employees</Th><Th align="right">Total net</Th><Th align="right">Paid</Th><Th align="right">Unpaid</Th><Th>Status</Th><Th>Created</Th></tr></THead>
           <TBody>
-            {rows.length === 0 && <EmptyRow colSpan={6}>No salary sheets yet.</EmptyRow>}
+            {rows.length === 0 && <EmptyRow colSpan={8}>No salary sheets yet.</EmptyRow>}
             {rows.map((r) => (
               <tr key={r.id}>
                 <Td><Link href={`/salary/${r.id}`} className="font-mono text-xs text-brand-700 hover:underline">{r.sheetNo}</Link></Td>
                 <Td className="text-xs">{r.monthLabel}</Td>
                 <Td align="right">{r.employees}</Td>
                 <Td align="right" className="font-medium">{formatBDT(r.totalNet)}</Td>
+                <Td align="right">{r.status === "POSTED" || r.status === "REVERSED" ? formatBDT(r.paid) : "—"}</Td>
+                <Td align="right">{r.unpaid !== null ? formatBDT(r.unpaid) : "—"}</Td>
                 <Td><SheetStatusBadge status={r.status} /></Td>
                 <Td className="text-xs">{formatDateTime(r.createdAt)}</Td>
               </tr>

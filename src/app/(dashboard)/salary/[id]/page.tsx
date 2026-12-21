@@ -4,6 +4,7 @@ import { pageAccess } from "@/server/auth/current";
 import { can } from "@/server/auth/session";
 import { canDecide } from "@/server/modules/approvals/service";
 import { adjustableSheets, getSheet } from "@/server/modules/salary/sheets";
+import { paymentAccounts } from "@/server/modules/salary/payments";
 import { AppError } from "@/server/errors";
 import { AccessDenied, PageHeader } from "@/components/ui/page";
 import { Card, CardBody, CardHeader } from "@/components/ui/card";
@@ -13,6 +14,7 @@ import { Table, THead, TBody, Th, Td, EmptyRow } from "@/components/ui/table";
 import { formatBDT } from "@/lib/money";
 import { formatDate, formatDateTime } from "@/lib/dates";
 import { LineEditDialog, RecalculateDialog, ReverseSheetDialog, SheetDecision, SubmitSheetButton } from "../salary-actions";
+import { PayLineDialog, PaySheetDialog } from "../payment-actions";
 import { SalaryTabs, SheetStatusBadge } from "../tabs";
 
 export const metadata = { title: "Salary sheet" };
@@ -41,6 +43,11 @@ export default async function SalarySheetPage({ params }: { params: Promise<{ id
   // OD-1: an own-line user may ask for a reversal above the threshold, never reverse directly (the service agrees).
   const mayReverse = s.status === "POSTED" && can(auth, "salary", "APPROVE") && !s.pendingReversalId && s.paymentsEver === 0
     && (s.reversalNeedsApproval || (s.approvedById !== auth.user.id && !onSheet));
+  // Step 6d: payments on a posted sheet (salary:POST); never on the user's own line (S10b, the service agrees).
+  const mayPay = s.status === "POSTED" && can(auth, "salary", "POST");
+  const accounts = mayPay ? (await paymentAccounts()).map((a) => ({ id: a.id, name: a.name })) : [];
+  const payable = (l: (typeof s.lines)[number]) => mayPay && !l.own && Number(l.unpaid) > 0;
+  const showPaid = s.status === "POSTED" || s.status === "REVERSED";
   const makers = [
     { role: "Created", name: s.createdBy },
     { role: "Last calculated", name: s.calculatedBy },
@@ -53,6 +60,7 @@ export default async function SalarySheetPage({ params }: { params: Promise<{ id
           <Link href="/salary" className="inline-flex h-10 items-center rounded-lg border border-zinc-300 bg-white px-4 text-sm font-medium text-zinc-700 hover:bg-zinc-50">All sheets</Link>
           {draft && mayCreate && <RecalculateDialog sheetId={s.id} />}
           {draft && mayCreate && <SubmitSheetButton sheetId={s.id} total={s.total} monthLabel={s.monthLabel} />}
+          {mayPay && Number(s.totalUnpaid) > 0 && <PaySheetDialog sheetId={s.id} sheetNo={s.sheetNo} periodEnd={s.periodEnd} accounts={accounts} />}
           {mayReverse && <ReverseSheetDialog sheetId={s.id} sheetNo={s.sheetNo} total={s.total} threshold={s.threshold} needsApproval={s.reversalNeedsApproval} />}
         </div>} />
       <SalaryTabs active="sheets" />
@@ -96,6 +104,8 @@ export default async function SalarySheetPage({ params }: { params: Promise<{ id
             <Row label="Approved by">{s.approvedBy ?? "—"}{s.approvedAt && <><br /><span className="text-xs text-zinc-500">{formatDateTime(s.approvedAt)}</span></>}</Row>
             <Row label="Employees">{s.lines.length}</Row>
             <Row label="Reversal threshold">{formatBDT(s.threshold)}</Row>
+            {showPaid && <Row label="Paid">{formatBDT(s.totalPaid)}</Row>}
+            {s.status === "POSTED" && <Row label="Unpaid"><span className="font-semibold">{formatBDT(s.totalUnpaid)}</span></Row>}
           </dl>
         </CardBody>
       </Card>
@@ -103,9 +113,9 @@ export default async function SalarySheetPage({ params }: { params: Promise<{ id
       <Card className="mb-4">
         <CardHeader title="Lines" />
         <Table>
-          <THead><tr><Th>Employee</Th><Th align="right">Gross</Th><Th>Components</Th><Th align="right">Allowances</Th><Th align="right">Deductions</Th><Th align="right">Net</Th>{draft && mayCreate && <Th />}</tr></THead>
+          <THead><tr><Th>Employee</Th><Th align="right">Gross</Th><Th>Components</Th><Th align="right">Allowances</Th><Th align="right">Deductions</Th><Th align="right">Net</Th>{showPaid && <><Th align="right">Paid</Th><Th align="right">Unpaid</Th></>}{((draft && mayCreate) || mayPay) && <Th />}</tr></THead>
           <TBody>
-            {s.lines.length === 0 && <EmptyRow colSpan={7}>No lines.</EmptyRow>}
+            {s.lines.length === 0 && <EmptyRow colSpan={10}>No lines.</EmptyRow>}
             {s.lines.map((l) => (
               <tr key={l.id}>
                 <Td className="text-sm">{l.name} <span className="text-xs text-zinc-500">({l.code})</span>{l.own && <Badge tone="brand" className="ml-2">your salary</Badge>}{l.note && <div className="text-xs text-zinc-500">{l.note}</div>}</Td>
@@ -118,10 +128,12 @@ export default async function SalarySheetPage({ params }: { params: Promise<{ id
                 <Td align="right">{formatBDT(l.allowances)}</Td>
                 <Td align="right">{formatBDT(l.deductions)}</Td>
                 <Td align="right" className="font-medium">{formatBDT(l.net)}</Td>
+                {showPaid && <><Td align="right">{formatBDT(l.paid)}{Number(l.reversed) > 0 && <div className="text-xs text-zinc-500">{formatBDT(l.reversed)} reversed</div>}</Td><Td align="right">{s.status === "POSTED" ? formatBDT(l.unpaid) : "—"}</Td></>}
                 {draft && mayCreate && <Td align="right"><LineEditDialog sheetId={s.id} calculatedAt={s.calculatedAt} adjustable={adjustable} line={l} /></Td>}
+                {mayPay && <Td align="right">{payable(l) ? <PayLineDialog accounts={accounts} line={{ id: l.id, code: l.code, name: l.name, unpaid: l.unpaid, periodEnd: s.periodEnd, sheetNo: s.sheetNo, monthLabel: s.monthLabel }} /> : l.own && Number(l.unpaid) > 0 ? <span className="text-xs text-zinc-400">Another user pays your salary</span> : null}</Td>}
               </tr>
             ))}
-            {s.lines.length > 0 && <tr className="bg-zinc-50 font-semibold"><Td colSpan={5}>Total</Td><Td align="right">{formatBDT(s.total)}</Td>{draft && mayCreate && <Td />}</tr>}
+            {s.lines.length > 0 && <tr className="bg-zinc-50 font-semibold"><Td colSpan={5}>Total</Td><Td align="right">{formatBDT(s.total)}</Td>{showPaid && <><Td align="right">{formatBDT(s.totalPaid)}</Td><Td align="right">{s.status === "POSTED" ? formatBDT(s.totalUnpaid) : "—"}</Td></>}{((draft && mayCreate) || mayPay) && <Td />}</tr>}
           </TBody>
         </Table>
       </Card>
@@ -145,6 +157,28 @@ export default async function SalarySheetPage({ params }: { params: Promise<{ id
             </CardBody>
           </Card>
         </div>
+      )}
+
+      {showPaid && (
+        <Card className="mb-4">
+          <CardHeader title="Payments" />
+          <Table>
+            <THead><tr><Th>Payment</Th><Th>Date</Th><Th>Employee</Th><Th>Account</Th><Th align="right">Amount</Th><Th>Reversal</Th></tr></THead>
+            <TBody>
+              {s.payments.length === 0 && <EmptyRow colSpan={6}>No payments yet.</EmptyRow>}
+              {s.payments.map((p) => (
+                <tr key={p.id}>
+                  <Td><Link href={`/salary/payments/${p.id}`} className="font-mono text-xs text-brand-700 hover:underline">{p.paymentNo}</Link></Td>
+                  <Td className="text-xs">{formatDate(p.date)}</Td>
+                  <Td className="text-sm">{p.name} <span className="text-xs text-zinc-500">({p.code})</span></Td>
+                  <Td className="text-xs">{p.account}</Td>
+                  <Td align="right">{formatBDT(p.amount)}</Td>
+                  <Td className="text-xs">{p.reversalNo ?? "—"}</Td>
+                </tr>
+              ))}
+            </TBody>
+          </Table>
+        </Card>
       )}
 
       <div className="grid gap-4 lg:grid-cols-2">
