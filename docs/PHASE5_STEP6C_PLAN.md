@@ -1,6 +1,6 @@
 # Phase 5 Step 6c — Salary structures, sheets, approval = posting, whole-sheet reversal: plan
 
-> **Current status (21-12-2026):** **IMPLEMENTED** — authorized and committed in `727be62`; final audit, corrections and verification recorded in §12. Awaiting owner review; PR #4 stays Draft. The status notes below are kept as written when the plan was approved.
+> **Current status (21-12-2026):** **IMPLEMENTED** — authorized and committed in `727be62`; final audit, corrections and verification recorded in §12. **Owner approved 21-12-2026** (implementation and audit corrections). PR #4 stays Draft. The status notes below are kept as written when the plan was approved.
 >
 > **Status (as written):** PLAN — owner decisions OD-1 – OD-6 **OWNER APPROVED** as recommended (20-12-2026, §10.1). Implementation not authorized yet. Written 20-12-2026. Branch `phase-5` at `333212a` (equal to `origin/phase-5`; CI on `333212a`: both jobs succeeded) when written; committed as a plan document only.
 >
@@ -451,5 +451,5 @@ Unit + integration **678 / 678** (62 files; 673 before the audit + 5 new 6c test
 
 Until Step 6e is implemented and approved, salary amounts appear in the general journal, ledgers, statements and the audit log to anyone who can read those. Therefore, **until Step 6e is complete**: no real salary data may be entered in any production or shared database; no salary operation (structures, sheets, approvals, reversals) may be performed in production; and no salary menu may be shown to production users (there is none: menus stay hidden). This branch must not be deployed to production. This is a release blocker, not an option.
 
-*Step 6c implemented and audited. Awaiting owner review. Step 6d not started.*
+*Step 6c implemented, audited and owner approved (21-12-2026). Step 6d not started.*
 
