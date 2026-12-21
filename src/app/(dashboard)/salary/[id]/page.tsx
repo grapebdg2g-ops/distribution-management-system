@@ -36,10 +36,11 @@ export default async function SalarySheetPage({ params }: { params: Promise<{ id
   const ownRequest = pendingApproval?.requestedById === auth.user.id;
   const mayDecide = !!pendingApproval && !ownRequest && canDecide(auth, "SALARY_SHEET");
   const hardBlock = s.blockers.find((b) => b.code === "MAKER" || b.code === "OWN_LINE") ?? null;
-  const monthOpen = s.blockers.find((b) => b.code === "MONTH_OPEN") ?? null;
+  const monthOpen = s.blockers.find((b) => b.code !== "MAKER" && b.code !== "OWN_LINE") ?? null; // month open, or stale / incomplete (OD-3)
   const onSheet = s.lines.some((l) => l.own);
-  const mayReverse = s.status === "POSTED" && can(auth, "salary", "APPROVE") && !s.pendingReversalId && s.paymentsEver === 0 && !onSheet
-    && (s.reversalNeedsApproval || s.approvedById !== auth.user.id);
+  // OD-1: an own-line user may ask for a reversal above the threshold, never reverse directly (the service agrees).
+  const mayReverse = s.status === "POSTED" && can(auth, "salary", "APPROVE") && !s.pendingReversalId && s.paymentsEver === 0
+    && (s.reversalNeedsApproval || (s.approvedById !== auth.user.id && !onSheet));
   const makers = [
     { role: "Created", name: s.createdBy },
     { role: "Last calculated", name: s.calculatedBy },
@@ -81,7 +82,7 @@ export default async function SalarySheetPage({ params }: { params: Promise<{ id
         </Card>
       )}
       {s.status === "POSTED" && s.pendingReversalId && <Alert tone="info" className="mb-4">A reversal of this sheet is waiting for approval (Salary → Approvals).</Alert>}
-      {s.status === "POSTED" && onSheet && can(auth, "salary", "APPROVE") && <Alert tone="info" className="mb-4">This sheet contains your own salary, so another user must reverse it.</Alert>}
+      {s.status === "POSTED" && onSheet && can(auth, "salary", "APPROVE") && <Alert tone="info" className="mb-4">{s.reversalNeedsApproval ? "This sheet contains your own salary. You may ask for its reversal, but another user must approve it." : "This sheet contains your own salary, so another user must reverse it."}</Alert>}
       {s.status === "REVERSED" && s.reversal && <Alert tone="info" className="mb-4">Reversed by {s.reversal.reversalNo} on {formatDate(s.reversal.date)} ({s.reversal.by}): {s.reversal.reason}. A new sheet can be generated for {s.monthLabel}.</Alert>}
 
       <Card className="mb-4">

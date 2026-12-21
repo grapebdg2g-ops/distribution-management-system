@@ -4,9 +4,10 @@
  * the API and (for OD-1) direct SQL. The DB clock is real (Dec 2026 open); closed months come from a test-only
  * financial year 2025-26 and Jul–Nov 2026. Payments (P3) use the 6a database fixture: payment services arrive in 6d.
  */
+import { existsSync } from "node:fs";
 import { beforeAll, describe, expect, it } from "vitest";
 import { prisma, withTx } from "@/server/db";
-import { createStructure } from "@/server/modules/salary/structures";
+import { createStructure, structureEmployees } from "@/server/modules/salary/structures";
 import { editLine, generateSheet, getSheet, recalculateSheet, submitSheet } from "@/server/modules/salary/sheets";
 import { reverseSheet } from "@/server/modules/salary/reversals";
 import { decide } from "@/server/modules/approvals/decide";
@@ -25,7 +26,6 @@ import { POST as recalcPost } from "@/app/api/v1/salary-sheets/[id]/recalculate/
 import { POST as submitPost } from "@/app/api/v1/salary-sheets/[id]/submit/route";
 import { POST as reversePost } from "@/app/api/v1/salary-sheets/[id]/reverse/route";
 import { GET as salaryApprovalsGet } from "@/app/api/v1/salary/approvals/route";
-import { GET as salaryEmployeesGet } from "@/app/api/v1/salary/employees/route";
 
 type Who = Awaited<ReturnType<typeof userWithRole>>;
 
@@ -134,16 +134,23 @@ describe("structures (S4, Q2) through the service and the API", () => {
     });
     const e = await err(createStructure(maker1.auth, { employeeId: id, effectiveFrom: "2025-07-01", gross: "1000" }, meta));
     expect(e.message).toMatch(/exit date/i);
-    const list = await call(salaryEmployeesGet, "/api/v1/salary/employees", maker1);
-    expect((list.json.data as { employees: { id: string; needsExitDate: boolean }[] }).employees.find((x) => x.id === id)?.needsExitDate).toBe(true);
+    expect((await structureEmployees()).find((x) => x.id === id)?.needsExitDate).toBe(true);
     // No exit date is ever inferred; the employee also never appears on a sheet (not eligible: inactive is fine, dates decide).
     expect((await prisma.employee.findUniqueOrThrow({ where: { id } })).exitDate).toBeNull();
   });
 
-  it("the employee picker returns only code, name, status and dates (S13)", async () => {
-    const r = await call(salaryEmployeesGet, "/api/v1/salary/employees", maker1);
-    const row = (r.json.data as { employees: Record<string, unknown>[] }).employees[0];
-    expect(Object.keys(row).sort()).toEqual(["code", "exitDate", "id", "joinDate", "name", "needsExitDate", "status"]);
+  it("the structure picker and the structures API return only the employee fields the form needs (S13)", async () => {
+    // The form's picker (passed by the server page to the client): no dates, NID, phone or address.
+    expect(Object.keys((await structureEmployees())[0]).sort()).toEqual(["code", "id", "name", "needsExitDate", "status"]);
+    const r = await call(structuresGet, "/api/v1/salary-structures", maker1);
+    expect(r.status).toBe(200);
+    const row = (r.json.data as { rows: { employee: Record<string, unknown> }[] }).rows[0];
+    expect(Object.keys(row.employee).sort()).toEqual(["code", "id", "name"]);
+    expect(JSON.stringify(r.json)).not.toMatch(/"(nid|phone|address|joinDate|exitDate|emergencyContact)"/);
+    // Without salary:VIEW the same request is refused (the full matrix is in "privacy of every salary endpoint").
+    expect((await call(structuresGet, "/api/v1/salary-structures", manager)).status).toBe(403);
+    // The unused employee picker endpoint (not in the approved API of §5.2) was removed in the 6c audit.
+    expect(existsSync("src/app/api/v1/salary/employees/route.ts")).toBe(false);
   });
 });
 
@@ -254,6 +261,11 @@ describe("generate, edit, submit, approve = post (P4) and reverse directly", () 
     expect((await sheet(id)).status).toBe("REVERSED");
     const log = await prisma.auditLog.findFirstOrThrow({ where: { entityId: id, action: "REVERSE" } });
     expect(JSON.stringify(log.after)).toContain("salary:APPROVE");
+    // S13 regression: the evidence key is exactly the permission name, with the right values; no employee field leaks.
+    const auth = (log.after as { authorization: { permissions: Record<string, unknown>; actorId: string } }).authorization;
+    expect(auth.actorId).toBe(adminB.user.id);
+    expect(auth.permissions).toEqual({ "salary:APPROVE": true, superAdmin: false });
+    expect(JSON.stringify(log.after)).not.toMatch(/"(nid|salary|gross|net|phone|address)"\s*:/);
     expect((await err(reverseSheet(adminB.auth, id, { reason: "again" }, meta))).code).toBe("BUSINESS_RULE");
     const again = await gen("2025-07");
     expect(again).not.toBe(id);
@@ -341,6 +353,55 @@ describe("stale and incomplete drafts (OD-3), zero lines (OD-4) and concurrency"
     expect(((results.find((r) => r.status === "rejected") as PromiseRejectedResult).reason as { code: string }).code).toBe("CONFLICT");
     expect(await prisma.salarySheet.count({ where: { month: d("2026-02-01") } })).toBe(1);
   });
+
+  it("OD-3 at approval: an employee who becomes eligible with a structure after submission blocks the approval", async () => {
+    const { id, approvalId } = await submitted("2026-06");
+    // Eligible in Jun 2026 only, so no other month of this file changes.
+    const e9 = await employee("S6C-9", "2026-06-01", "INACTIVE", "2026-06-30");
+    await createStructure(maker1.auth, { employeeId: e9, effectiveFrom: "2026-06-01", gross: "8000" }, meta);
+    expect((await getSheet(id, accountant.auth)).blockers.map((b) => b.code)).toEqual(["SHEET_INCOMPLETE"]);
+    const before = await prisma.journalEntry.count();
+    const e = await err(approveReq(approvalId, accountant));
+    expect(e.code).toBe("BUSINESS_RULE");
+    expect(e.details).toMatchObject({ code: "SHEET_INCOMPLETE" });
+    expect(e.message).not.toMatch(/8000|8,000/); // no amounts in the refusal
+    expect((await sheet(id)).status).toBe("SUBMITTED");
+    expect((await prisma.approvalRequest.findUniqueOrThrow({ where: { id: approvalId } })).status).toBe("PENDING");
+    expect(await prisma.journalEntry.count()).toBe(before);
+    expect(await prisma.auditLog.count({ where: { entityId: id, action: "APPROVE_REFUSED" } })).toBe(1);
+    // The supported way on: reject, recalculate (the maker), submit again, approve.
+    await approveReq(approvalId, accountant, "REJECTED", "Missing S6C-9");
+    await recalculateSheet(maker1.auth, id, { confirm: true }, meta);
+    const again = await submitSheet(maker1.auth, id, meta);
+    await approveReq(again.approvalId, accountant);
+    expect((await sheet(id)).status).toBe("POSTED");
+    const je = await prisma.journalEntry.findFirstOrThrow({ where: { source: "SALARY", sourceId: id }, include: { lines: true } });
+    expect(je.lines.some((l) => l.employeeId === e9)).toBe(true);
+  });
+
+  it("recalculation removes a line whose employee left before the month, records the editor and refreshes the version", async () => {
+    const e10 = await employee("S6C-10", "2025-01-01");
+    await createStructure(maker1.auth, { employeeId: e10, effectiveFrom: "2026-07-01", gross: "7000" }, meta);
+    const id = await gen("2026-07", maker1);
+    const v0 = await getSheet(id, maker2.auth);
+    const line = v0.lines.find((l) => l.code === "S6C-1")!;
+    expect(v0.lines.map((l) => l.code)).toContain("S6C-10");
+    await prisma.employee.update({ where: { id: e10 }, data: { status: "INACTIVE", exitDate: d("2026-06-30") } }); // so no later month includes S6C-10
+    const r = await recalculateSheet(maker2.auth, id, { confirm: true }, meta);
+    expect(r.removed.map((x) => x.code)).toEqual(["S6C-10"]);
+    const v1 = await getSheet(id, maker2.auth);
+    expect(v1.lines.map((l) => l.code)).not.toContain("S6C-10");
+    expect(v1.calculatedAt).not.toBe(v0.calculatedAt);
+    expect(await prisma.salarySheetEditor.count({ where: { sheetId: id, userId: maker2.user.id } })).toBe(1);
+    // The same user recalculates again with no change: the version still moves on (it was the defect: a stale form
+    // opened before the recalculation could save over it).
+    await recalculateSheet(maker2.auth, id, { confirm: true }, meta);
+    const v2 = await getSheet(id, maker2.auth);
+    expect(v2.calculatedAt).not.toBe(v1.calculatedAt);
+    const stale = await err(editLine(maker2.auth, id, line.id, { components: [], expectedCalculatedAt: v1.calculatedAt }, meta));
+    expect(stale.code).toBe("CONFLICT");
+    await editLine(maker2.auth, id, line.id, { components: [], expectedCalculatedAt: v2.calculatedAt }, meta);
+  });
 });
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -379,6 +440,23 @@ describe("reversal by request above the threshold (P1, O1, OD-1) and P3", () => 
     expect((await sheet(id)).status).toBe("REVERSED");
     expect((await prisma.salarySheetReversal.findUniqueOrThrow({ where: { sheetId: id } })).approvalId).toBe(reqId);
     await setThreshold("100000");
+  });
+
+  it("OD-1 does not stop an own-line user from asking for a reversal above the threshold; another user approves it", async () => {
+    const { id } = await posted("2026-05", accountant);
+    await setThreshold("1000");
+    try {
+      const r = await reverseSheet(adminC.auth, id, { reason: "Wrong month" }, meta);
+      expect(r.status).toBe("PENDING_APPROVAL");
+      const reqId = (r as { approvalId: string }).approvalId;
+      expect((await err(approveReq(reqId, adminC))).code).toMatch(/FORBIDDEN|BUSINESS_RULE/); // requester and own line
+      expect((await sheet(id)).status).toBe("POSTED");
+      await approveReq(reqId, adminB);
+      expect((await sheet(id)).status).toBe("REVERSED");
+      expect((await prisma.salarySheetReversal.findUniqueOrThrow({ where: { sheetId: id } })).createdById).toBe(adminB.user.id);
+    } finally {
+      await setThreshold("100000");
+    }
   });
 
   it("OD-1 in direct SQL: a reversal row written for an own-line user is refused", async () => {
@@ -422,9 +500,8 @@ describe("privacy of every salary endpoint", () => {
         await call(submitPost, `/api/v1/salary-sheets/${any.id}/submit`, who, { method: "POST", body: {}, params: p, idempotencyKey: `p6-${who.user.id}` }),
         await call(reversePost, `/api/v1/salary-sheets/${any.id}/reverse`, who, { method: "POST", body: { reason: "x" }, params: p, idempotencyKey: `p7-${who.user.id}` }),
         await call(salaryApprovalsGet, "/api/v1/salary/approvals", who),
-        await call(salaryEmployeesGet, "/api/v1/salary/employees", who),
       ].map((r) => r.status);
-      expect(st).toEqual(Array(12).fill(403));
+      expect(st).toEqual(Array(11).fill(403));
     }
     expect(await prisma.salarySheet.count({ where: { month: d("2026-03-01") } })).toBe(0);
   });

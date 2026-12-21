@@ -41,7 +41,7 @@ export default async function SalaryApprovalsPage({ searchParams }: { searchPara
             {rows.map((r) => {
               const own = r.requestedById === auth.user.id;
               const hard = r.blockers.find((b) => b.code === "MAKER" || b.code === "OWN_LINE");
-              const monthOpen = r.blockers.find((b) => b.code === "MONTH_OPEN");
+              const monthOpen = r.blockers.find((b) => b.code !== "MAKER" && b.code !== "OWN_LINE"); // month open, or stale / incomplete (OD-3)
               const decidable = r.status === "PENDING" && !own && canDecide(auth, r.type);
               return (
                 <tr key={r.id}>

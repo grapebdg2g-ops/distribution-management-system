@@ -93,7 +93,7 @@ export async function updateStructure(actor: AuthContext, id: string, raw: unkno
 export async function listStructures(q: { employeeId?: string } = {}) {
   const rows = await prisma.employeeSalaryStructure.findMany({
     where: q.employeeId ? { employeeId: q.employeeId } : {},
-    include: { components: { orderBy: [{ type: "asc" }, { name: "asc" }] }, employee: { select: EMPLOYEE_SELECT } },
+    include: { components: { orderBy: [{ type: "asc" }, { name: "asc" }] }, employee: { select: { id: true, code: true, name: true } } },
     orderBy: [{ employeeId: "asc" }, { effectiveFrom: "desc" }],
     take: 500,
   });
@@ -113,13 +113,10 @@ export async function listStructures(q: { employeeId?: string } = {}) {
 }
 
 /** Employees for the structure form (explicit selection; Q2: those inactive without an exit date are flagged). */
+/** The structure form's employee picker: only what the form shows and Q2 needs (S13: no NID, phone, address or dates). */
 export async function structureEmployees() {
-  const rows = await prisma.employee.findMany({ select: { ...EMPLOYEE_SELECT, joinDate: true }, orderBy: { code: "asc" } });
-  return rows.map((e) => ({
-    id: e.id, code: e.code, name: e.name, status: e.status,
-    joinDate: e.joinDate ? dbDateToISO(e.joinDate) : null, exitDate: e.exitDate ? dbDateToISO(e.exitDate) : null,
-    needsExitDate: e.status === "INACTIVE" && !e.exitDate,
-  }));
+  const rows = await prisma.employee.findMany({ select: EMPLOYEE_SELECT, orderBy: { code: "asc" } });
+  return rows.map((e) => ({ id: e.id, code: e.code, name: e.name, status: e.status, needsExitDate: e.status === "INACTIVE" && !e.exitDate }));
 }
 
 export async function userNames(ids: (string | null | undefined)[]) {

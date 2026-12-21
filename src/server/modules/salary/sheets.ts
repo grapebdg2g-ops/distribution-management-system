@@ -218,7 +218,7 @@ export async function recalculateSheet(actor: AuthContext, sheetId: string, raw:
     if (negative.length) throw rule(`The net salary would be negative for ${negative.join(", ")}; change their one-time components first`, { code: "NEGATIVE_NET" });
     if (diff.added.length + diff.removed.length + diff.changed.length === 0) {
       // Nothing changed: the recalculation is still an action on the draft by this user (OD-2).
-      await tx.salarySheet.update({ where: { id: sheetId }, data: { calculatedById: actor.user.id } });
+      await tx.salarySheet.update({ where: { id: sheetId }, data: { calculatedById: actor.user.id, calculatedAt: new Date() } });
       await recordMaker(tx, sheetId);
     } else {
       for (const l of diff.removed) {
@@ -233,7 +233,7 @@ export async function recalculateSheet(actor: AuthContext, sheetId: string, raw:
         await tx.salarySheetLine.update({ where: { id: line.id }, data: { structureId: to.structureId, gross: to.gross, allowances: t.allowances, deductions: t.deductions, net: t.net } });
       }
       for (const d of diff.added) await createLine(tx, sheetId, d);
-      await tx.salarySheet.update({ where: { id: sheetId }, data: { calculatedById: actor.user.id } });
+      await tx.salarySheet.update({ where: { id: sheetId }, data: { calculatedById: actor.user.id, calculatedAt: new Date() } });
       await recordMaker(tx, sheetId);
     }
     await audit(tx, {
@@ -280,7 +280,7 @@ async function makersOf(db: Db, s: { id: string; createdById: string; calculated
 }
 
 /** Why this user may not approve this sheet now (empty = may approve); also used to hide the Approve button. */
-export async function approvalBlockers(db: Db, actorId: string, s: { id: string; createdById: string; calculatedById: string; submittedById: string | null; periodEnd: Date; month: Date }, today = todayISO()) {
+export async function approvalBlockers(db: Db, actorId: string, s: { id: string; sheetNo: string; createdById: string; calculatedById: string; submittedById: string | null; periodEnd: Date; month: Date }, today = todayISO()) {
   const out: { code: string; message: string }[] = [];
   if ((await makersOf(db, s)).has(actorId)) out.push({ code: "MAKER", message: "You created, edited or submitted this sheet, so another user must approve it (S7)" });
   const emp = await employeeOfUser(db, actorId);
@@ -290,6 +290,15 @@ export async function approvalBlockers(db: Db, actorId: string, s: { id: string;
   const periodEnd = iso(s.periodEnd);
   if (!salaryMonthClosed(periodEnd, today)) {
     out.push({ code: "MONTH_OPEN", message: `Salary for ${monthLabel(iso(s.month))} can be approved from ${isoToDMY(approvableFrom(periodEnd))}.` });
+  }
+  // OD-3 and the stale rule again at approval: a structure or employee date that changed after submission (for an
+  // employee not on the sheet, whose structures 6a does not lock) means the sheet must go back to draft.
+  const c = await computeMonth(db, iso(s.month), periodEnd);
+  const diff = diffLines(await sheetLines(db, s.id), c.included);
+  if (diff.changed.length || diff.removed.length) {
+    out.push({ code: "SHEET_STALE", message: `The salary structures or employee dates changed since ${s.sheetNo} was submitted; reject it so it can be recalculated` });
+  } else if (diff.added.length) {
+    out.push({ code: "SHEET_INCOMPLETE", message: `${diff.added.map((d) => d.code).join(", ")} ${diff.added.length === 1 ? "is" : "are"} eligible with a salary structure but not on ${s.sheetNo}; reject it so it can be recalculated (OD-3)` });
   }
   return out;
 }
@@ -315,6 +324,7 @@ export async function decideSalarySheet(actor: AuthContext, approvalId: string, 
     if (blockers.length) {
       const b = blockers[0];
       if (b.code === "MONTH_OPEN") throw rule(b.message, { code: "SALARY_MONTH_OPEN" });
+      if (b.code === "SHEET_STALE" || b.code === "SHEET_INCOMPLETE") throw rule(b.message, { code: b.code });
       throw forbidden(b.message);
     }
     const lines = await tx.salarySheetLine.findMany({ where: { sheetId: s.id }, select: { employeeId: true, net: true } });

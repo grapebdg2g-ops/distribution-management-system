@@ -25,7 +25,7 @@ import {
  * salary:APPROVE and a reason. At or below posting.journalApprovalThreshold (on the sheet journal's total) a direct
  * reversal, never by the sheet's original poster; above it a SALARY_SHEET_REVERSAL request decided by another user
  * (O1: the original poster may approve another user's request). OD-1: a user whose own salary is on the sheet neither
- * reverses it nor approves its reversal. Every attempt and outcome is audited with the authorization evidence.
+ * reverses it directly nor approves its reversal request (asking for one above the threshold is not restricted). Every attempt and outcome is audited with the authorization evidence.
  * The database enforces the same (migrations 20261220000900 and 20261220001100).
  */
 
@@ -56,7 +56,6 @@ export async function reverseSheet(actor: AuthContext, sheetId: string, raw: unk
   return auditSalaryRefusal(actor, { action: "REVERSE_REFUSED", entity: SALARY_SHEET_ENTITY, entityId: sheetId, details: { reason: v.reason } }, meta, async () => {
     if (!can(actor, "salary", "APPROVE")) throw forbidden("Reversing a salary sheet needs the salary approve permission");
     const s = await loadPosted(prisma, sheetId);
-    if (await onSheet(prisma, actor.user.id, sheetId)) throw forbidden(OWN); // OD-1
     const pending = await prisma.approvalRequest.findFirst({ where: { type: "SALARY_SHEET_REVERSAL", entity: SALARY_SHEET_REVERSAL_ENTITY, entityId: sheetId, status: "PENDING" } });
     if (pending) throw rule(`A reversal of ${s.sheetNo} is already waiting for approval`, { code: "REVERSAL_PENDING" });
     const threshold = await approvalThreshold(prisma);
@@ -74,6 +73,8 @@ export async function reverseSheet(actor: AuthContext, sheetId: string, raw: unk
       });
       return { status: "PENDING_APPROVAL" as const, id: sheetId, approvalId: r.id, threshold: moneyStr(threshold) };
     }
+    // OD-1 covers the direct reversal and the approval of a request (decideSheetReversal); asking for one stays open.
+    if (await onSheet(prisma, actor.user.id, sheetId)) throw forbidden(OWN);
     if (s.approvedById === actor.user.id) throw forbidden(`Your approval posted ${s.sheetNo}, so another user must reverse it (P1)`);
     return salaryTx(actor, async (tx) => ({ status: "REVERSED" as const, id: sheetId, ...(await applySheetReversal(tx, actor, sheetId, { reason: v.reason, approvalRequestId: null }, meta)) }));
   });
