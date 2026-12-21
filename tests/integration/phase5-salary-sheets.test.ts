@@ -13,6 +13,8 @@ import { reverseSheet } from "@/server/modules/salary/reversals";
 import { decide } from "@/server/modules/approvals/decide";
 import { postJournal, reverseJournal } from "@/server/posting/journal";
 import { runChecks } from "../../scripts/verify-ledgers";
+import { lockPeriod, requestClose, requestUnlock } from "@/server/modules/accounting/period";
+import { dbDateToISO as dbDate } from "@/lib/dates";
 import { TODAY, freshDb, fundAccount, meta, superAdmin, userWithCustomRole, userWithRole } from "../helpers";
 import { call } from "../http";
 import { GET as approvalsGet } from "@/app/api/v1/approvals/route";
@@ -532,17 +534,116 @@ describe("concurrent decisions and reversals (rows 28, 36)", () => {
 });
 
 // ---------------------------------------------------------------------------------------------------------------
-describe("period lock and db:verify", () => {
-  it("approving into a locked period fails and leaves the sheet SUBMITTED with one APPROVE_REFUSED entry", async () => {
+describe("period lock, closed year and db:verify", () => {
+  it("lock → approval refused (service and database) → unlock through the workflow → posts exactly once", async () => {
     const { id, approvalId } = await submitted("2026-03");
     const fy = await prisma.financialYear.findFirstOrThrow({ where: { name: "FY 2025-26 (6c test)" } });
-    await prisma.financialYear.update({ where: { id: fy.id }, data: { lockedThrough: d("2026-03-31"), lockedAt: new Date(), lockedById: accountant.user.id } });
+    // Lock through the sheet's last day with the existing workflow (accounting:APPROVE). A SUBMITTED salary sheet is
+    // not a period blocker (plan §11: approvers reject a sheet that can no longer post).
+    await lockPeriod(accountant.auth, fy.id, { lockedThrough: "2026-03-31" }, meta);
+    const journals = await prisma.journalEntry.count();
     const e = await err(approveReq(approvalId, accountant));
     expect(e.code).toMatch(/PERIOD_CLOSED|BUSINESS_RULE/);
+    expect(e.message).toMatch(/locked through 31-03-2026/);
     expect((await sheet(id)).status).toBe("SUBMITTED");
+    expect((await sheet(id)).journalEntryId).toBeNull();
     expect((await prisma.approvalRequest.findUniqueOrThrow({ where: { id: approvalId } })).status).toBe("PENDING");
     expect(await prisma.journalEntry.count({ where: { source: "SALARY", sourceId: id } })).toBe(0);
+    expect(await prisma.journalEntry.count()).toBe(journals);
     expect(await prisma.auditLog.count({ where: { entityId: id, action: "APPROVE_REFUSED" } })).toBe(1);
+    // Database: a salary journal written straight into the locked period, and the sheet marked POSTED by hand.
+    const raw = await err(prisma.journalEntry.create({ data: { entryNo: "RAW-6C-LOCK", date: d("2026-03-31"), financialYearId: fy.id, source: "SALARY", sourceId: id, narration: "raw", totalDebit: "1", totalCredit: "1", createdById: accountant.user.id } }));
+    expect(raw.message).toMatch(/DMS_PERIOD_LOCKED/);
+    const hand = await err(withTx((tx) => tx.salarySheet.update({ where: { id }, data: { status: "POSTED", approvedById: accountant.user.id } })));
+    expect(hand.message).toMatch(/DMS_/);
+    expect((await sheet(id)).status).toBe("SUBMITTED");
+
+    // Unlock through the existing workflow: an Admin asks, another Admin / Super Admin approves.
+    const u = await requestUnlock(adminB.auth, fy.id, { lockedThrough: null, reason: "Post the March salary sheet" }, meta);
+    await decide(admin.auth, u.approvalId, "APPROVED", "Agreed", meta);
+    expect((await prisma.financialYear.findUniqueOrThrow({ where: { id: fy.id } })).lockedThrough).toBeNull();
+
+    await approveReq(approvalId, accountant);
+    expect((await sheet(id)).status).toBe("POSTED");
+    expect(await prisma.journalEntry.count({ where: { source: "SALARY", sourceId: id } })).toBe(1);
+    const je = await prisma.journalEntry.findFirstOrThrow({ where: { source: "SALARY", sourceId: id } });
+    expect(dbDate(je.date)).toBe("2026-03-31");
+    // A retry, by the same or another approver, changes nothing.
+    expect((await err(approveReq(approvalId, accountant))).code).toMatch(/BUSINESS_RULE|CONFLICT/);
+    expect((await err(approveReq(approvalId, adminB))).code).toMatch(/BUSINESS_RULE|CONFLICT/);
+    expect(await prisma.journalEntry.count({ where: { source: "SALARY", sourceId: id } })).toBe(1);
+    expect(await prisma.auditLog.count({ where: { entityId: id, action: "POST" } })).toBe(1);
+  });
+
+  it("a closed financial year: approval refused, nothing recorded; the year is never reopened; rejecting is the way on", async () => {
+    // A test-only earlier year, closed through the existing workflow (lock to its end, request, independent approval).
+    const fy24 = await prisma.financialYear.create({ data: { name: "FY 2024-25 (6c test)", startDate: d("2024-07-01"), endDate: d("2025-06-30") } });
+    const e8 = await employee("S6C-8", "2025-01-01", "INACTIVE", "2025-06-30"); // May and Jun 2025 only
+    await createStructure(maker1.auth, { employeeId: e8, effectiveFrom: "2025-05-01", gross: "6000" }, meta);
+    await posted("2025-05"); // the year's activity, so its close writes the closing entry (see Phase 4 note in DEVELOPMENT.md)
+    const { id, approvalId } = await submitted("2025-06");
+    await lockPeriod(accountant.auth, fy24.id, { lockedThrough: "2025-06-30" }, meta);
+    const c = await requestClose(adminB.auth, fy24.id, { reason: "Year end (test)" }, meta);
+    await decide(admin.auth, c.approvalId, "APPROVED", "Closed", meta);
+    expect((await prisma.financialYear.findUniqueOrThrow({ where: { id: fy24.id } })).isClosed).toBe(true);
+
+    const journals = await prisma.journalEntry.count();
+    const reversals = await prisma.salarySheetReversal.count();
+    const e = await err(approveReq(approvalId, accountant));
+    expect(e.code).toMatch(/PERIOD_CLOSED|BUSINESS_RULE/);
+    expect(e.message).toMatch(/closed|locked/);
+    expect((await sheet(id)).status).toBe("SUBMITTED");
+    expect((await sheet(id)).journalEntryId).toBeNull();
+    expect((await prisma.approvalRequest.findUniqueOrThrow({ where: { id: approvalId } })).status).toBe("PENDING");
+    expect(await prisma.journalEntry.count()).toBe(journals);
+    expect(await prisma.salarySheetReversal.count()).toBe(reversals);
+    expect(await prisma.auditLog.count({ where: { entityId: id, action: "APPROVE_REFUSED" } })).toBe(1);
+    expect(await prisma.auditLog.count({ where: { entityId: id, action: "POST" } })).toBe(0);
+    // Database: no journal into the closed year.
+    const raw = await err(prisma.journalEntry.create({ data: { entryNo: "RAW-6C-CLOSED", date: d("2025-06-30"), financialYearId: fy24.id, source: "SALARY", sourceId: id, narration: "raw", totalDebit: "1", totalCredit: "1", createdById: accountant.user.id } }));
+    expect(raw.message).toMatch(/DMS_PERIOD_LOCKED|DMS_FY_CLOSED/);
+
+    // Reopening is not supported (Phase 4): neither through the unlock workflow nor in the database.
+    expect((await err(requestUnlock(adminB.auth, fy24.id, { lockedThrough: null, reason: "Reopen" }, meta))).message).toMatch(/closed and can never be reopened/);
+    expect((await err(prisma.financialYear.update({ where: { id: fy24.id }, data: { isClosed: false } }))).message).toMatch(/DMS_FY_CLOSED_FINAL/);
+    // The supported way on: the approver rejects the sheet back to draft (plan §11).
+    await approveReq(approvalId, accountant, "REJECTED", "The year is closed");
+    expect((await sheet(id)).status).toBe("DRAFT");
+    expect(await prisma.journalEntry.count({ where: { source: "SALARY", sourceId: id } })).toBe(0);
+  });
+
+  it("db:verify's merged sheet-reversal check reports OD-1 (a) and (b) written past the triggers", async () => {
+    const CHECK = "Salary sheet reversals: mirror journal, sheet reversed, never after a payment; above the limit approved by a second person; direct ones not by the sheet's approver; never reversed or approved by a user on the sheet (OD-1)";
+    const report = async () => (await runChecks(url)).find((r) => r.name === CHECK)!;
+    const tamper = (table: string, sql: string) => prisma.$transaction(async (tx) => {
+      await tx.$executeRawUnsafe(`ALTER TABLE "${table}" DISABLE TRIGGER USER`);
+      await tx.$executeRawUnsafe(sql);
+      await tx.$executeRawUnsafe(`ALTER TABLE "${table}" ENABLE TRIGGER USER`);
+    });
+    expect((await report()).ok).toBe(true);
+    // (a) a direct reversal whose writer is a user on the sheet (adminC's employee E5 is on every sheet).
+    const direct = await prisma.salarySheetReversal.findFirstOrThrow({ where: { approvalId: null } });
+    await tamper("salary_sheet_reversals", `UPDATE "salary_sheet_reversals" SET "createdById" = '${adminC.user.id}' WHERE "id" = '${direct.id}'`);
+    try {
+      const r = await report();
+      expect(r.ok).toBe(false);
+      expect(r.problems.join(" | ")).toContain(`${direct.reversalNo}`);
+      expect(r.problems.join(" | ")).toMatch(/reversed by a user on the sheet \(S10b, OD-1\)/);
+    } finally {
+      await tamper("salary_sheet_reversals", `UPDATE "salary_sheet_reversals" SET "createdById" = '${direct.createdById}' WHERE "id" = '${direct.id}'`);
+    }
+    // (b) a reversal request approved by a user on the sheet.
+    const byRequest = await prisma.salarySheetReversal.findFirstOrThrow({ where: { approvalId: { not: null } } });
+    const req = await prisma.approvalRequest.findUniqueOrThrow({ where: { id: byRequest.approvalId! } });
+    await tamper("approval_requests", `UPDATE "approval_requests" SET "decidedById" = '${adminC.user.id}' WHERE "id" = '${req.id}'`);
+    try {
+      const r = await report();
+      expect(r.ok).toBe(false);
+      expect(r.problems.join(" | ")).toMatch(/approved by a user on the sheet \(S10b, OD-1\)/);
+    } finally {
+      await tamper("approval_requests", `UPDATE "approval_requests" SET "decidedById" = '${req.decidedById}' WHERE "id" = '${req.id}'`);
+    }
+    expect((await report()).ok).toBe(true);
   });
 
   it("db:verify passes after the whole workflow, including the OD-1 rule", async () => {

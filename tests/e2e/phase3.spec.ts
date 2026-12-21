@@ -218,7 +218,9 @@ test.describe.serial("Phase 3 sales", () => {
     await addProduct(page, "Mango", "Mango Juice 250ml");
     await expect(page.getByText(/on open orders 0/)).toBeVisible();
     await page.getByLabel("Quantity of Mango Juice 250ml").fill("4");
-    await page.getByLabel("Delivery date").fill("20-12-2026");
+    // Tomorrow in Dhaka: a fixed date here stopped working once it was in the past (delivery cannot be before the order).
+    const t = new Date(Date.now() + 6 * 3600_000 + 86_400_000);
+    await page.getByLabel("Delivery date").fill(`${String(t.getUTCDate()).padStart(2, "0")}-${String(t.getUTCMonth() + 1).padStart(2, "0")}-${t.getUTCFullYear()}`);
     await page.getByRole("button", { name: "Save as draft" }).click();
     await expect(page.getByRole("heading", { name: "Draft sales order" })).toBeVisible();
     await expect(page.getByRole("button", { name: "Confirm order" })).toHaveCount(0); // no orders:POST
