@@ -1,6 +1,6 @@
 # Phase 5 Step 6d — Salary payments, Pay sheet, unpaid salary, payment reversal: plan
 
-> **Status:** PLAN — written 21-12-2026 for owner review. Branch `phase-5` at `907029f` (equal to `origin/phase-5`; CI on `907029f`: both jobs succeeded). Open owner decisions OD-7 – OD-10 are listed in §10.
+> **Status:** PLAN — written 21-12-2026. Owner decisions OD-7 – OD-10 **OWNER APPROVED** as recommended (21-12-2026, §10). Branch `phase-5` at `907029f` when written (CI on `907029f`: both jobs succeeded); committed as a plan document only (`b87e14b`).
 >
 > **Step 6d is NOT implemented.** No code, migration, schema, seed, test, fixture, permission or configuration was written or changed for this plan. Implementation starts only after the owner approves this plan and authorizes Step 6d (S15, C7).
 >
@@ -131,9 +131,11 @@ Unpaid (never stored) = net − Σ payments + Σ reversed payments; per employee
 3. Pages.
 4. Tests (§8), full regression, docs (DEVELOPMENT.md 6d row, this plan's status), commit and push; owner review (S15).
 
-## 10. Open owner decisions
+## 10. Owner decisions — OWNER APPROVED (21-12-2026)
 
-| # | Question | Why it is open | Recommendation |
+The owner accepted every recommendation below on 21-12-2026 (for OD-7 and OD-8 the recommendation, not the alternative).
+
+| # | Question | Why it was open | Decision (owner approved 21-12-2026: the recommendation) |
 |---|---|---|---|
 | **OD-7** | May the **paid employee's own login** *ask* for a reversal of their payment above the threshold (not perform it, not approve it)? | Q3 forbids the payee's login to **reverse** the payment and to **approve** its request; it says nothing about **requesting**. Q1 lets the recorder request; OD-1 as approved in the 6c audit lets an own-line user request a sheet reversal. | **Allow requesting**, refuse performing and approving (service and database already refuse those). Consistent with Q1 and OD-1; an independent approver still decides. *Alternative:* refuse the request too (service only; the database has no request-time rule). |
 | **OD-8** | The **OD-5 window grows** with payments: cash / bank ledgers and payment journals show per-employee salary amounts (and the employee on the journal line) to users with accounting / report / audit view rights until 6e. | OD-5 covered 6100 / 2410 sheet journals; P6 (cash / bank masking) is a 6e item. | **Keep the approved order** (masking in 6e) and extend the existing **mandatory deployment restriction** to payments: no real salary payments in any production or shared database, branch not deployed, until 6e is complete. *Alternative:* move the cash / bank masking of salary payment lines into 6d. |
@@ -154,6 +156,6 @@ Unpaid (never stored) = net − Σ payments + Σ reversed payments; per employee
 ## 12. Declarations
 - Steps 6a, 6b and 6c are complete, approved and unchanged by this plan.
 - **Step 6d is not implemented.** This document is a plan only; no code, migration, schema, seed, test, permission or configuration changed. PR #4 stays Draft.
-- Approved decisions are applied as written. Points they do not settle are listed in §10 instead of being decided here.
+- Approved decisions are applied as written. Points they did not settle are listed in §10 and were decided by the owner (21-12-2026).
 
-*End of Step 6d plan. Awaiting the owner's decisions on OD-7 – OD-10 and authorization to implement.*
+*End of Step 6d plan. OD-7 – OD-10 owner approved as recommended (21-12-2026). Awaiting the owner's approval of the plan and authorization to implement Step 6d.*
