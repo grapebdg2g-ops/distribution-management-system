@@ -1,6 +1,8 @@
 # Phase 5 Step 6c — Salary structures, sheets, approval = posting, whole-sheet reversal: plan
 
-> **Status:** PLAN — owner decisions OD-1 – OD-6 **OWNER APPROVED** as recommended (20-12-2026, §10.1). Implementation not authorized yet. Written 20-12-2026. Branch `phase-5` at `333212a` (equal to `origin/phase-5`; CI on `333212a`: both jobs succeeded) when written; committed as a plan document only.
+> **Current status (21-12-2026):** **IMPLEMENTED** — authorized and committed in `727be62`; final audit, corrections and verification recorded in §12. Awaiting owner review; PR #4 stays Draft. The status notes below are kept as written when the plan was approved.
+>
+> **Status (as written):** PLAN — owner decisions OD-1 – OD-6 **OWNER APPROVED** as recommended (20-12-2026, §10.1). Implementation not authorized yet. Written 20-12-2026. Branch `phase-5` at `333212a` (equal to `origin/phase-5`; CI on `333212a`: both jobs succeeded) when written; committed as a plan document only.
 >
 > **Step 6c is NOT implemented.** No code, migration, schema, seed, test, fixture, permission or configuration was written or changed for this plan. The owner approved the recommendations for OD-1 – OD-6 on 20-12-2026 (§10.1). Implementation starts only after the owner's separate, explicit authorization (S15, C7).
 >
@@ -401,3 +403,53 @@ The owner accepted every recommendation below on 20-12-2026. For OD-5 that is th
 - Approved decisions are applied as written. Where they do not settle a point, it is listed in §10.1 instead of being decided here.
 
 *End of Step 6c plan. OD-1 – OD-6 owner approved as recommended (20-12-2026). Awaiting the owner's separate, explicit authorization to implement Step 6c.*
+
+---
+
+## 12. Implementation and final audit record (added 21-12-2026)
+
+This section records what was built and what the final audit found. It does not change any decision above; where the implementation differs from a technical expectation of this plan, the difference is stated here.
+
+### 12.1 Implementation
+
+Committed in `727be62` (CI: both jobs succeeded). Migration `20261220001100_phase5_salary_sheet_rules` (§4, additive). Services, API (§5.2), pages (§5.3), the Approvals routing and privacy rules (§7), and the tests of §9.
+
+### 12.2 Differences from the plan's technical expectations
+
+| Item | Plan | As built | Why it is equivalent |
+|---|---|---|---|
+| `db:verify` count (§3, test 41) | 47 → 48 with a new OD-1 check | **Still 47.** The OD-1 rule was merged into the existing check "Salary sheet reversals …" (it now also names a reversal created by, or a reversal request approved by, a user whose linked employee has a line on the sheet), and the protection check now requires both 1100 triggers. | Same coverage, no duplicate check: a test writes an own-line reversal (OD-1 (a)) and an own-line approval (OD-1 (b)) in direct SQL past the triggers and the merged check reports each. |
+| `GET /api/v1/salary/employees` | Not in §5.2 | Added in `727be62` as a picker, used by no page; **removed in the audit** (12.3 #4) | The pages build their pickers on the server; nothing in §5 needs it. |
+
+### 12.3 Final audit (21-12-2026): defects found and corrected
+
+| # | Defect | Cause | Correction | Regression test |
+|---|---|---|---|---|
+| 1 | OD-1 applied too widely: a user whose own salary is on a sheet could not **ask** for its reversal above the threshold (refused in the service, button hidden). OD-1 forbids only (a) the direct reversal and (b) approving the request. | The own-line check ran before the threshold branch. | The check runs only on the direct path; the page offers "Request reversal" to such a user above the threshold and never a direct reversal. The database triggers were already correct (they check the reversal writer and the request's decider only). | "OD-1 does not stop an own-line user from asking…" |
+| 2 | OD-3 not re-checked at approval: an employee who became eligible with a structure **after** submission (their structures are not locked by 6a) could be left off a posted sheet. The same for a changed date making a line stale. | The approval checked makers, own line and P7 only; 6a's commit check covers stale lines, not missing employees. | `approvalBlockers` also compares the sheet with the month as it is now (`SHEET_STALE` / `SHEET_INCOMPLETE`, refusal leaves SUBMITTED + PENDING, audited `APPROVE_REFUSED`); the pages show it as the reason the Approve button is disabled. This enforces approved rules (OD-3, plan §6.5 "on any failure … stale structure or dates"); no new rule. | "OD-3 at approval…" |
+| 3 | The edit version (`calculatedAt`) did not change when the **same** user recalculated, so a form opened before the recalculation could still save. | The recalculation updated only `calculatedById`; with the same user the row did not change and 6a's guard returns early, so its `calculatedAt := clock_timestamp()` never ran. | The recalculation also sets `calculatedAt` (the database then sets its own clock). | "recalculation removes a line…" (also covers the untested "removed" branch and the editor record) |
+| 4 | `GET /api/v1/salary/employees` returned join and exit dates the form never used, accepted an unused `adjustableBefore`, and no page called it. | Built as a picker the pages did not end up needing. | Endpoint removed (not in §5.2, not used by the approved UI); the picker passed by the pages to the client is now id, code, name, status and the Q2 flag only; the structures list returns id, code and name of the employee only. | "the structure picker and the structures API return only…" (authorized 200 with the exact keys; unauthorized 403; the 403 matrix of every salary endpoint) |
+
+### 12.4 Missing tests added
+
+- **Period lock lifecycle:** submit; lock through the month end with the existing `lockPeriod`; approval refused (`locked through 31-03-2026`), sheet SUBMITTED, request PENDING, no journal, one `APPROVE_REFUSED`; the database refuses a raw salary journal in the locked period (`DMS_PERIOD_LOCKED`) and a hand-made POSTED; unlock through the existing workflow (Admin asks, another Admin / Super Admin approves); approval then posts exactly one journal dated the month end; two retries change nothing.
+- **Closed financial year:** a test-only year closed through the existing workflow (lock to the end, close request, independent approval); approval refused, nothing recorded (journal and reversal counts unchanged, no `POST` audit, one `APPROVE_REFUSED`); the database refuses a raw journal there. **Reopening a closed year is not supported** (Phase 4: `DMS_FY_CLOSED_FINAL`; the unlock request is refused "closed and can never be reopened"). The supported way on is to reject the sheet back to draft (§10.2); this is tested.
+- **S13:** the stored evidence key is exactly `salary:APPROVE` with the right values and no employee field. The 6a source-scan test is unchanged since `5acb43f`; 6c builds the key from the permission module's name only so the scan's heuristic for the employee `salary` field does not match a permission key (the scan still runs over every 6c file).
+
+### 12.5 Observations outside 6c (reported, not changed)
+
+- A **SUBMITTED salary sheet does not block** locking or closing its period (`dms_fy_blockers`, Phase 4, lists no salary documents). This matches §10.2 (approvers reject a sheet that can no longer post); adding salary sheets to the blockers would be a new rule for the owner.
+- **Phase 4:** closing a year that has no income, expense or drawings writes no closing entry, but `db:verify`'s closed-year check expects exactly one approved closing entry, so it then reports that year. Found while writing the closed-year test (the test gives its year a posted salary month). Not changed: Phase 4 code, outside 6c.
+
+- **E2E test date (Phase 3, test-only):** `tests/e2e/phase3.spec.ts` filled a fixed delivery date 20-12-2026; from 21-12-2026 the app correctly refused it ("Delivery cannot be before the order date") and the following login test hit the rate limit. The test now uses tomorrow's Dhaka date; no application change.
+
+### 12.6 Verification (21-12-2026)
+
+Unit + integration **678 / 678** (62 files; 673 before the audit + 5 new 6c tests), E2E **54 / 54**, typecheck, lint and build clean, `db:verify` **47 / 47** (fresh install, upgrade and the E2E database), migrations **35** in order with the existing unchanged, clean install (deploy, status, schema diff empty, seed twice) and upgrade (every migration before 1100 on a seeded database, then 1100: row counts unchanged, both triggers added, schema equal to the clean install) on scratch databases since dropped, `npm audit` 0 vulnerabilities, secret scan of the diff clean. `db:verify` reports each of the 47 checks as passed, including no. 45 (sheet reversals, with OD-1) and no. 47 (salary protection, with both 1100 triggers).
+
+### 12.7 OD-5 — deployment restriction (mandatory)
+
+Until Step 6e is implemented and approved, salary amounts appear in the general journal, ledgers, statements and the audit log to anyone who can read those. Therefore, **until Step 6e is complete**: no real salary data may be entered in any production or shared database; no salary operation (structures, sheets, approvals, reversals) may be performed in production; and no salary menu may be shown to production users (there is none: menus stay hidden). This branch must not be deployed to production. This is a release blocker, not an option.
+
+*Step 6c implemented and audited. Awaiting owner review. Step 6d not started.*
+
