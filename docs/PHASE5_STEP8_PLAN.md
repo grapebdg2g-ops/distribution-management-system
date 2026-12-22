@@ -1,0 +1,183 @@
+# Phase 5 Step 8 — Reports menu, XLSX, server-side PDF (M5): library audit and plan
+
+> **Status:** PLAN ONLY, written 22-12-2026 at `4e48aff` on the owner's instruction "Approve 7c, plan Step 8". **No code, no dependency and no migration has been added.** Implementation waits for the owner's answers in §9.
+>
+> **Parent plan:** `docs/PHASE5_PLAN.md` §4 M5, P5-Q11, P5-Q13, §15 row 8. Tags: **[P5-Q·]** = owner approved; **[RECOMMENDED]** = a technical way of carrying out an approved item; **[OWNER DECISION OD-·]** = §9.
+
+---
+
+## 1. Scope
+
+From the approved M5:
+
+1. **Library audit first** (P5-Q13): §2. The owner chooses before anything is installed.
+2. **Reports menu** (P5-Q11): one catalogue at `/reports`, showing only what the user may see. Phase 3 registers and Phase 4 statements stay where they are and are linked.
+3. **One report service** for screen, CSV, XLSX, PDF and print.
+4. **The approved reports** (§4).
+5. **Exports:** the screen's figures, a header, totals, values never formulas, caps, every export audited.
+6. **Bangla in PDF** with correct conjuncts.
+7. **Payslip PDF** (S14).
+
+**Out of scope:** the menu's visibility and the dashboard widget (Step 9: `DELIVERED_PHASE` stays 4, `/reports` is reached by URL); scheduled or e-mailed reports; attachments (Phase 6); any change to an accounting rule.
+
+---
+
+## 2. Library audit (22-12-2026)
+
+Each candidate was installed **outside the repository** in an empty scratch project with install scripts switched off, then checked with `npm audit`. "Packages" is the whole tree.
+
+### 2.1 XLSX writers
+
+| Candidate | Version (last registry change) | Licence | Packages / size | Install scripts | `npm audit` | Verdict |
+|---|---|---|---|---|---|---|
+| **write-excel-file** | 4.1.21 (12-2026) | MIT | 39 / 16 MB | none | 0 | **Recommended** |
+| exceljs (named in ARCHITECTURE.md) | 4.4.0 (12-2024) | MIT | 193 / 53 MB | none | **2 high, 1 moderate** | Rejected |
+| xlsx (SheetJS on npm) | 0.18.5 | Apache-2.0 | 9 / 15 MB | none | **1 high** | Rejected |
+| Own writer on `fflate` | — | — | 0 new (`fflate` is already in our tree) | — | — | Fallback: safe, but our own code to maintain |
+
+**Checked for write-excel-file:**
+- Text `=HYPERLINK("http://x","y")` is stored as a plain string cell, not a formula. Numbers are real number cells with a format, and Bangla text is kept.
+- 10,000 rows × 12 columns took about 0.5 s and 127 MB of process memory.
+- It is the counterpart of `read-excel-file`, which the import already uses.
+
+### 2.2 PDF
+
+| Candidate | Version (last registry change) | Licence | Packages / size | Install scripts | `npm audit` | Verdict |
+|---|---|---|---|---|---|---|
+| **pdfkit** | 0.21.0 (11-2026) | MIT | 12 / 12 MB | none | 0 | **Recommended** |
+| pdfmake | 0.3.16 (12-2026) | MIT | 16 / 24 MB | none | 0 | Built on pdfkit; adds a layer we do not need |
+| @react-pdf/renderer | 4.9.2 (11-2026) | MIT | 57 / 27 MB | none | 0 | Built on pdfkit; larger |
+| jspdf | 4.2.1 (03-2026) | MIT | 23 / 59 MB | **1** | 0 | Rejected: size, install script |
+| pdf-lib | 1.17.1 (05-2022) | MIT | 5 / 26 MB | none | 0 | Rejected: no release since 2022 |
+| puppeteer-core | 26.3.0 (12-2026) | Apache-2.0 | 25 / 34 MB **plus a Chrome installation** | none | 0 | Rejected: a browser on the production server |
+
+Only pdfkit was tested for Bangla; the others were ruled out before that point.
+
+### 2.3 Bangla test with pdfkit
+
+Five lines of synthetic names (among them কৃষ্ণ, শ্রেষ্ঠ, ক্ষুদ্র, উজ্জ্বল, মেসার্স চৌধুরী ট্রেডার্স, ব্রাহ্মণবাড়িয়া, দুগ্ধজাত, স্ত্রী, ত্র্যম্বক, র‍্যাব, বঙ্গবন্ধু) were drawn with pdfkit and compared **by eye** with Chromium drawing the same font.
+
+| Font (OFL 1.1) | Conjuncts and vowel signs | Latin letters and digits | ৳ | Size |
+|---|---|---|---|---|
+| **Hind Siliguri** Regular + Bold | Same as Chromium | **Included** | Yes | 250 + 288 KB |
+| Noto Sans Bengali Regular + Bold | Same as Chromium | **Missing**: a second font and text splitting would be needed | Yes | 143 + 145 KB, plus Noto Sans |
+
+- 5,000 rows × 8 columns with Bangla took about 0.9 s and gave a 275 KB file; only the used glyphs are embedded.
+- **Limit found:** the page looks right, but Bangla **copied or searched** in the PDF can come out in visual order (`স্টোর` → `েস্টার`). Printing and reading are not affected. Data that must be copied belongs in XLSX or CSV.
+
+---
+
+## 3. What exists today
+
+| Item | State |
+|---|---|
+| Phase 3 registers | `/sales/registers`: sales, collections, returns, gross profit by invoice; at most 5,000 rows; CSV |
+| Phase 4 statements | `/accounting/statements`: 11 statements and registers; CSV audited |
+| Salary reports | `/salary/reports`; CSV audited; payslip and sheet print in the browser |
+| Ready functions | Customer due list and ageing, supplier statement, SR statements, target achievement, commission statements, delivery log |
+| Missing | Supplier dues with ageing; everything grouped by product, category, brand, area; stock movement summary; slow-moving; purchases by supplier / product |
+| Permissions | `reports` VIEW / EXPORT / PRINT: Admin, Accountant, Manager, Sales Manager. The SR and Data Entry roles have none |
+| Unaudited CSV exports | Nine from Phases 2–3: sales, registers, collections, pending orders, customers, customer ledger, due list, SR list, stock |
+
+**Security gap found while planning:** the CSV escaping (`csvCell`) lets through a text that starts with `-` and a digit, for example `-2+3+cmd|x`, which a spreadsheet would read as a formula. Step 8a fixes it: such a cell stays unescaped only if it is a plain number. Tests are added.
+
+---
+
+## 4. Reports
+
+Every report needs `reports:VIEW` **and** the view permission in the last column (Phase 5 plan §8). **Net sales** = line total − share of the invoice discount, without VAT, delivery charge and round-off, as in the Phase 3 gross profit register. Posted documents only.
+
+| Group | Report | Filters | Also needs |
+|---|---|---|---|
+| Sales | Net sales by product, category, brand, customer, SR/DSR, area or channel: quantity (product only), sales, returns, net; optional comparison with the previous period of equal length or the same period last year | dates, channel, rep, area, category, brand | `sales` |
+| Collections | By SR/DSR; by money account; field collections against deposits per rep | dates, rep, account | `sales`; `sr` for field cash |
+| Receivables | Due list and ageing, also grouped by SR/DSR and area; same buckets as today (0–30, 31–60, 61–90, 90+) | as-of date, rep, area | `customers` |
+| Profit | Gross profit by product, category, customer, SR/DSR | dates | `sales` |
+| Stock | Summary with value; movement summary (opening, in by type, out by type, closing); slow / non-moving; reorder list | date or range, category, brand | `stock` |
+| Purchases | By supplier and by product: quantity, purchases, returns, net | dates, supplier, category | `purchases` |
+| Suppliers | Dues and ageing, same buckets by purchase date | as-of date | `suppliers` |
+| SR/DSR | Receivable balances and statement; deposits; shortages and write-offs; offsets | dates, rep | `sr` |
+| Commission | Statements by month and rep | months, rep, status | `sr` |
+| Targets | Target achievement (existing function) | months, rep, area | `sr` |
+| Messaging | Delivery log (existing function; recipients masked, no text) | dates, event, channel, status | `messaging` |
+| Linked | Phase 3 registers, Phase 4 statements, salary reports | as today | as today |
+
+**Figures must agree (tests):**
+- Each sales grouping has the same total for the same filters, equal to the sales and returns documents.
+- Receivables total = AR ledger; supplier dues total = AP ledger; stock value = Inventory ledger; SR balances = SR Receivable ledger.
+- Movement summary: opening + in − out = closing.
+- Gross profit by product, category, customer and rep give one total.
+
+---
+
+## 5. Design
+
+- **Report definition:** key, title, group, permissions, filter schema, columns (text / quantity / money / date / percent) and one `run()` that returns rows and totals. All five outputs read that one result, so they cannot differ. Existing functions are called, not copied. Grouping and sums are done in SQL or with decimals, never floats.
+- **Routes:** `/reports` (catalogue), `/reports/{key}`, print layout `/reports/{key}/print`; `GET /api/v1/reports/{key}?format=json|csv|xlsx|pdf`.
+- **Header on every output:** company, report, filters in words, generated by, date and time (Asia/Dhaka). PDF: A4, repeated column heads, "Page x of y".
+- **Permissions:** screen `reports:VIEW`; CSV, XLSX and PDF `reports:EXPORT`; print `reports:PRINT`; always with the module's permission. SR self-service accounts are refused; their own data stays in their own menus.
+- **Salary:** only `salary` rights open salary reports and payslips. The general reports show no employee pay.
+- **XLSX:** money and quantity are number cells with a format; everything else is text. A value whose digits would not survive as an Excel number (more than 15) is written as text.
+- **PDF:** built from the data, never from HTML; long text is cut to the column with "…".
+- **Files are never stored on the server.** Answers carry `no-store`.
+- **Audit:** every export writes `EXPORT` with report, format, filters and row count, never the data. This includes the nine older CSV exports (§3), because M5 says "every export audited".
+- **Existing exports:** Phase 3 registers, Phase 4 statements and salary reports gain XLSX and PDF through the same writers; their CSV layout does not change.
+- **Payslip PDF:** same permission and content as today's payslip page.
+
+**Database:** no migration expected. If a slow report needs an index, work stops and the owner is asked.
+
+---
+
+## 6. Sub-steps (each: tests, docs, push, green CI, **owner review before the next**)
+
+| Step | Content |
+|---|---|
+| **8a** | The approved libraries (exact versions) and font with its licence; audit recorded in DEVELOPMENT.md; CSV, XLSX and PDF writers; the CSV escaping fix; report service, catalogue and report page; sales reports as the first group; audit for the nine older exports |
+| **8b** | Collections, receivables, profit, stock, purchases, supplier dues |
+| **8c** | SR/DSR, commission, targets, delivery log; XLSX / PDF for registers, statements and salary reports; payslip PDF |
+| **8d** | E2E, reconciliation and speed check on a large synthetic scratch database, endpoint walk, security scan, final docs |
+
+---
+
+## 7. Tests
+
+- **Figures:** hand-calculated fixtures per report (discounts, partial and damaged returns, reversed documents, back-dated posting, month edges in Asia/Dhaka) and the agreements of §4.
+- **Same figures everywhere:** the XLSX is read back and compared with the screen data; the PDF's numbers are compared through text extraction.
+- **Injection:** names starting with `= + - @`, tab and line break, in CSV and XLSX.
+- **Bangla:** the shaped glyphs of the names in §2.3 are compared with a fixed expected list, so a library update cannot break conjuncts unnoticed.
+- **Rights:** each role on every report and format; Manager and Sales Manager see no salary data; SR refused.
+- **Caps and audit:** refusal above a cap; one audit entry per export.
+- **E2E:** catalogue per role; run a report; download CSV, XLSX and PDF; print page.
+
+---
+
+## 8. Risks
+
+| Risk | Control |
+|---|---|
+| A report disagrees with the ledger | One query layer; reconciliation tests |
+| Salary data leaks through a new report | Permission on each report; endpoint walk as Manager and Sales Manager |
+| Large exports slow the server | Caps (OD-29); speed check in 8d |
+| A library later gets an advisory | Exact versions; `npm audit` before each push, as today |
+| Reports differ from the Phase 3 gross profit register | OD-27, explained on the page |
+
+---
+
+## 9. Owner decisions
+
+| # | Question | Options | Recommended |
+|---|---|---|---|
+| **OD-25** | Libraries | (a) **write-excel-file 4.1.21 + pdfkit 0.21.0**. (b) pdfkit, and our own XLSX writer: no new XLSX package, more own code | **(a)** |
+| **OD-26** | PDF font | (a) **Hind Siliguri**: one font for Bangla, English and ৳. (b) Noto Sans Bengali + Noto Sans: two fonts, text split by script | **(a)** |
+| **OD-27** | In which period does a **sales return** count (sales and profit reports)? | (a) **The return's own date**, as in Profit & Loss and the target report. (b) The invoice's period, as in the Phase 3 gross profit register | **(a)**; the register stays as it is and a note on the page explains the difference |
+| **OD-28** | **Area** in sales reports. An invoice does not store its area | (a) **The customer's area today**: moving a customer also moves past sales in the report. (b) Store the area on new invoices: needs a migration, and old invoices stay without one | **(a)**, with a note on the page |
+| **OD-29** | Limits. Above a limit the export is **refused with a message**, never cut silently | (a) **24 months; CSV / XLSX 10,000 rows; PDF and print 2,000 rows**. (b) Other numbers | **(a)**; 24 months is already the salary and target limit |
+| **OD-30** | **Slow / non-moving stock**: no definition is approved | (a) Products with stock on hand and **no sale in the last N days** (N is a filter, default **90**); "non-moving" = never sold. (b) Another rule | **(a)** |
+
+---
+
+## 10. Declarations
+
+- No code, dependency, font or migration was added; the audit ran only in a scratch folder.
+- The repository stays public, PR #4 stays Draft, no merge, no push to `main`.
+- Step 8a does not start before the owner answers §9.
