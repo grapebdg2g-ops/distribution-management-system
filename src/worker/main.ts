@@ -9,6 +9,7 @@ import { defaultDrivers } from "@/server/modules/messaging/drivers";
 import { messagingStatus } from "@/server/modules/messaging/config";
 import { auditWorker, runRound } from "@/server/modules/messaging/worker";
 import { prisma } from "@/server/db";
+import { warnParameterLogging } from "@/server/parameter-logging";
 
 const POLL_MS = 5_000;
 
@@ -19,6 +20,8 @@ async function main() {
   const status = messagingStatus();
   await auditWorker("WORKER_START", { pid: process.pid, ...status });
   console.log(`[worker] started: SMS ${status.sms}, e-mail ${status.email}; polling every ${POLL_MS / 1000} s`);
+
+  void warnParameterLogging("[worker]"); // P5-Q20; never delays the start
 
   let stopping = false;
   let wake: (() => void) | null = null;

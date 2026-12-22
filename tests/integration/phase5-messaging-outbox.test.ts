@@ -263,6 +263,25 @@ describe("worker", () => {
     expect(await row(a.dedupKey)).toMatchObject({ status: "SENT", attempts: 6, attemptLimit: 10 });
   });
 
+  it("does not send to a customer who opted out of the channel while the message waited (OD-32)", async () => {
+    const c = await createCustomer(admin, { name: "Changed Mind Store", mobile: "01712345679", type: "WHOLESALE", defaultTier: "WHOLESALE", creditLimit: "0" }, meta);
+    const [waiting, retried, alert] = [payment({ customerId: c.id }), payment({ customerId: c.id }), payment()];
+    await queue([retried]);
+    const r = await row(retried.dedupKey);
+    await runRound(testDrivers({ failIds: new Set([r.id]) })); // one failed attempt, waiting for its retry
+    await queue([waiting, alert]);
+    await prisma.customer.update({ where: { id: c.id }, data: { smsOptOut: true } });
+    const sent: string[] = [];
+    await runRound(testDrivers({ sent }), new Date(Date.now() + 2 * MIN));
+    for (const k of [waiting, retried]) {
+      const m = await row(k.dedupKey);
+      expect(sent).not.toContain(m.id);
+      expect(m).toMatchObject({ status: "FAILED", error: "Not sent: the customer has opted out of this channel", sentAt: null, claimedAt: null });
+      expect(await prisma.auditLog.count({ where: { entityId: m.id, action: "MESSAGE_FAILED" } })).toBe(1);
+    }
+    expect((await row(alert.dedupKey)).status).toBe("SENT"); // other customers are not affected
+  });
+
   it("never lets two workers claim the same message", async () => {
     const drafts = Array.from({ length: 30 }, () => payment());
     await queue(drafts);

@@ -721,6 +721,6 @@ describe("db:verify", () => {
   it("every check passes after the whole workflow", async () => {
     const results = await runChecks(url);
     expect(results.filter((r) => !r.ok)).toEqual([]);
-    expect(results.length).toBe(49); // + 2 Phase 5 Step 7 messaging checks
+    expect(results.length).toBe(57); // + 2 Phase 5 Step 7 messaging checks + 8 Phase 5 Step 9 field-cash, assignment and opt-out checks
   });
 });

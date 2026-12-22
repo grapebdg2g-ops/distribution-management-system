@@ -9,8 +9,50 @@
 import "dotenv/config";
 import { pathToFileURL } from "node:url";
 import { Client } from "pg";
+import { PARAMETER_LOG_SQL, parameterLoggingWarnings, type ParameterLogValues } from "../src/lib/parameter-logging";
 
-type Check = { name: string; sql: string; describe: (row: Record<string, unknown>) => string };
+type Check = {
+  name: string;
+  sql: string;
+  describe: (row: Record<string, unknown>) => string;
+  /** A part of the check that cannot be done in SQL. */
+  also?: (db: Client) => Promise<string[]>;
+};
+
+/** The approval limit in force when a row was written: the value before the first later change, else today's. */
+const limitAt = (at: string) => `COALESCE((SELECT CASE WHEN (a."before"->'posting.journalApprovalThreshold') #>> '{}' ~ '^\\d+(\\.\\d{1,2})?$'
+                                         THEN ((a."before"->'posting.journalApprovalThreshold') #>> '{}')::numeric ELSE 50000 END
+                               FROM "audit_logs" a
+                              WHERE a."action" = 'UPDATE_SETTINGS' AND a."entity" = 'SystemSetting'
+                                AND a."after" ? 'posting.journalApprovalThreshold' AND a."createdAt" > ${at}
+                              ORDER BY a."createdAt" LIMIT 1), dms_approval_threshold())`;
+
+/** Values that must never be stored in a message: the passwords and keys of this server's environment, 8 characters or more. */
+export function storedSecrets(env: Record<string, string | undefined> = process.env): string[] {
+  const passwords = [env.DATABASE_URL, env.TEST_DATABASE_URL].map((u) => {
+    try {
+      return u ? decodeURIComponent(new URL(u).password) : undefined;
+    } catch {
+      return undefined;
+    }
+  });
+  return [env.SMTP_PASSWORD, env.DMS_DB_WRITE_KEY, env.DMS_DB_WRITE_KEY_PREVIOUS, ...passwords].filter((v): v is string => !!v && v.length >= 8);
+}
+
+/** Compared here, page by page: the secrets are never sent to the database and never printed. */
+async function secretsInMessages(db: Client): Promise<string[]> {
+  const secrets = storedSecrets();
+  if (!secrets.length) return [];
+  const found: string[] = [];
+  const holds = (row: Record<string, unknown>) => secrets.some((s) => Object.values(row).some((v) => typeof v === "string" && v.includes(s)));
+  for (const t of (await db.query(`SELECT * FROM "message_templates"`)).rows) if (holds(t)) found.push(`template ${t.event} / ${t.channel} holds a configured secret`);
+  for (let after = ""; ; ) {
+    const { rows } = await db.query(`SELECT "id", "recipient", "subject", "body", "providerRef", "error" FROM "sms_logs" WHERE "id" > $1 ORDER BY "id" LIMIT 5000`, [after]);
+    for (const m of rows) if (holds(m)) found.push(`message ${m.id} holds a configured secret`);
+    if (rows.length < 5000) return found;
+    after = rows[rows.length - 1].id;
+  }
+}
 
 export const CHECKS: Check[] = [
   {
@@ -822,6 +864,175 @@ export const CHECKS: Check[] = [
            WHERE NOT EXISTS (SELECT 1 FROM "message_templates" t WHERE t."event" = e.event AND t."channel" = c.channel)`,
     describe: (r) => String(r.problem),
   },
+  // ---- Phase 5 Step 9: field cash, assignments and opt-outs (docs/PHASE5_STEP9_PLAN.md §3, V1–V8) ----
+  {
+    name: "SR Receivable (1250) per SR / DSR equals posted field collections − deposits − write-offs − offsets, and is never negative",
+    sql: `WITH d AS (
+            SELECT "entryRepId" rep, "amount" amt FROM "field_collections" WHERE "status" = 'POSTED'
+            UNION ALL SELECT "repId", -"amount" FROM "sr_deposits" WHERE "status" = 'POSTED'
+            UNION ALL SELECT w."repId", -w."amount" FROM "sr_write_offs" w
+                       WHERE w."status" = 'POSTED' AND NOT EXISTS (SELECT 1 FROM "sr_adjustment_reversals" r WHERE r."writeOffId" = w."id")
+            UNION ALL SELECT c."repId", -c."amount" FROM "commission_offsets" c
+                       WHERE c."status" = 'POSTED' AND NOT EXISTS (SELECT 1 FROM "sr_adjustment_reversals" r WHERE r."offsetId" = c."id")),
+          docs AS (SELECT rep, SUM(amt) amt FROM d GROUP BY rep),
+          gl AS (SELECT l."salesRepId" rep, SUM(l."debit" - l."credit") amt FROM "journal_entry_lines" l
+                   JOIN "chart_of_accounts" c ON c."id" = l."accountId" WHERE c."systemKey" = 'SR_RECEIVABLE' GROUP BY 1)
+          SELECT COALESCE(s."code", '(no SR/DSR)') code, COALESCE(gl.amt, 0)::text gl, COALESCE(docs.amt, 0)::text docs
+            FROM gl FULL JOIN docs ON docs.rep = gl.rep LEFT JOIN "sales_representatives" s ON s."id" = COALESCE(gl.rep, docs.rep)
+           WHERE COALESCE(gl.amt, 0) <> COALESCE(docs.amt, 0) OR COALESCE(gl.amt, 0) < 0`,
+    describe: (r) => `${r.code}: ledger ${r.gl}, documents ${r.docs}`,
+  },
+  {
+    name: "Field collections: a posted one has one receipt, Dr SR Receivable (its rep) / Cr AR (its customer), and another user posted it; no other receipt lacks a money account; a cancelled one names who, when and why",
+    sql: `WITH j AS (
+            SELECT l."journalEntryId" id, COUNT(*) n,
+                   SUM(l."debit") FILTER (WHERE c."systemKey" = 'SR_RECEIVABLE') dr, MIN(l."salesRepId") FILTER (WHERE c."systemKey" = 'SR_RECEIVABLE') rep,
+                   SUM(l."credit") FILTER (WHERE c."systemKey" = 'AR') cr, MIN(l."customerId") FILTER (WHERE c."systemKey" = 'AR') cust
+              FROM "journal_entry_lines" l JOIN "chart_of_accounts" c ON c."id" = l."accountId"
+             WHERE l."journalEntryId" IN (SELECT p."journalEntryId" FROM "field_collections" f JOIN "sales_payments" p ON p."id" = f."paymentId")
+             GROUP BY 1)
+          SELECT f."entryNo" no,
+                 CASE WHEN f."status" IN ('PENDING', 'CANCELLED') AND f."paymentId" IS NOT NULL THEN 'not posted, but has a receipt'
+                      WHEN f."status" = 'CANCELLED' THEN 'cancelled without who, when or why'
+                      WHEN p."id" IS NULL THEN 'posted without a receipt'
+                      WHEN f."postedById" IS NULL OR f."postedAt" IS NULL OR f."postedById" = f."createdById" THEN 'not posted by a second user'
+                      WHEN (p."status" = 'REVERSED') <> (f."status" = 'REVERSED') THEN 'its receipt is ' || lower(p."status"::text)
+                      WHEN p."customerId" <> f."customerId" OR p."amount" <> f."amount" OR p."moneyAccountId" IS NOT NULL
+                        OR p."collectedByRepId" IS DISTINCT FROM f."entryRepId" THEN 'its receipt differs in customer, amount, SR / DSR or money account'
+                      ELSE 'its journal is not Dr SR Receivable (its rep) / Cr AR (its customer) for its amount' END problem
+            FROM "field_collections" f
+            LEFT JOIN "sales_payments" p ON p."id" = f."paymentId"
+            LEFT JOIN "journal_entries" e ON e."id" = p."journalEntryId"
+            LEFT JOIN j ON j.id = p."journalEntryId"
+           WHERE (f."status" IN ('PENDING', 'CANCELLED') AND f."paymentId" IS NOT NULL)
+              OR (f."status" = 'CANCELLED' AND (f."cancelledById" IS NULL OR f."cancelledAt" IS NULL OR btrim(COALESCE(f."cancelReason", '')) = ''))
+              OR (f."status" IN ('POSTED', 'REVERSED') AND (
+                    p."id" IS NULL OR f."postedById" IS NULL OR f."postedAt" IS NULL OR f."postedById" = f."createdById"
+                    OR (p."status" = 'REVERSED') <> (f."status" = 'REVERSED')
+                    OR p."customerId" <> f."customerId" OR p."amount" <> f."amount" OR p."moneyAccountId" IS NOT NULL OR p."collectedByRepId" IS DISTINCT FROM f."entryRepId"
+                    OR e."source" IS DISTINCT FROM 'SR_COLLECTION' OR j.n IS DISTINCT FROM 2 OR j.dr IS DISTINCT FROM f."amount" OR j.cr IS DISTINCT FROM f."amount"
+                    OR j.rep IS DISTINCT FROM f."entryRepId" OR j.cust IS DISTINCT FROM f."customerId"))
+          UNION ALL
+          SELECT p."receiptNo", 'a receipt without a money account that is no field collection' FROM "sales_payments" p
+           WHERE p."moneyAccountId" IS NULL AND NOT EXISTS (SELECT 1 FROM "field_collections" f WHERE f."paymentId" = p."id")`,
+    describe: (r) => `${r.no}: ${r.problem}`,
+  },
+  {
+    name: "SR / DSR deposits: one matching journal each, Dr its money account / Cr SR Receivable (its rep), same date and amount",
+    sql: `SELECT d."depositNo" no, d."amount"::text amt FROM "sr_deposits" d
+            JOIN "accounts" m ON m."id" = d."moneyAccountId"
+            LEFT JOIN "journal_entries" e ON e."id" = d."journalEntryId"
+           WHERE e."id" IS NULL OR e."source" <> 'SR_DEPOSIT' OR e."sourceId" IS DISTINCT FROM d."id" OR e."date" <> d."date" OR e."totalDebit" <> d."amount"
+              OR (SELECT COUNT(*) FROM "journal_entry_lines" l WHERE l."journalEntryId" = e."id") <> 2
+              OR NOT EXISTS (SELECT 1 FROM "journal_entry_lines" l WHERE l."journalEntryId" = e."id" AND l."accountId" = m."coaId" AND l."debit" = d."amount")
+              OR NOT EXISTS (SELECT 1 FROM "journal_entry_lines" l JOIN "chart_of_accounts" c ON c."id" = l."accountId"
+                              WHERE l."journalEntryId" = e."id" AND c."systemKey" = 'SR_RECEIVABLE' AND l."credit" = d."amount" AND l."salesRepId" = d."repId")`,
+    describe: (r) => `${r.no} for ${r.amt}: its journal does not match`,
+  },
+  {
+    // As for write-off / offset reversals: the limit in force when the reversal was made. The original poster may approve
+    // another user's request (O1). That the users held the permissions is enforced by the database when the row is written.
+    name: "Field collection and deposit reversals: mirror journal and a reason; above the approval limit approved by a second person; direct ones not by the poster",
+    sql: `WITH o AS (
+            SELECT f."id", f."entryNo" no, 'FIELD_COLLECTION_REVERSAL' t, f."status"::text st, f."amount", f."postedById" poster, p."journalEntryId" je,
+                   f."reversedById" by_, f."reversedAt" at_, f."reversalReason" why, f."reversalApprovalId" appr, f."reversalEntryId" rje
+              FROM "field_collections" f LEFT JOIN "sales_payments" p ON p."id" = f."paymentId"
+            UNION ALL
+            SELECT d."id", d."depositNo", 'SR_DEPOSIT_REVERSAL', d."status"::text, d."amount", d."createdById", d."journalEntryId",
+                   d."reversedById", d."reversedAt", d."reversalReason", d."reversalApprovalId", d."reversalEntryId" FROM "sr_deposits" d),
+          r AS (SELECT o.*, oe."status"::text oest, e."source"::text src, e."reversalOfId" rof, e."totalDebit" tot, e."approvalRequestId" jappr,
+                       CASE WHEN o.st = 'REVERSED' THEN ${limitAt("o.at_")} END lim
+                  FROM o LEFT JOIN "journal_entries" oe ON oe."id" = o.je LEFT JOIN "journal_entries" e ON e."id" = o.rje),
+          x AS (SELECT no, "amount",
+                 CASE WHEN st <> 'REVERSED' AND (rje IS NOT NULL OR by_ IS NOT NULL OR oest = 'REVERSED') THEN 'its journal is reversed, the document is not'
+                      WHEN st <> 'REVERSED' THEN NULL
+                      WHEN by_ IS NULL OR at_ IS NULL OR btrim(COALESCE(why, '')) = '' THEN 'reversed without who, when or why'
+                      WHEN src IS DISTINCT FROM 'REVERSAL' OR rof IS DISTINCT FROM je OR tot IS DISTINCT FROM "amount" OR oest IS DISTINCT FROM 'REVERSED' THEN 'its reversal entry is not the mirror of its own entry'
+                      WHEN appr IS NULL AND "amount" > lim THEN 'reversed above the limit without an approval request'
+                      WHEN appr IS NULL AND by_ = poster THEN 'reversed directly by the user who posted it'
+                      WHEN appr IS NOT NULL AND appr IS DISTINCT FROM jappr THEN 'the reversal entry names another approval'
+                      WHEN appr IS NOT NULL AND NOT dms_approval_ok(appr, t, ARRAY["id"], false) THEN 'its approval is not an approved request for this document decided by a second person'
+                 END problem FROM r)
+          SELECT no, "amount"::text amt, problem FROM x WHERE problem IS NOT NULL`,
+    describe: (r) => `${r.no} for ${r.amt}: ${r.problem}`,
+  },
+  {
+    name: "Every posted write-off / commission offset was approved by a second person; journal Dr 6860 (write-off) or Dr Commission Payable of the rep (offset) / Cr SR Receivable of the rep",
+    sql: `WITH o AS (
+            SELECT w."id", w."writeOffNo" no, w."date", w."repId", w."amount", w."approvalId" appr, w."decidedById" by_, w."journalEntryId" je,
+                   'SR_SHORTAGE_WRITE_OFF' t, 'SR_WRITE_OFF' src, 'SR_SHORTAGE_WRITE_OFF' k FROM "sr_write_offs" w WHERE w."status" = 'POSTED'
+            UNION ALL
+            SELECT c."id", c."offsetNo", c."date", c."repId", c."amount", c."approvalId", c."decidedById", c."journalEntryId",
+                   'COMMISSION_OFFSET', 'COMMISSION_OFFSET', 'COMMISSION_PAYABLE' FROM "commission_offsets" c WHERE c."status" = 'POSTED'),
+          x AS (SELECT o.no, o."amount",
+                 CASE WHEN o.appr IS NULL OR NOT dms_approval_ok(o.appr, o.t, ARRAY[o."id"], false)
+                        OR NOT EXISTS (SELECT 1 FROM "approval_requests" a WHERE a."id" = o.appr AND a."decidedById" = o.by_) THEN 'it has no approved request for this document decided by a second person'
+                      WHEN e."id" IS NULL OR e."source"::text <> o.src OR e."sourceId" IS DISTINCT FROM o."id" OR e."totalDebit" <> o."amount"
+                        OR (SELECT COUNT(*) FROM "journal_entry_lines" l WHERE l."journalEntryId" = e."id") <> 2
+                        OR NOT EXISTS (SELECT 1 FROM "journal_entry_lines" l JOIN "chart_of_accounts" c ON c."id" = l."accountId"
+                                        WHERE l."journalEntryId" = e."id" AND c."systemKey" = o.k AND l."debit" = o."amount" AND (o.k <> 'COMMISSION_PAYABLE' OR l."salesRepId" = o."repId"))
+                        OR NOT EXISTS (SELECT 1 FROM "journal_entry_lines" l JOIN "chart_of_accounts" c ON c."id" = l."accountId"
+                                        WHERE l."journalEntryId" = e."id" AND c."systemKey" = 'SR_RECEIVABLE' AND l."credit" = o."amount" AND l."salesRepId" = o."repId")
+                      THEN 'its journal does not match' END problem
+                  FROM o LEFT JOIN "journal_entries" e ON e."id" = o.je)
+          SELECT no, "amount"::text amt, problem FROM x WHERE problem IS NOT NULL`,
+    describe: (r) => `${r.no} for ${r.amt}: ${r.problem}`,
+  },
+  {
+    // Invoices posted before the Phase 5 assignments existed kept the SR / DSR chosen by hand and are left out. One minute of
+    // tolerance: an invoice's posting time comes from the application, an assignment's from the moment it is written.
+    name: "Customer assignments: one SR / DSR at a time, never the Walk-in Customer; invoices and field collections carry the customer's SR / DSR of their posting",
+    sql: `WITH a AS (SELECT "id", "customerId", "repId", "startedAt" s, COALESCE("endedAt", 'infinity'::timestamp) e FROM "customer_rep_assignments"),
+          since AS (SELECT MIN("finished_at") AT TIME ZONE 'UTC' t FROM "_prisma_migrations" WHERE "migration_name" = '20261220000200_phase5_sr_management'),
+          docs AS (SELECT s."invoiceNo" no, s."customerId", s."salesRepId" rep, s."postedAt" t FROM "sales" s, since
+                    WHERE s."status" <> 'DRAFT' AND s."postedAt" > since.t
+                   UNION ALL
+                   SELECT "entryNo", "customerId", "entryRepId", "postedAt" FROM "field_collections" WHERE "postedAt" IS NOT NULL)
+          SELECT 'customer ' || c."code" || ': two SR / DSRs at the same time' problem FROM a x
+            JOIN a y ON y."customerId" = x."customerId" AND y."id" > x."id" AND x.s < y.e AND y.s < x.e JOIN "customers" c ON c."id" = x."customerId"
+          UNION ALL
+          SELECT 'the Walk-in Customer has an SR / DSR' FROM a JOIN "customers" c ON c."id" = a."customerId" WHERE c."isWalkIn"
+          UNION ALL
+          SELECT d.no || ': its SR / DSR was not the customer''s when it was posted' FROM docs d
+           WHERE CASE WHEN d.rep IS NOT NULL
+                      THEN NOT EXISTS (SELECT 1 FROM a WHERE a."customerId" = d."customerId" AND a."repId" = d.rep AND a.s <= d.t + interval '1 minute' AND a.e >= d.t - interval '1 minute')
+                      ELSE EXISTS (SELECT 1 FROM a WHERE a."customerId" = d."customerId" AND a.s < d.t - interval '1 minute' AND a.e > d.t + interval '1 minute') END`,
+    describe: (r) => String(r.problem),
+  },
+  {
+    // The worker checks the opt-out right before sending (OD-32). Two minutes of tolerance for a send already under way.
+    name: "No message was sent to a customer who had opted out of its channel; no stored message or template holds a configured secret",
+    sql: `SELECT m."id" FROM "sms_logs" m
+            CROSS JOIN LATERAL (SELECT a."after" FROM "audit_logs" a
+                                 WHERE a."entity" = 'Customer' AND a."entityId" = m."customerId" AND a."after" ? 'smsOptOut'
+                                   AND a."createdAt" < m."sentAt" - interval '2 minutes' ORDER BY a."createdAt" DESC LIMIT 1) c
+           WHERE m."status" = 'SENT' AND (c."after" ->> CASE m."channel"::text WHEN 'SMS' THEN 'smsOptOut' ELSE 'emailOptOut' END) = 'true'`,
+    describe: (r) => `message ${r.id} was sent after the customer opted out`,
+    also: secretsInMessages,
+  },
+  {
+    name: "Field cash and assignments are protected by the database: guards, commit checks and the one-assignment index are in place",
+    sql: `WITH need(tbl, name) AS (VALUES
+              ('field_collections', 'field_collections_guard'), ('field_collections', 'field_collections_receipt'),
+              ('sales_payments', 'sales_payments_rep'), ('sales_payments', 'sales_payments_field_check'),
+              ('sr_deposits', 'sr_deposits_guard'), ('sr_deposits', 'sr_deposits_journal'),
+              ('sr_write_offs', 'sr_write_offs_guard'), ('sr_write_offs', 'sr_write_offs_journal'),
+              ('commission_offsets', 'commission_offsets_guard'), ('commission_offsets', 'commission_offsets_journal'),
+              ('sr_adjustment_reversals', 'sr_adjustment_reversals_guard'), ('journal_entries', 'jes_sr_reversal_linked'),
+              ('journal_entry_lines', 'jel_sr_receivable_floor'), ('journal_entry_lines', 'jel_rep_accounts'),
+              ('customer_rep_assignments', 'customer_rep_assignments_guard'), ('sales', 'sales_rep_at_posting'),
+              ('sales_representatives', 'sales_representatives_check'), ('sales_representatives', 'sales_representatives_no_delete'))
+          SELECT 'trigger ' || n.name || ' on ' || n.tbl AS problem FROM need n
+           WHERE NOT EXISTS (SELECT 1 FROM pg_trigger g WHERE g.tgrelid = to_regclass('"' || n.tbl || '"') AND g.tgname = n.name AND g.tgenabled <> 'D')
+          UNION ALL
+          SELECT 'constraint ' || k.name || ' on ' || k.tbl
+            FROM (VALUES ('field_collections', 'fc_state'), ('sr_deposits', 'srd_reversal_link'), ('sr_write_offs', 'swo_state'), ('commission_offsets', 'cof_state')) k(tbl, name)
+           WHERE NOT EXISTS (SELECT 1 FROM pg_constraint x WHERE x.conrelid = to_regclass('"' || k.tbl || '"') AND x.conname = k.name AND x.convalidated)
+          UNION ALL
+          SELECT 'unique index customer_rep_assignments_one_active'
+           WHERE NOT EXISTS (SELECT 1 FROM pg_index i WHERE i.indexrelid = to_regclass('"customer_rep_assignments_one_active"') AND i.indisunique)`,
+    describe: (r) => `${r.problem} is missing or disabled`,
+  },
 ];
 
 export type CheckResult = { name: string; ok: boolean; problems: string[] };
@@ -835,13 +1046,29 @@ export async function runChecks(connectionString: string): Promise<CheckResult[]
     const results: CheckResult[] = [];
     for (const c of CHECKS) {
       const { rows } = await db.query(c.sql);
-      results.push({ name: c.name, ok: rows.length === 0, problems: rows.map(c.describe) });
+      const problems = [...rows.map(c.describe), ...(c.also ? await c.also(db) : [])];
+      results.push({ name: c.name, ok: problems.length === 0, problems });
     }
     await db.query("COMMIT");
     return results;
   } finally {
     await db.end();
   }
+}
+
+/** P5-Q20: warnings, not failing checks. */
+export async function runWarnings(connectionString: string): Promise<string[]> {
+  const db = new Client({ connectionString });
+  let values: ParameterLogValues | null = null;
+  try {
+    await db.connect();
+    values = (await db.query(PARAMETER_LOG_SQL)).rows[0];
+  } catch {
+    // reported as "could not be verified"
+  } finally {
+    await db.end().catch(() => undefined);
+  }
+  return parameterLoggingWarnings(values);
 }
 
 async function main() {
@@ -853,6 +1080,7 @@ async function main() {
     for (const p of r.problems.slice(0, 20)) console.log(`        - ${p}`);
     if (r.problems.length > 20) console.log(`        … and ${r.problems.length - 20} more`);
   }
+  for (const w of await runWarnings(url)) console.log(`WARN  ${w}`);
   const failed = results.filter((r) => !r.ok).length;
   console.log(failed ? `\n${failed} check(s) failed.` : `\nAll ${results.length} checks passed.`);
   process.exit(failed ? 1 : 0);

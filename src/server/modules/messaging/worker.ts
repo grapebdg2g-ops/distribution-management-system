@@ -10,7 +10,8 @@ import type { Drivers, OutgoingMessage } from "./drivers";
  * 1. a message left SENDING for 10 minutes (worker stopped mid-send) is queued again — or failed, if it has no
  *    attempt left; this can send one message twice, never more;
  * 2. up to 20 due messages are claimed with FOR UPDATE SKIP LOCKED, so two workers never claim the same one;
- * 3. each is sent and marked SENT, queued again after 1, 2, 4, 8, 16 minutes, or FAILED after its last attempt.
+ * 3. each is sent and marked SENT, queued again after 1, 2, 4, 8, 16 minutes, or FAILED after its last attempt;
+ *    one whose customer has opted out of the channel since it was queued is not sent and FAILED at once (OD-32).
  * Only final failures and the worker's start / stop are audited (OD-23); the guarded delivery log records each send.
  */
 
@@ -18,6 +19,7 @@ export const CLAIM_LIMIT = 20;
 export const STALE_AFTER_MS = 10 * 60_000;
 export const WORKER_ENTITY = "MessagingWorker";
 export const MESSAGE_ENTITY = "MessageLog";
+export const OPTED_OUT_ERROR = "Not sent: the customer has opted out of this channel";
 const STALE_ERROR = "Worker stopped while sending; queued again";
 
 /** A JS Date as the database's UTC timestamp(3) (columns are timestamp without time zone, in UTC). */
@@ -74,8 +76,25 @@ export async function claimDue(now = new Date(), limit = CLAIM_LIMIT): Promise<C
   });
 }
 
+/** Whether the message's customer has opted out of its channel by now (staff messages have no customer). */
+async function optedOut(m: Claimed): Promise<boolean> {
+  const row = await prisma.messageLog.findUnique({ where: { id: m.id }, select: { customer: { select: { smsOptOut: true, emailOptOut: true } } } });
+  return !!(m.channel === "SMS" ? row?.customer?.smsOptOut : row?.customer?.emailOptOut);
+}
+
+async function markFailed(m: Claimed, error: string) {
+  await withTx(async (tx) => {
+    await tx.messageLog.update({ where: { id: m.id }, data: { status: "FAILED", error, claimedAt: null } });
+    await failAudit(tx, m, error);
+  });
+}
+
 /** Step 3 for one claimed message. A driver error never escapes. */
 export async function deliver(drivers: Drivers, m: Claimed, now = new Date()): Promise<"sent" | "retried" | "failed"> {
+  if (await optedOut(m)) {
+    await markFailed(m, OPTED_OUT_ERROR);
+    return "failed";
+  }
   try {
     const { providerRef } = await drivers[m.channel].send(m);
     await withTx((tx) => tx.messageLog.update({ where: { id: m.id }, data: { status: "SENT", sentAt: new Date(), providerRef: providerRef.slice(0, 200), claimedAt: null } }));
@@ -83,10 +102,7 @@ export async function deliver(drivers: Drivers, m: Claimed, now = new Date()): P
   } catch (e) {
     const error = sanitiseError(e, messagingSecrets());
     if (m.attempts >= m.attemptLimit) {
-      await withTx(async (tx) => {
-        await tx.messageLog.update({ where: { id: m.id }, data: { status: "FAILED", error, claimedAt: null } });
-        await failAudit(tx, m, error);
-      });
+      await markFailed(m, error);
       return "failed";
     }
     await withTx((tx) => tx.messageLog.update({ where: { id: m.id }, data: { status: "QUEUED", error, claimedAt: null, nextAttemptAt: new Date(now.getTime() + backoffMs(m.attempts)) } }));
