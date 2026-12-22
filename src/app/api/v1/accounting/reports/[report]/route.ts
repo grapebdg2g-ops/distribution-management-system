@@ -19,5 +19,5 @@ export const GET = handler({ query: q }, async ({ auth, params, query, meta }) =
     const { name, rows } = await reportCsv(auth, params.report, p, meta);
     return csvResponse(name, rows);
   }
-  return runReport(params.report, p);
+  return runReport(params.report, p, auth);
 });

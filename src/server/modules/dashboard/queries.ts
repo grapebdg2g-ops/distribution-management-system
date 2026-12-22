@@ -1,4 +1,5 @@
 import "server-only";
+import { SALARY_RESTRICTED, seesSalary } from "../salary/masking";
 import { prisma, type Db } from "../../db";
 import { addDaysISO, monthStartISO, todayISO } from "@/lib/dates";
 import { can, type AuthContext } from "../../auth/session";
@@ -157,11 +158,31 @@ export async function accountBalances(today: string, db: Db = prisma) {
     WHERE a."isActive" GROUP BY a."id" ORDER BY a."kind", a."name"`;
 }
 
-export async function recentTransactions(limit = 8, db: Db = prisma) {
-  return db.$queryRaw<NN<DashboardData["recentTransactions"]>>`
-    SELECT "id", "entryNo", to_char("date", 'YYYY-MM-DD') AS date, "source"::text AS source, "narration",
-           "totalDebit"::text AS amount, "status"::text AS status
-    FROM "journal_entries" ORDER BY "createdAt" DESC LIMIT ${limit}`;
+export async function recentTransactions(limit = 8, db: Db = prisma, opts: { maskSalary?: boolean } = {}) {
+  if (!opts.maskSalary) {
+    return db.$queryRaw<NN<DashboardData["recentTransactions"]>>`
+      SELECT "id", "entryNo", to_char("date", 'YYYY-MM-DD') AS date, "source"::text AS source, "narration",
+             "totalDebit"::text AS amount, "status"::text AS status
+      FROM "journal_entries" ORDER BY "createdAt" DESC LIMIT ${limit}`;
+  }
+  // Phase 5 Step 6e (S11, P6; plan §4.3): for a viewer without salary:VIEW, salary entries (dms_is_salary_entry) of one
+  // date and source collapse into one `Salary — restricted` row with the group's total — no entry number or narration.
+  type Row = NN<DashboardData["recentTransactions"]>[number] & { at: Date };
+  const [plain, salaryGroups] = await Promise.all([
+    db.$queryRaw<Row[]>`
+      SELECT "id", "entryNo", to_char("date", 'YYYY-MM-DD') AS date, "source"::text AS source, "narration",
+             "totalDebit"::text AS amount, "status"::text AS status, "createdAt" AS at
+      FROM "journal_entries"
+      WHERE NOT ("source" IN ('SALARY', 'SALARY_PAYMENT', 'REVERSAL') AND dms_is_salary_entry("id"))
+      ORDER BY "createdAt" DESC LIMIT ${limit}`,
+    db.$queryRaw<Row[]>`
+      SELECT 'salary-' || to_char("date", 'YYYY-MM-DD') || '-' || "source"::text AS id, '—' AS "entryNo", to_char("date", 'YYYY-MM-DD') AS date,
+             "source"::text AS source, ${SALARY_RESTRICTED} AS narration, SUM("totalDebit")::text AS amount, 'POSTED' AS status, MAX("createdAt") AS at
+      FROM "journal_entries"
+      WHERE "source" IN ('SALARY', 'SALARY_PAYMENT', 'REVERSAL') AND dms_is_salary_entry("id")
+      GROUP BY "date", "source" ORDER BY MAX("createdAt") DESC LIMIT ${limit}`,
+  ]);
+  return [...plain, ...salaryGroups].sort((x, y) => y.at.getTime() - x.at.getTime()).slice(0, limit).map(({ at: _at, ...r }) => r);
 }
 
 export async function recentSales(limit = 8, db: Db = prisma) {
@@ -275,7 +296,7 @@ export async function getDashboard(auth: AuthContext, today = todayISO(), db: Db
     when(sc.customers || sc.suppliers || sc.staff, () => profileCounts(db)),
     when(sc.sales, () => salesToday(today, db)), when(sc.accounts, () => cashToday(today, db)), when(sc.accounts, () => overallBalances(db)),
     when(sc.sales, () => dailySales(today, 30, db)), when(sc.sales, () => monthlySales(today, 12, db)), when(sc.sales, () => salesProgress(today, db)),
-    when(sc.accounts, () => accountBalances(today, db)), when(sc.accounts, () => recentTransactions(8, db)),
+    when(sc.accounts, () => accountBalances(today, db)), when(sc.accounts, () => recentTransactions(8, db, { maskSalary: !seesSalary(auth) })),
     when(sc.sales, () => recentSales(8, db)), when(sc.sales, () => topProducts(today, 5, db)), when(sc.sales, () => topRetailers(today, 5, db)),
     when(sc.stock, () => lowStock(8, db)),
     when(sc.accounts, () => expensesToday(today, db)), when(sc.accounts, () => profitMonthToDate(today)),

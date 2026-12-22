@@ -259,7 +259,8 @@ function shape(r: PaymentRow, users: Map<string, string>, pending: boolean) {
   return {
     id: r.id, paymentNo: r.paymentNo, date: iso(r.date), amount: r.amount.toString(), reference: r.reference, note: r.note,
     employee: r.employee, moneyAccount: r.moneyAccount, createdById: r.createdById, createdBy: users.get(r.createdById) ?? "",
-    sheet: { id: r.sheetLine.sheet.id, sheetNo: r.sheetLine.sheet.sheetNo, month: iso(r.sheetLine.sheet.month), monthLabel: monthLabel(iso(r.sheetLine.sheet.month)) },
+    sheet: { id: r.sheetLine.sheet.id, sheetNo: r.sheetLine.sheet.sheetNo, month: iso(r.sheetLine.sheet.month), monthLabel: monthLabel(iso(r.sheetLine.sheet.month)), status: r.sheetLine.sheet.status },
+    hasPayslip: r.sheetLine.sheet.status === "POSTED" && r.sheetLine.net.gt(0),
     sheetLineId: r.sheetLine.id, journalEntry: r.journalEntry,
     status: r.reversal ? ("REVERSED" as const) : pending ? ("REVERSAL_PENDING" as const) : ("PAID" as const),
   };

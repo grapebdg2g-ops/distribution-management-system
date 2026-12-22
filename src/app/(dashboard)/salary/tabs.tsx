@@ -1,11 +1,12 @@
 import Link from "next/link";
 import { cn } from "@/lib/cn";
 
-/** Sheets · Payments · Structures · Approvals (Phase 5 Steps 6c, 6d). Menus stay hidden until Step 9; the URLs work. */
-export function SalaryTabs({ active }: { active: "sheets" | "payments" | "structures" | "approvals" }) {
+/** Sheets · Payments · Reports · Structures · Approvals (Phase 5 Steps 6c–6e). */
+export function SalaryTabs({ active }: { active: "sheets" | "payments" | "reports" | "structures" | "approvals" }) {
   const tabs = [
     { key: "sheets", label: "Salary sheets", href: "/salary" },
     { key: "payments", label: "Payments", href: "/salary/payments" },
+    { key: "reports", label: "Reports", href: "/salary/reports" },
     { key: "structures", label: "Structures", href: "/salary/structures" },
     { key: "approvals", label: "Approvals", href: "/salary/approvals" },
   ];

@@ -90,3 +90,19 @@ export const paySheetSchema = z.strictObject({
 export const paymentReverseSchema = z.strictObject({
   reason: requiredText("Reason", 300),
 });
+
+/**
+ * Phase 5 Step 6e (docs/PHASE5_STEP6E_PLAN.md §5): salary report filters. Months are YYYY-MM, dates YYYY-MM-DD; a
+ * request covers at most 24 months (parent plan §9.1). `format` chooses JSON or CSV.
+ */
+export const SALARY_REPORT_MAX_MONTHS = 24;
+export const salaryReportQuerySchema = z.object({
+  asOf: isoDate.optional(),
+  from: z.string().max(10).optional(),
+  to: z.string().max(10).optional(),
+  employeeId: z.string().max(40).optional(),
+  moneyAccountId: z.string().max(40).optional(),
+  type: z.enum(["ALLOWANCE", "DEDUCTION"]).optional(),
+  format: z.enum(["json", "csv"]).default("json"),
+});
+export type SalaryReportQuery = z.infer<typeof salaryReportQuerySchema>;

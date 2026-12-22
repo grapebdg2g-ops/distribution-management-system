@@ -104,7 +104,14 @@ export const NAV: NavItem[] = [
       { label: "Statements", href: "/accounting/statements", module: "reports" },
     ],
   },
-  { label: "Staff", href: "/staff", icon: "Users", module: "staff", phase: 5 },
+  {
+    // OD-14 (Step 6e): Salary sits under Staff and shows only to salary:VIEW holders; hidden with the section while DELIVERED_PHASE = 4.
+    label: "Staff", href: "/staff", icon: "Users", module: "staff", phase: 5,
+    children: [
+      { label: "Employees", href: "/staff", module: "staff" },
+      { label: "Salary", href: "/salary", module: "salary" },
+    ],
+  },
   { label: "Reports", href: "/reports", icon: "BarChart3", module: "reports", phase: 5 },
   { label: "SMS & Email", href: "/messaging", icon: "MessageSquare", module: "messaging", phase: 5 },
   {

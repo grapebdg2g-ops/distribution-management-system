@@ -44,6 +44,7 @@ export default async function SalaryPaymentPage({ params }: { params: Promise<{ 
       <PageHeader title={`Salary payment ${p.paymentNo}`} description={<>{p.employee.name} ({p.employee.code}) · {p.sheet.monthLabel} · <PaymentStatusBadge status={p.status} /></>}
         actions={<div className="flex flex-wrap gap-2 print:hidden">
           <Link href="/salary/payments" className="inline-flex h-10 items-center rounded-lg border border-zinc-300 bg-white px-4 text-sm font-medium text-zinc-700 hover:bg-zinc-50">All payments</Link>
+          {p.hasPayslip && <Link href={`/salary/payslips/${p.sheetLineId}`} className="inline-flex h-10 items-center rounded-lg border border-zinc-300 bg-white px-4 text-sm font-medium text-zinc-700 hover:bg-zinc-50">Payslip</Link>}
           {mayReverse && <ReversePaymentDialog paymentId={p.id} paymentNo={p.paymentNo} amount={p.amount} threshold={p.threshold} needsApproval={p.reversalNeedsApproval} />}
         </div>} />
       <SalaryTabs active="payments" />

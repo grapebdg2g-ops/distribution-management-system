@@ -5,6 +5,7 @@ import { audit } from "../../audit";
 import { can, type AuthContext } from "../../auth/session";
 import { balanceSheet, cashbook, cashFlow, cashPosition, generalLedger, profitLoss, supplierStatement, trialBalance, assertRange } from "./statements";
 import { VOUCHER_LABEL } from "./vouchers";
+import { maskLedger } from "../salary/masking";
 import { dbDateToISO, formatDate, monthStartISO, todayISO } from "@/lib/dates";
 import { moneyStr } from "@/lib/money";
 
@@ -60,15 +61,20 @@ async function register(kind: "voucher" | "expense" | "income", from: string, to
   return rows.map((r) => ({ id: r.id, date: dbDateToISO(r.date), no: r.no, type: r.category.name, detail: [r.moneyAccount.name, r.description].filter(Boolean).join(" · "), reference: r.reference ?? "", amount: moneyStr(r.amount.toString()), status: r.status }));
 }
 
-export async function runReport(report: ReportKey, p: ReportParams) {
+/**
+ * The statement for this viewer. The General Ledger and Cashbook are masked for a viewer without salary:VIEW (Phase 5
+ * Step 6e, S11 / P6: salary lines aggregated per date into `Salary — restricted`); every other statement shows
+ * account totals only and is the same for everyone.
+ */
+export async function runReport(report: ReportKey, p: ReportParams, auth: AuthContext) {
   const d = defaults(p);
   switch (report) {
     case "trial-balance": return trialBalance(d.asOf);
-    case "general-ledger": return generalLedger(need(p.accountId, "accountId", "an account"), d.from, d.to);
+    case "general-ledger": return maskLedger(auth, await generalLedger(need(p.accountId, "accountId", "an account"), d.from, d.to));
     case "profit-loss": return profitLoss(d.from, d.to);
     case "balance-sheet": return balanceSheet(d.asOf);
     case "cash-flow": return cashFlow(d.from, d.to);
-    case "cashbook": return cashbook(need(p.moneyAccountId, "moneyAccountId", "a cash, bank or mobile account"), d.from, d.to);
+    case "cashbook": return maskLedger(auth, await cashbook(need(p.moneyAccountId, "moneyAccountId", "a cash, bank or mobile account"), d.from, d.to));
     case "cash-position": return cashPosition(d.asOf);
     case "supplier-statement": return supplierStatement(need(p.supplierId, "supplierId", "a supplier"), d.from, d.to);
     case "voucher-register": return { from: d.from, to: d.to, rows: await register("voucher", d.from, d.to) };
@@ -81,7 +87,7 @@ type Cell = string | number | null | undefined;
 
 /** The same figures as rows for CSV (cells are escaped against formula injection by csvResponse). */
 export async function reportCsv(auth: AuthContext, report: ReportKey, p: ReportParams, meta: Meta): Promise<{ name: string; rows: Cell[][] }> {
-  const r = await runReport(report, p);
+  const r = await runReport(report, p, auth);
   const d = defaults(p);
   const f = (iso: Date | string) => formatDate(iso);
   let rows: Cell[][];

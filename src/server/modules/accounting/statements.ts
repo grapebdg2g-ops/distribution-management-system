@@ -179,11 +179,13 @@ export async function balanceSheet(asOf: string) {
 // ───────────────────────────── Cash flow (direct, D16) ─────────────────────────────
 
 /** Trading documents: all of their cash is operating. */
-const OPERATING_SOURCES = new Set<string>(["SALE", "SALES_RETURN", "CUSTOMER_COLLECTION", "PURCHASE", "PURCHASE_RETURN", "SUPPLIER_PAYMENT", "STOCK_ADJUSTMENT", "EXPENSE", "INCOME", "COMMISSION", "SR_SETTLEMENT"]);
+// Phase 5 Step 6e (OD-11, 22-12-2026): salary payments and their reversals are operating, "Salaries paid".
+const OPERATING_SOURCES = new Set<string>(["SALE", "SALES_RETURN", "CUSTOMER_COLLECTION", "PURCHASE", "PURCHASE_RETURN", "SUPPLIER_PAYMENT", "STOCK_ADJUSTMENT", "EXPENSE", "INCOME", "COMMISSION", "SR_SETTLEMENT", "SALARY_PAYMENT"]);
 const SOURCE_LABEL: Record<string, string> = {
   SALE: "Cash sales", CUSTOMER_COLLECTION: "Collections from customers", SALES_RETURN: "Refunds to customers",
   PURCHASE: "Cash purchases and landed costs", SUPPLIER_PAYMENT: "Payments to suppliers", PURCHASE_RETURN: "Refunds from suppliers",
   STOCK_ADJUSTMENT: "Stock adjustments", EXPENSE: "Expenses paid", INCOME: "Other income received", COMMISSION: "Commission", SR_SETTLEMENT: "SR / DSR settlements",
+  SALARY_PAYMENT: "Salaries paid",
 };
 
 type Bucket = "operating" | "investing" | "financing" | "unclassified";

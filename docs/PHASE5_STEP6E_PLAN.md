@@ -1,6 +1,6 @@
 # Phase 5 Step 6e — Salary masking, salary reports, exports, payslip, audit-viewer masking: plan
 
-> **Status:** PLAN — written 22-12-2026. Owner decisions OD-11 – OD-14 **OWNER APPROVED** as recommended (22-12-2026, §10, "Accept recommendations"). Implementation not yet authorized. Branch `phase-5` at `061204e` when written (CI on `061204e`: both jobs succeeded). **No code has been written for 6e.**
+> **Status:** PLAN — written 22-12-2026. Owner decisions OD-11 – OD-14 **OWNER APPROVED** as recommended (22-12-2026, §10, "Accept recommendations"). Implementation **authorized** 22-12-2026 ("Approve and implement") and **implemented** the same day (§13); **awaiting owner review (S15)**. Branch `phase-5` at `061204e` when written.
 >
 > **Steps 6a–6d are complete, approved and unchanged** (6d and its race fix approved 21 / 22-12-2026). This plan builds on their database objects and services and modifies none of their rules.
 >
@@ -165,3 +165,15 @@ E2E for masking and reports is Step 6f.
 - No owner decision of S1–S15, C1–C7, P1–P7, Q1–Q4 or OD-1–OD-10 is changed.
 - No test is disabled, skipped or weakened; existing statement, dashboard and audit tests must pass unchanged for salary-view users.
 - PR #4 stays Draft; no merge; no push to `main`. Step 6f is not started without the owner's approval.
+
+## 13. Implementation record (22-12-2026)
+Implemented as planned; no migration, schema, seed, permission or grant change; no owner decision changed. Deviations and details, none of which adds a business rule:
+- **Print URLs:** the sheet print is `/salary/[id]/print` and the payslip `/salary/payslips/[lineId]` (both in the `(print)` route group); a `(print)/salary/[id]` page would have collided with the dashboard's `/salary/[id]`.
+- **Ledger rows:** a restricted row keeps the date and carries `restricted: true`, entry number `""` (shown as `—`), no source id, memo or party; it stands where the day's first salary line stood.
+- **SR1 without a month filter** is checked against the 2410 balance (per employee when one is chosen); with a month filter the ledger comparison is left out and the page says so.
+- **SR5** groups non-payroll 6100 postings by source (expenses, vouchers, …; their reversals separately) and lists those documents (at most 2,000 rows).
+- **SR6** is audited as `EXPORT` on entity `Employee` (entity id `employee-list`); salary report exports on `SalaryReport` (entity id = report key).
+- **R9:** a test pins that the only route naming a journal is the opening-balance reversal, which answers *not found* for a salary journal.
+- **S13 scan:** a variable named `salary` spread in the dashboard query matched the `.salary` pattern; renamed (`salaryGroups`). The scan rule is unchanged.
+- **Tests:** `tests/integration/phase5-salary-masking.test.ts` (15: T1–T7, R9), `tests/integration/phase5-salary-reports.test.ts` (21: T8–T11), fixture `tests/salary-6e-fixture.ts`. The sheet print page's `salary:PRINT` check is enforced in the page; its browser test is Step 6f E2E.
+

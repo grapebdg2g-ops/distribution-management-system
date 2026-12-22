@@ -28,6 +28,10 @@ const SOURCE_LINKS: Record<string, (id: string) => string> = {
   STOCK_ADJUSTMENT: (id) => `/stock/adjustments/${id}`, VOUCHER: (id) => `/accounting/vouchers/${id}`,
   EXPENSE: (id) => `/accounting/expenses/${id}`, INCOME: (id) => `/accounting/income/${id}`,
 };
+/** Salary documents, linked only for salary:VIEW holders (masked viewers never receive these rows, Step 6e). */
+const SALARY_LINKS: Record<string, (id: string) => string> = {
+  SALARY: (id) => `/salary/${id}`, SALARY_PAYMENT: (id) => `/salary/payments/${id}`,
+};
 
 const n = (v: string) => formatBDT(v, { symbol: false });
 
@@ -49,7 +53,7 @@ export default async function StatementPage({ params, searchParams }: { params: 
 
   let data: unknown = null;
   let problem: string | null = null;
-  try { data = await runReport(report, p); } catch (e) {
+  try { data = await runReport(report, p, auth); } catch (e) {
     if (e instanceof AppError && (e.code === "VALIDATION_ERROR" || e.code === "NOT_FOUND")) problem = e.message; else throw e;
   }
   const qs = new URLSearchParams(Object.entries({ ...p, asOf: AS_OF.has(report) ? d.asOf : undefined, from: AS_OF.has(report) ? undefined : d.from, to: AS_OF.has(report) ? undefined : d.to }).filter(([, v]) => v) as [string, string][]);
@@ -73,15 +77,15 @@ export default async function StatementPage({ params, searchParams }: { params: 
         </div>
       </Card>
       {problem && <Alert tone="info">{problem}</Alert>}
-      {data !== null && <Body report={report} data={data} />}
+      {data !== null && <Body report={report} data={data} salaryLinks={can(auth, "salary", "VIEW")} />}
     </>
   );
 }
 
-function Body({ report, data }: { report: ReportKey; data: unknown }) {
+function Body({ report, data, salaryLinks }: { report: ReportKey; data: unknown; salaryLinks: boolean }) {
   switch (report) {
     case "trial-balance": return <TrialBalanceView t={data as Awaited<ReturnType<typeof trialBalance>>} />;
-    case "general-ledger": case "cashbook": return <LedgerView g={data as Awaited<ReturnType<typeof generalLedger>>} />;
+    case "general-ledger": case "cashbook": return <LedgerView g={data as Awaited<ReturnType<typeof generalLedger>>} salaryLinks={salaryLinks} />;
     case "profit-loss": return <ProfitLossView p={data as Awaited<ReturnType<typeof profitLoss>>} />;
     case "balance-sheet": return <BalanceSheetView b={data as Awaited<ReturnType<typeof balanceSheet>>} />;
     case "cash-flow": return <CashFlowView c={data as Awaited<ReturnType<typeof cashFlow>>} />;
@@ -115,7 +119,7 @@ function TrialBalanceView({ t }: { t: Awaited<ReturnType<typeof trialBalance>> }
   );
 }
 
-function LedgerView({ g }: { g: Awaited<ReturnType<typeof generalLedger>> }) {
+function LedgerView({ g, salaryLinks }: { g: Awaited<ReturnType<typeof generalLedger>>; salaryLinks: boolean }) {
   return (
     <Card>
       <CardHeader title={`${g.account.code} ${g.account.name}`} />
@@ -125,12 +129,12 @@ function LedgerView({ g }: { g: Awaited<ReturnType<typeof generalLedger>> }) {
           <tr className="bg-zinc-50"><Td colSpan={6}>Opening balance</Td><Td align="right">{n(g.opening)}</Td></tr>
           {g.rows.length === 0 && <EmptyRow colSpan={7}>No entries in this period.</EmptyRow>}
           {g.rows.map((r) => {
-            const href = r.sourceId ? SOURCE_LINKS[r.source]?.(r.sourceId) : undefined;
+            const href = r.sourceId ? (SOURCE_LINKS[r.source] ?? (salaryLinks ? SALARY_LINKS[r.source] : undefined))?.(r.sourceId) : undefined;
             return (
               <tr key={r.id}>
                 <Td>{formatDate(r.date)}</Td>
-                <Td className="font-mono text-xs">{href ? <Link href={href} className="text-brand-700 hover:underline">{r.entryNo}</Link> : r.entryNo}</Td>
-                <Td className="max-w-md">{r.narration}{r.memo && <div className="text-xs text-zinc-500">{r.memo}</div>}</Td>
+                <Td className="font-mono text-xs">{href ? <Link href={href} className="text-brand-700 hover:underline">{r.entryNo}</Link> : (r.entryNo || "—")}</Td>
+                <Td className="max-w-md">{"restricted" in r && r.restricted ? <span className="italic text-zinc-500">{r.narration}</span> : r.narration}{r.memo && <div className="text-xs text-zinc-500">{r.memo}</div>}</Td>
                 <Td>{r.party}</Td>
                 <Td align="right">{r.debit !== "0.00" ? n(r.debit) : ""}</Td>
                 <Td align="right">{r.credit !== "0.00" ? n(r.credit) : ""}</Td>

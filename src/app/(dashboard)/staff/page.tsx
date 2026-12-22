@@ -23,7 +23,10 @@ export default async function StaffPage({ searchParams }: { searchParams: Promis
   return (
     <>
       <PageHeader title="Staff" description="Employee profiles. An employee is never deleted: making one inactive needs the exit date."
-        actions={can(auth, "staff", "CREATE") && <Link href="/staff/new" className="inline-flex h-10 items-center rounded-lg bg-brand-600 px-4 text-sm font-medium text-white hover:bg-brand-700">New employee</Link>} />
+        actions={<div className="flex gap-2">
+          {can(auth, "staff", "EXPORT") && <a href={`/api/v1/employees/export?${new URLSearchParams(Object.entries({ search: params.search, status: params.status, kind: params.kind }).filter(([, v]) => v) as [string, string][])}`} className="inline-flex h-10 items-center rounded-lg px-4 text-sm font-medium text-zinc-700 ring-1 ring-zinc-200 hover:bg-zinc-50">Export CSV</a>}
+          {can(auth, "staff", "CREATE") && <Link href="/staff/new" className="inline-flex h-10 items-center rounded-lg bg-brand-600 px-4 text-sm font-medium text-white hover:bg-brand-700">New employee</Link>}
+        </div>} />
       <Card>
         <div className="flex flex-wrap items-center gap-2 border-b border-zinc-100 p-3">
           <SearchBox placeholder="Search code, name, mobile, designation, department" />

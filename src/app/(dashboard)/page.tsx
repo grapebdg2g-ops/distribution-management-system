@@ -17,6 +17,7 @@ const SOURCE_LABEL: Record<string, string> = {
   OPENING_BALANCE: "Opening balance", PURCHASE: "Purchase", PURCHASE_RETURN: "Purchase return", SUPPLIER_PAYMENT: "Supplier payment",
   SALE: "Sale", SALES_RETURN: "Sales return", CUSTOMER_COLLECTION: "Collection", STOCK_ADJUSTMENT: "Stock adjustment",
   EXPENSE: "Expense", INCOME: "Income", VOUCHER: "Voucher", COMMISSION: "Commission", SR_SETTLEMENT: "SR settlement", REVERSAL: "Reversal",
+  SALARY: "Salary sheet", SALARY_PAYMENT: "Salary payment",
 };
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 

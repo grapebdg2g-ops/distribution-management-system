@@ -58,6 +58,7 @@ export default async function SalarySheetPage({ params }: { params: Promise<{ id
       <PageHeader title={`Salary sheet ${s.sheetNo}`} description={<>{s.monthLabel} · <SheetStatusBadge status={s.status} /></>}
         actions={<div className="flex flex-wrap gap-2 print:hidden">
           <Link href="/salary" className="inline-flex h-10 items-center rounded-lg border border-zinc-300 bg-white px-4 text-sm font-medium text-zinc-700 hover:bg-zinc-50">All sheets</Link>
+          {can(auth, "salary", "PRINT") && <Link href={`/salary/${s.id}/print`} className="inline-flex h-10 items-center rounded-lg border border-zinc-300 bg-white px-4 text-sm font-medium text-zinc-700 hover:bg-zinc-50">Print sheet</Link>}
           {draft && mayCreate && <RecalculateDialog sheetId={s.id} />}
           {draft && mayCreate && <SubmitSheetButton sheetId={s.id} total={s.total} monthLabel={s.monthLabel} />}
           {mayPay && Number(s.totalUnpaid) > 0 && <PaySheetDialog sheetId={s.id} sheetNo={s.sheetNo} periodEnd={s.periodEnd} accounts={accounts} />}
@@ -118,7 +119,7 @@ export default async function SalarySheetPage({ params }: { params: Promise<{ id
             {s.lines.length === 0 && <EmptyRow colSpan={10}>No lines.</EmptyRow>}
             {s.lines.map((l) => (
               <tr key={l.id}>
-                <Td className="text-sm">{l.name} <span className="text-xs text-zinc-500">({l.code})</span>{l.own && <Badge tone="brand" className="ml-2">your salary</Badge>}{l.note && <div className="text-xs text-zinc-500">{l.note}</div>}</Td>
+                <Td className="text-sm">{l.name} <span className="text-xs text-zinc-500">({l.code})</span>{l.own && <Badge tone="brand" className="ml-2">your salary</Badge>}{l.note && <div className="text-xs text-zinc-500">{l.note}</div>}{s.status === "POSTED" && Number(l.net) > 0 && <Link href={`/salary/payslips/${l.id}`} className="block text-xs text-brand-700 hover:underline print:hidden">Payslip</Link>}</Td>
                 <Td align="right">{formatBDT(l.gross)}</Td>
                 <Td className="max-w-sm text-xs text-zinc-600">
                   {l.components.length === 0 ? "—" : l.components.map((c) => (

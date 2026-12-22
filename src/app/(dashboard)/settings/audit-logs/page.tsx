@@ -12,12 +12,12 @@ import { formatDateTime } from "@/lib/dates";
 export const metadata = { title: "Audit logs" };
 
 export default async function AuditLogsPage({ searchParams }: { searchParams: Promise<Record<string, string | undefined>> }) {
-  const { allowed } = await pageAccess("audit");
+  const { auth, allowed } = await pageAccess("audit");
   if (!allowed) return <AccessDenied />;
   const params = await searchParams;
   const q = listQuery.parse(params);
   const [{ rows, total }, opts] = await Promise.all([
-    listAuditLogs({ ...q, entity: params.entity, action: params.action, from: params.from, to: params.to }),
+    listAuditLogs(auth, { ...q, entity: params.entity, action: params.action, from: params.from, to: params.to }),
     auditFilterOptions(),
   ]);
   return (
@@ -45,8 +45,8 @@ export default async function AuditLogsPage({ searchParams }: { searchParams: Pr
                     <details>
                       <summary className="cursor-pointer text-brand-700">View changes</summary>
                       <div className="mt-2 grid max-w-xl gap-2 md:grid-cols-2">
-                        {r.before != null && <pre className="overflow-x-auto rounded bg-red-50 p-2 text-[11px] text-red-900">{JSON.stringify(r.before, null, 2)}</pre>}
-                        {r.after != null && <pre className="overflow-x-auto rounded bg-emerald-50 p-2 text-[11px] text-emerald-900">{JSON.stringify(r.after, null, 2)}</pre>}
+                        {r.before != null && <pre className="overflow-x-auto rounded bg-red-50 p-2 text-[11px] text-red-900">{typeof r.before === "string" ? r.before : JSON.stringify(r.before, null, 2)}</pre>}
+                        {r.after != null && <pre className="overflow-x-auto rounded bg-emerald-50 p-2 text-[11px] text-emerald-900">{typeof r.after === "string" ? r.after : JSON.stringify(r.after, null, 2)}</pre>}
                       </div>
                     </details>
                   ) : <span className="text-zinc-400">—</span>}

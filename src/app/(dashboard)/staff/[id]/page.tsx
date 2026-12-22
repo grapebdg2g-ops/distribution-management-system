@@ -109,7 +109,7 @@ export default async function EmployeePage({ params }: { params: Promise<{ id: s
                   <Td align="right" className="font-medium">{formatBDT(l.net)}</Td>
                   <Td align="right">{l.status === "DRAFT" || l.status === "SUBMITTED" ? "—" : formatBDT(l.paid)}</Td>
                   <Td align="right">{l.status === "POSTED" ? formatBDT(l.unpaid) : "—"}</Td>
-                  <Td><SheetStatusBadge status={l.status} /></Td>
+                  <Td><SheetStatusBadge status={l.status} />{l.status === "POSTED" && Number(l.net) > 0 && <Link href={`/salary/payslips/${l.id}`} className="ml-2 text-xs text-brand-700 hover:underline">Payslip</Link>}</Td>
                 </tr>
               ))}
             </TBody>

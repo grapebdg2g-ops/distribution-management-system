@@ -176,3 +176,29 @@ export async function linkableStaffUsers(db: Db = prisma, keep?: string | null) 
     select: { id: true, username: true, fullName: true, role: { select: { name: true } } }, orderBy: { fullName: "asc" },
   });
 }
+
+/**
+ * Phase 5 Step 6e (parent plan §9.1, SR6): the employee list as CSV — profile fields only, never `nid` / `salary`
+ * (S13) and no salary data (B2). staff:VIEW + staff:EXPORT; audited EXPORT with the filters and row count.
+ */
+export async function exportEmployeesCsv(actor: AuthContext, q: { search?: string; status?: string; kind?: string }, meta: Meta) {
+  const where: Prisma.EmployeeWhereInput = {
+    ...(q.search ? { OR: [
+      { code: { contains: q.search, mode: ci } }, { name: { contains: q.search, mode: ci } }, { mobile: { contains: q.search } },
+      { designation: { contains: q.search, mode: ci } }, { department: { contains: q.search, mode: ci } },
+    ] } : {}),
+    ...(q.status === "ACTIVE" || q.status === "INACTIVE" ? { status: q.status } : {}),
+    ...(q.kind === "REP" ? { salesRep: { isNot: null } } : q.kind === "OTHER" ? { salesRep: { is: null } } : {}),
+  };
+  const rows = (await prisma.employee.findMany({ where, orderBy: { code: "asc" }, select: EMPLOYEE_SELECT, take: 10000 })).map(view);
+  const filters = Object.fromEntries(Object.entries({ search: q.search, status: q.status, kind: q.kind }).filter(([, v]) => v));
+  await audit(prisma, { userId: actor.user.id, action: "EXPORT", entity: "Employee", entityId: "employee-list", after: { format: "CSV", filters, rowCount: rows.length }, ...meta });
+  const d = (v: string | null) => (v ? v.split("-").reverse().join("-") : "");
+  return {
+    fileName: "employees.csv",
+    rows: [
+      ["Code", "Name", "Designation", "Department", "Mobile", "E-mail", "Address", "Join date", "Exit date", "Status", "SR/DSR", "Login"],
+      ...rows.map((e) => [e.code, e.name, e.designation, e.department, e.mobile, e.email, e.address, d(e.joinDate), d(e.exitDate), e.status, e.rep ? `${e.rep.type} ${e.rep.code}` : "", e.user?.username ?? ""]),
+    ],
+  };
+}
