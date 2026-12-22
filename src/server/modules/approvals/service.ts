@@ -30,6 +30,7 @@ export const APPROVAL_LABELS: Record<ApprovalType, string> = {
   COMMISSION_OFFSET_REVERSAL: "Commission offset reversal",
   SALARY_SHEET_REVERSAL: "Salary sheet reversal",
   SALARY_PAYMENT_REVERSAL: "Salary payment reversal",
+  COMMISSION_PAYMENT_REVERSAL: "Commission payment reversal",
 };
 
 /**
@@ -40,6 +41,7 @@ export const APPROVAL_LABELS: Record<ApprovalType, string> = {
 export const SR_ACCOUNTING_APPROVALS: readonly ApprovalType[] = [
   "COMMISSION_STATEMENT", "SR_SHORTAGE_WRITE_OFF", "COMMISSION_OFFSET", "SR_DEPOSIT_REVERSAL", "FIELD_COLLECTION_REVERSAL",
   "SR_WRITE_OFF_REVERSAL", "COMMISSION_OFFSET_REVERSAL", // R1: mirrored by dms_may_decide() in migration 20261220000500
+  "COMMISSION_PAYMENT_REVERSAL", // Step 10a; its recorder never decides (OD-38, commissionPaymentReversalBlockers)
 ];
 
 /**
@@ -55,7 +57,7 @@ export const ACCOUNTING_APPROVAL_ENTITIES = ["Voucher", "Expense", "Income", "Jo
 const ACCOUNTING_ENTITIES = new Set(ACCOUNTING_APPROVAL_ENTITIES);
 
 /** Phase 5 Step 3: SR/DSR cash documents decided on the SR & DSR approvals screen. */
-export const SR_APPROVAL_ENTITIES = ["FieldCollection", "SrDeposit", "SrWriteOff", "CommissionOffset", "CommissionStatement"];
+export const SR_APPROVAL_ENTITIES = ["FieldCollection", "SrDeposit", "SrWriteOff", "CommissionOffset", "CommissionStatement", "CommissionPayment"];
 const SR_ENTITIES = new Set(SR_APPROVAL_ENTITIES);
 
 /**
@@ -94,6 +96,7 @@ export function approvalLink(entity: string, entityId: string) {
     case "SrWriteOff": return `/sr/write-offs`;
     case "CommissionStatement": return `/sr/commission/${entityId}`;
     case "CommissionOffset": return `/sr/offsets`;
+    case "CommissionPayment": return `/sr/commission/payments`;
     case "SalarySheet": return `/salary/${entityId}`;
     case "SalarySheetReversal": return `/salary/${entityId}`;
     case "SalaryPayment": return `/salary/payments/${entityId}`;
@@ -142,6 +145,17 @@ export async function paymentReversalBlockers(db: Db, userId: string, req: { ent
   if (p.createdById === userId) out.push({ code: "RECORDER", message: "You recorded this salary payment, so another user must decide its reversal (P5)" });
   if (u?.employeeId && u.employeeId === p.employeeId) out.push({ code: "OWN_PAYMENT", message: "This payment is your own salary, so another user must decide its reversal (Q3)" });
   return out;
+}
+
+/**
+ * Phase 5 Step 10a (OD-38): the record-level rule for deciding a COMMISSION_PAYMENT_REVERSAL request, mirroring
+ * dms_may_decide (migration 20261222000600): the request is for a commission payment that the decider did not record.
+ * Returns why this user may not decide (empty = may decide, given canDecide).
+ */
+export async function commissionPaymentReversalBlockers(db: Db, userId: string, req: { entity: string; entityId: string }) {
+  const p = req.entity === "CommissionPayment" ? await db.commissionPayment.findUnique({ where: { id: req.entityId }, select: { createdById: true } }) : null;
+  if (!p) return [{ code: "NOT_A_PAYMENT", message: "This request is not for a commission payment" }];
+  return p.createdById === userId ? [{ code: "RECORDER", message: "You recorded this commission payment, so another user must decide its reversal (OD-38)" }] : [];
 }
 
 /** canDecide plus the record-level rule above, for a SALARY_PAYMENT_REVERSAL request. */
@@ -266,6 +280,10 @@ export async function decideApprovalIn(tx: Tx, actor: AuthContext, id: string, d
     if (!canDecide(actor, r.type)) throw forbidden(r.type === "BACKDATED_STOCK" ? "Back-dated stock entries need an Admin to approve them" : undefined);
     if (r.type === "SALARY_PAYMENT_REVERSAL") {
       const [b] = await paymentReversalBlockers(tx, actor.user.id, r);
+      if (b) throw new AppError("FORBIDDEN", b.message, { code: b.code });
+    }
+    if (r.type === "COMMISSION_PAYMENT_REVERSAL") {
+      const [b] = await commissionPaymentReversalBlockers(tx, actor.user.id, r);
       if (b) throw new AppError("FORBIDDEN", b.message, { code: b.code });
     }
     if (decision === "REJECTED" && !note?.trim()) throw new AppError("VALIDATION_ERROR", "Give a reason for the rejection", { fieldErrors: { note: ["Required when rejecting"] } });

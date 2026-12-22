@@ -178,7 +178,7 @@ async function reversalOf(db: Tx | typeof prisma, kind: AdjustmentKind, id: stri
   return db.srAdjustmentReversal.findFirst({ where: kind === "writeOff" ? { writeOffId: id } : { offsetId: id }, select: { id: true, reversalNo: true } });
 }
 
-async function assertRepActive(db: Tx | typeof prisma, repId: string) {
+export async function assertRepActive(db: Tx | typeof prisma, repId: string) {
   const rep = await db.salesRepresentative.findUniqueOrThrow({ where: { id: repId }, select: { status: true, code: true, employee: { select: { name: true } } } });
   if (rep.status !== "ACTIVE") throw rule(`${rep.employee.name} (${rep.code}) is inactive; reactivate the SR / DSR before reversing (decision R1)`, { code: "REP_INACTIVE" });
 }
@@ -217,7 +217,7 @@ export async function reverseAdjustment(actor: AuthContext, kind: AdjustmentKind
  * force at the moment of the action, read in the acting transaction with the same database functions the reversal
  * guard uses (migration 20261220000500). Stored once in the immutable audit entry; never reconstructed later.
  */
-async function authorizationEvidence(db: Db, userId: string) {
+export async function authorizationEvidence(db: Db, userId: string) {
   const [r] = await (db as Tx).$queryRaw<{ threshold: string; sr: boolean; acc: boolean; admin: boolean; at: Date }[]>`
     SELECT dms_approval_threshold()::text AS threshold,
            dms_approver_can(${userId}, 'sr', 'APPROVE') AS sr,

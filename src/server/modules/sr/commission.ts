@@ -11,6 +11,7 @@ import { postJournal } from "../../posting/journal";
 import { assertFundsAvailable } from "../../posting/funds";
 import { assertNotFuture } from "../purchases/service";
 import { decideApprovalIn, requestApprovalIn } from "../approvals/service";
+import { approvalThreshold } from "../accounting/reversals";
 import type { RepScope } from "./scope";
 import { lockRep, repBalance } from "./ledger";
 import { postedAllocations, postedReturns } from "./posted-activity";
@@ -369,13 +370,26 @@ export async function listCommissionPayments(q: ListQuery & { repId?: string }, 
   const where: Prisma.CommissionPaymentWhereInput = { AND: [scope ? { repId: scope.repId } : {}, q.repId ? { repId: q.repId } : {}] };
   const [rows, total] = await Promise.all([
     prisma.commissionPayment.findMany({
-      where, include: { rep: { select: { id: true, code: true, employee: { select: { name: true } } } }, moneyAccount: { select: { name: true } }, journalEntry: { select: { entryNo: true } } },
+      where, include: { rep: { select: { id: true, code: true, status: true, employee: { select: { name: true } } } }, moneyAccount: { select: { name: true } }, journalEntry: { select: { entryNo: true } }, reversal: { include: { journalEntry: { select: { entryNo: true } } } } },
       orderBy: [{ date: "desc" }, { createdAt: "desc" }], skip: (q.page - 1) * q.pageSize, take: q.pageSize,
     }),
     prisma.commissionPayment.count({ where }),
   ]);
-  const users = new Map((await prisma.user.findMany({ where: { id: { in: [...new Set(rows.map((r) => r.createdById))] } }, select: { id: true, fullName: true } })).map((u) => [u.id, u.fullName]));
-  return { rows: rows.map((r) => ({ ...r, createdByName: users.get(r.createdById) ?? "" })), total };
+  const ids = [...new Set(rows.flatMap((r) => [r.createdById, ...(r.reversal ? [r.reversal.createdById] : [])]))];
+  const [names, pending, threshold] = await Promise.all([
+    prisma.user.findMany({ where: { id: { in: ids } }, select: { id: true, fullName: true } }),
+    prisma.approvalRequest.findMany({ where: { type: "COMMISSION_PAYMENT_REVERSAL", entity: "CommissionPayment", entityId: { in: rows.map((r) => r.id) }, status: "PENDING" }, select: { entityId: true } }),
+    approvalThreshold(prisma),
+  ]);
+  const users = new Map(names.map((u) => [u.id, u.fullName]));
+  const waiting = new Set(pending.map((p) => p.entityId));
+  return {
+    rows: rows.map((r) => ({
+      ...r, createdByName: users.get(r.createdById) ?? "", reversedByName: r.reversal ? users.get(r.reversal.createdById) ?? "" : null,
+      reversalPending: waiting.has(r.id), reversalNeedsApproval: dec(r.amount.toString()).gt(threshold),
+    })),
+    threshold: moneyStr(threshold), total,
+  };
 }
 
 /** Who may do what on the commission screens (pages and API share it). */

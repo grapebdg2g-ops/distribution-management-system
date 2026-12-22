@@ -220,6 +220,7 @@ enum ApprovalType {
   // Phase 5 Step 6: above the reversal threshold, decided with salary:APPROVE (P1; S10, P5, Q1, Q3)
   SALARY_SHEET_REVERSAL
   SALARY_PAYMENT_REVERSAL
+  COMMISSION_PAYMENT_REVERSAL // Phase 5 Step 10a: above the reversal threshold (OD-36, OD-38)
 }
 
 enum ApprovalStatus {
@@ -1307,6 +1308,7 @@ model JournalEntry {
   srAdjustmentReversal    SrAdjustmentReversal?  @relation("SrAdjustmentReversalEntry")
   commissionStatement     CommissionStatement?   @relation("CommissionStatementEntry")
   commissionPayment       CommissionPayment?     @relation("CommissionPaymentEntry")
+  commissionReversal      CommissionPaymentReversal? @relation("CommissionPaymentReversalEntry")
   salarySheet             SalarySheet?           @relation("SalarySheetEntry")
   salaryPayment           SalaryPayment?         @relation("SalaryPaymentEntry")
   salarySheetReversal     SalarySheetReversal?   @relation("SalarySheetReversalEntry")
@@ -1866,9 +1868,28 @@ model CommissionPayment {
   createdAt      DateTime            @default(now())
   journalEntryId String              @unique
   journalEntry   JournalEntry        @relation("CommissionPaymentEntry", fields: [journalEntryId], references: [id], onDelete: Restrict)
+  reversal       CommissionPaymentReversal?
 
   @@index([repId, date])
   @@map("commission_payments")
+}
+
+/// Reversal of a commission payment (OD-36, OD-38, OD-39): the mirror of its journal, for the full amount, at most once.
+/// Rep, amount and money account are the payment's. Never changed or deleted (database guard, migration 20261222000600).
+model CommissionPaymentReversal {
+  id             String            @id @default(cuid())
+  reversalNo     String            @unique
+  date           DateTime          @db.Date // D8: the payment's date while its period is open, otherwise today
+  paymentId      String            @unique
+  payment        CommissionPayment @relation(fields: [paymentId], references: [id], onDelete: Restrict)
+  reason         String
+  approvalId     String?           @unique // set when the amount was above the threshold
+  createdById    String
+  createdAt      DateTime          @default(now())
+  journalEntryId String            @unique
+  journalEntry   JournalEntry      @relation("CommissionPaymentReversalEntry", fields: [journalEntryId], references: [id], onDelete: Restrict)
+
+  @@map("commission_payment_reversals")
 }
 
 /// Period commission statement. For NET_COLLECTED_SALES:

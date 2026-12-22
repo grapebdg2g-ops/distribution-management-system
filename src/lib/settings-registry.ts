@@ -208,6 +208,7 @@ export const DOC_TYPES = {
   COMMISSION_OFFSET_REVERSAL: { label: "Commission offset reversal", prefix: "COR" },
   COMMISSION_STATEMENT: { label: "Commission statement", prefix: "CMS" },
   COMMISSION_PAYMENT: { label: "Commission payment", prefix: "CMP" },
+  COMMISSION_PAYMENT_REVERSAL: { label: "Commission payment reversal", prefix: "CPR" },
   SALARY_SHEET: { label: "Salary sheet", prefix: "SAL" },
   SALARY_PAYMENT: { label: "Salary payment", prefix: "SLP" },
   SALARY_SHEET_REVERSAL: { label: "Salary sheet reversal", prefix: "SAR" },

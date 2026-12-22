@@ -13,12 +13,14 @@ import { Pagination } from "@/components/ui/pagination";
 import { FilterSelect } from "@/components/ui/filters";
 import { formatBDT, moneyStr } from "@/lib/money";
 import { formatDate } from "@/lib/dates";
+import Link from "next/link";
 import { PayCommissionDialog } from "../commission-actions";
+import { SrReverseDialog } from "../../sr-actions";
 import { CommissionTabs } from "../tabs";
 
 export const metadata = { title: "Commission payments" };
 
-/** G7: commission paid to SR / DSRs: Dr Commission Payable (rep), Cr the money account. */
+/** G7: commission paid to SR / DSRs: Dr Commission Payable (rep), Cr the money account. OD-36: corrected by a reversal document. */
 export default async function CommissionPaymentsPage({ searchParams }: { searchParams: Promise<Record<string, string | undefined>> }) {
   const { auth, allowed } = await pageAccess("sr", "VIEW", { selfService: true });
   if (!allowed) return <AccessDenied />;
@@ -26,7 +28,7 @@ export default async function CommissionPaymentsPage({ searchParams }: { searchP
   const q = listQuery.parse(params);
   const scope = scopeOf(auth);
   const rights = commissionRights(auth, scope);
-  const [{ rows, total }, reps, accounts] = await Promise.all([
+  const [{ rows, total, threshold }, reps, accounts] = await Promise.all([
     listCommissionPayments({ ...q, repId: params.repId }, scope),
     repOptions([], scope),
     rights.post ? moneyAccountOptions() : Promise.resolve([]),
@@ -57,9 +59,9 @@ export default async function CommissionPaymentsPage({ searchParams }: { searchP
           </div>
         )}
         <Table>
-          <THead><tr><Th>Payment</Th><Th>Date</Th><Th>SR / DSR</Th><Th>Paid from</Th><Th>Reference</Th><Th align="right">Amount</Th><Th>Journal</Th><Th>By</Th></tr></THead>
+          <THead><tr><Th>Payment</Th><Th>Date</Th><Th>SR / DSR</Th><Th>Paid from</Th><Th>Reference</Th><Th align="right">Amount</Th><Th>Journal</Th><Th>By</Th><Th>Reversal</Th></tr></THead>
           <TBody>
-            {rows.length === 0 && <EmptyRow colSpan={8}>No commission payments yet.</EmptyRow>}
+            {rows.length === 0 && <EmptyRow colSpan={9}>No commission payments yet.</EmptyRow>}
             {rows.map((r) => (
               <tr key={r.id}>
                 <Td className="font-mono text-xs">{r.paymentNo}</Td>
@@ -67,9 +69,18 @@ export default async function CommissionPaymentsPage({ searchParams }: { searchP
                 <Td className="text-xs">{r.rep.employee.name} ({r.rep.code})</Td>
                 <Td className="text-xs">{r.moneyAccount.name}</Td>
                 <Td className="text-xs">{r.reference ?? ""}</Td>
-                <Td align="right" className="font-medium">{formatBDT(r.amount.toString())}</Td>
+                <Td align="right" className="whitespace-nowrap font-medium">{formatBDT(r.amount.toString())}</Td>
                 <Td className="font-mono text-xs">{r.journalEntry.entryNo}</Td>
                 <Td className="text-xs">{r.createdByName}</Td>
+                <Td className="text-xs">
+                  {r.reversal ? <>Reversed by <span className="font-mono">{r.reversal.reversalNo}</span> on {formatDate(r.reversal.date)}<br />{r.reversedByName}: {r.reversal.reason}<div className="text-zinc-500">journal {r.reversal.journalEntry.entryNo}</div></>
+                    : r.reversalPending ? (scope ? "reversal waiting for approval" : <Link href="/sr/approvals" className="text-brand-700 hover:underline">reversal waiting for approval</Link>)
+                    : !rights.approve ? null
+                    : r.rep.status !== "ACTIVE" ? <span className="text-zinc-400">rep inactive: reactivate to reverse</span>
+                    : !r.reversalNeedsApproval && r.createdById === auth.user.id ? <span className="text-zinc-400">you recorded it: another user reverses</span>
+                    : <SrReverseDialog path={`/api/v1/commission-payments/${r.id}/reverse`} title={`Reverse commission payment ${r.paymentNo}`} needsApproval={r.reversalNeedsApproval} threshold={threshold}
+                        explain={`${formatBDT(r.amount.toString())} goes back into ${r.moneyAccount.name} and ${r.rep.employee.name} is owed it again. Reverse only when the money is really back in the account; then record the right payment.`} />}
+                </Td>
               </tr>
             ))}
           </TBody>

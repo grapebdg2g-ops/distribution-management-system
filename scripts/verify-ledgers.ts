@@ -553,13 +553,15 @@ export const CHECKS: Check[] = [
     describe: (r) => `${r.statementNo}: ${r.problem}`,
   },
   {
+    // Step 10a: the entry is REVERSED exactly when the payment has its reversal document.
     name: "Every commission payment has one matching journal: Dr Commission Payable (rep) / Cr its money account, same date and amount",
     sql: `SELECT p."paymentNo"
             FROM "commission_payments" p
             JOIN "accounts" m ON m."id" = p."moneyAccountId"
             LEFT JOIN "journal_entries" e ON e."id" = p."journalEntryId"
            WHERE e."id" IS NULL OR e."source" <> 'COMMISSION_PAYMENT' OR e."sourceId" IS DISTINCT FROM p."id" OR e."date" <> p."date"
-              OR e."status" <> 'POSTED' OR e."totalDebit" <> p."amount"
+              OR e."totalDebit" <> p."amount"
+              OR (e."status" = 'REVERSED') <> EXISTS (SELECT 1 FROM "commission_payment_reversals" r WHERE r."paymentId" = p."id")
               OR (SELECT COUNT(*) FROM "journal_entry_lines" l WHERE l."journalEntryId" = e."id") <> 2
               OR NOT EXISTS (SELECT 1 FROM "journal_entry_lines" l JOIN "chart_of_accounts" c ON c."id" = l."accountId"
                               WHERE l."journalEntryId" = e."id" AND c."systemKey" = 'COMMISSION_PAYABLE' AND l."salesRepId" = p."repId" AND l."debit" = p."amount")
@@ -568,11 +570,12 @@ export const CHECKS: Check[] = [
     describe: (r) => `${r.paymentNo}: its journal entry does not match the payment`,
   },
   {
-    // D10 / R1: Commission Payable moves only by posted statements, payments, posted offsets and offset reversals.
-    name: "Commission Payable (2300) per SR / DSR equals posted statements − payments − posted offsets + offset reversals",
+    // D10 / R1 / OD-36: Commission Payable moves only by posted statements, payments, posted offsets and their reversals.
+    name: "Commission Payable (2300) per SR / DSR equals posted statements − payments + payment reversals − posted offsets + offset reversals",
     sql: `WITH docs AS (
             SELECT "journalEntryId" je FROM "commission_statements" WHERE "status" = 'POSTED' AND "journalEntryId" IS NOT NULL
             UNION ALL SELECT "journalEntryId" FROM "commission_payments"
+            UNION ALL SELECT "journalEntryId" FROM "commission_payment_reversals"
             UNION ALL SELECT "journalEntryId" FROM "commission_offsets" WHERE "status" = 'POSTED'
             UNION ALL SELECT "reversalEntryId" FROM "sr_adjustment_reversals" WHERE "offsetId" IS NOT NULL),
           stray AS (
@@ -586,6 +589,7 @@ export const CHECKS: Check[] = [
             SELECT rep, SUM(v) bal FROM (
               SELECT "repId" rep, "amount" v FROM "commission_statements" WHERE "status" = 'POSTED'
               UNION ALL SELECT "repId", -"amount" FROM "commission_payments"
+              UNION ALL SELECT p."repId", p."amount" FROM "commission_payment_reversals" r JOIN "commission_payments" p ON p."id" = r."paymentId"
               UNION ALL SELECT "repId", -"amount" FROM "commission_offsets" WHERE "status" = 'POSTED'
               UNION ALL SELECT "repId", "amount" FROM "sr_adjustment_reversals" WHERE "offsetId" IS NOT NULL) x GROUP BY 1)
           SELECT r."code", 'journal ' || st."entryNo" || ' moves Commission Payable without a commission document' problem
@@ -596,6 +600,44 @@ export const CHECKS: Check[] = [
             LEFT JOIN "sales_representatives" r ON r."id" = COALESCE(l.rep, x.rep)
            WHERE COALESCE(l.bal, 0) <> COALESCE(x.bal, 0)`,
     describe: (r) => `${r.code ?? "(no rep)"}: ${r.problem}`,
+  },
+  {
+    // Phase 5 Step 10a (OD-36, OD-38). The limit in force when the reversal was made, as for the reversals above.
+    name: "Commission payment reversals: mirror journal, never by the payment's recorder, above the approval limit approved by a second person; guards in place",
+    sql: `WITH r AS (
+            SELECT r.*, p."amount", p."repId", p."createdById" recorder, p."journalEntryId" pje, m."coaId",
+                   COALESCE((SELECT CASE WHEN (a."before"->'posting.journalApprovalThreshold') #>> '{}' ~ '^\\d+(\\.\\d{1,2})?$'
+                                         THEN ((a."before"->'posting.journalApprovalThreshold') #>> '{}')::numeric ELSE 50000 END
+                               FROM "audit_logs" a
+                              WHERE a."action" = 'UPDATE_SETTINGS' AND a."entity" = 'SystemSetting'
+                                AND a."after" ? 'posting.journalApprovalThreshold' AND a."createdAt" > r."createdAt"
+                              ORDER BY a."createdAt" LIMIT 1), dms_approval_threshold()) lim
+              FROM "commission_payment_reversals" r
+              JOIN "commission_payments" p ON p."id" = r."paymentId" JOIN "accounts" m ON m."id" = p."moneyAccountId"),
+          x AS (
+            SELECT r."reversalNo" no, CASE
+                WHEN e."id" IS NULL OR e."source" <> 'REVERSAL' OR e."reversalOfId" IS DISTINCT FROM r.pje OR e."date" <> r."date" OR e."totalDebit" <> r."amount"
+                  OR (SELECT COUNT(*) FROM "journal_entry_lines" l WHERE l."journalEntryId" = e."id") <> 2
+                  OR NOT EXISTS (SELECT 1 FROM "journal_entry_lines" l JOIN "chart_of_accounts" c ON c."id" = l."accountId"
+                                  WHERE l."journalEntryId" = e."id" AND c."systemKey" = 'COMMISSION_PAYABLE' AND l."salesRepId" = r."repId" AND l."credit" = r."amount")
+                  OR NOT EXISTS (SELECT 1 FROM "journal_entry_lines" l WHERE l."journalEntryId" = e."id" AND l."accountId" = r."coaId" AND l."debit" = r."amount")
+                  THEN 'its journal is not the reversal of the payment''s journal'
+                WHEN r."createdById" = r.recorder THEN 'reversed by the user who recorded the payment'
+                WHEN r."approvalId" IS NULL AND r."amount" > r.lim THEN 'above the limit without an approval request'
+                WHEN r."approvalId" IS DISTINCT FROM e."approvalRequestId" THEN 'the journal entry names another approval'
+                WHEN r."approvalId" IS NOT NULL AND (NOT dms_approval_ok(r."approvalId", 'COMMISSION_PAYMENT_REVERSAL', ARRAY[r."paymentId"], false)
+                  OR EXISTS (SELECT 1 FROM "approval_requests" a WHERE a."id" = r."approvalId" AND a."decidedById" = r.recorder))
+                  THEN 'its approval is not an approved request for this payment decided by a second person who did not record it' END problem
+              FROM r LEFT JOIN "journal_entries" e ON e."id" = r."journalEntryId"),
+          need(tbl, name) AS (VALUES
+              ('commission_payments', 'commission_payments_guard'), ('commission_payments', 'commission_payments_journal'), ('commission_payments', 'dms_no_truncate'),
+              ('commission_payment_reversals', 'commission_payment_reversals_guard'), ('commission_payment_reversals', 'commission_payment_reversals_journal'),
+              ('commission_payment_reversals', 'dms_no_truncate'), ('journal_entries', 'jes_commission_not_reversed'))
+          SELECT no || ': ' || problem AS problem FROM x WHERE problem IS NOT NULL
+          UNION ALL
+          SELECT 'trigger ' || n.name || ' on ' || n.tbl || ' is missing or disabled' FROM need n
+           WHERE NOT EXISTS (SELECT 1 FROM pg_trigger g WHERE g.tgrelid = to_regclass('"' || n.tbl || '"') AND g.tgname = n.name AND g.tgenabled <> 'D')`,
+    describe: (r) => String(r.problem),
   },
   {
     // Phase 5 Step 5 (M4, T1–T15): one target per SR/DSR and whole calendar month, amounts never negative.

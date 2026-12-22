@@ -36,3 +36,6 @@ export const commissionPaymentSchema = z.object({
   /** Overdraw policy (Phase 2): reason when the account would go below zero. */
   overdrawReason: optionalText(300),
 });
+
+/** OD-36: why a commission payment is reversed (at least 5 characters, as in the database). */
+export const commissionPaymentReverseSchema = z.object({ reason: z.string().trim().min(5, "Give a reason (at least 5 characters)").max(300) });

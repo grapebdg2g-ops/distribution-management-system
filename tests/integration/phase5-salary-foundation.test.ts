@@ -26,6 +26,8 @@ type Who = Awaited<ReturnType<typeof userWithRole>>;
 type Comp = { name: string; type: "ALLOWANCE" | "DEDUCTION"; amount: string; recurring?: boolean };
 
 const SALARY_TYPES: ApprovalType[] = ["SALARY_SHEET", "SALARY_SHEET_REVERSAL", "SALARY_PAYMENT_REVERSAL"];
+/** Step 10a: compared at type level too, because its decision also depends on the payment (OD-38). */
+const TYPE_LEVEL: ApprovalType[] = [...SALARY_TYPES, "COMMISSION_PAYMENT_REVERSAL"];
 const OTHER_TYPES: ApprovalType[] = [
   "BACKDATED_STOCK", "STOCK_ADJUSTMENT", "CREDIT_LIMIT_OVERRIDE", "NEGATIVE_STOCK", "REVERSAL", "JOURNAL_VOUCHER", "PRICE_BELOW_COST",
   "OPENING_BALANCE_IMPORT", "PERIOD_UNLOCK", "YEAR_END_CLOSE", "COMMISSION_STATEMENT", "SR_SHORTAGE_WRITE_OFF", "COMMISSION_OFFSET",
@@ -601,9 +603,9 @@ describe("payments, payment reversals and sheet reversals (S5-pay, S6, S8, S9, S
     expect((await prisma.salarySheet.findUniqueOrThrow({ where: { id: sheet.id } })).status).toBe("REVERSED");
   });
 
-  it("db:verify passes on all of this and its count is fixed at 57", async () => {
+  it("db:verify passes on all of this and its count is fixed at 58", async () => {
     const results = await runChecks(process.env.DATABASE_URL!);
-    expect(results.length).toBe(57); // + 2 Phase 5 Step 7 messaging checks + 8 Phase 5 Step 9 field-cash, assignment and opt-out checks
+    expect(results.length).toBe(58); // + 2 Phase 5 Step 7 messaging checks + 8 Phase 5 Step 9 field-cash, assignment and opt-out checks + 1 Step 10a commission payment reversal check
     const failed = results.filter((r) => !r.ok);
     expect(failed, JSON.stringify(failed, null, 2)).toEqual([]);
   });
@@ -644,7 +646,7 @@ describe("canDecide parity — salary reversals (type level, §4.5.1)", () => {
     users.APPROVALS_WITHOUT_SALARY = await userWithCustomRole("P6_APPR_ONLY", [["approvals", "APPROVE"], ["accounting", "APPROVE"], ["sr", "APPROVE"]]);
     users.SALARY_MAKER = maker1;
     for (const [who, u] of Object.entries(users)) {
-      for (const type of SALARY_TYPES) {
+      for (const type of TYPE_LEVEL) {
         const sql = (await prisma.$queryRaw<{ ok: boolean }[]>`SELECT dms_may_decide(${u.user.id}, ${type}, NULL, NULL) AS ok`)[0].ok;
         expect(sql, `${who} ${type}`).toBe(canDecide(u.auth, type));
       }

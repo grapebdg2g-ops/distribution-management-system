@@ -348,7 +348,7 @@ describe("payments (G7)", () => {
     // The API needs sr:POST.
     const viewer = await userWithCustomRole("SR_VIEWER2", [["sr", "VIEW"]]);
     expect((await call(payPost, "/api/v1/commission-payments", viewer, { method: "POST", body: { date: "2026-11-02", repId: repA.id, moneyAccountId: cashId, amount: "1" } })).status).toBe(403);
-    // Reversal of a commission payment is not implemented (open item) and a raw reversal is refused.
+    // A raw reversal without the reversal document is refused (Step 10a: phase5-commission-payment-reversals.test.ts).
     expect(await fail(withTx((tx) => reverseJournal(tx, row.journalEntryId, { userId: admin.user.id, date: "2026-11-03", reason: "x" } as never)))).toMatch(/commission/i);
   });
 
@@ -446,7 +446,7 @@ describe("db:verify (Step 4 checks)", () => {
       lines: [{ account: { key: "COMMISSION_EXPENSE" }, debit: "10", salesRepId: repA.id }, { account: { key: "COMMISSION_PAYABLE" }, credit: "10", salesRepId: repA.id }],
     }));
     const bad = (await runChecks(process.env.DATABASE_URL!)).filter((r) => !r.ok);
-    expect(bad.map((r) => r.name)).toEqual(["Commission Payable (2300) per SR / DSR equals posted statements − payments − posted offsets + offset reversals"]);
+    expect(bad.map((r) => r.name)).toEqual(["Commission Payable (2300) per SR / DSR equals posted statements − payments + payment reversals − posted offsets + offset reversals"]);
     expect(bad[0].problems.join("\n")).toMatch(/without a commission document/);
   });
 });
