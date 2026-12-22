@@ -1,6 +1,6 @@
 # Phase 5 Step 8 — Reports menu, XLSX, server-side PDF (M5): library audit and plan
 
-> **Status:** APPROVED 22-12-2026 — the owner accepted OD-25 – OD-30 as recommended and authorized 8a ("Accept OD, start 8a"). **8a (`0977f87`, §11) approved 22-12-2026** ("Approve 8a, start 8b"); **8b (`308a831`, §12) approved 22-12-2026** ("Approve 8b, start 8c"); **8c (`8ba2eb7`, §13) approved 22-12-2026** ("Approve 8c, start 8d"); **8d implemented 22-12-2026 (`db64e44`, `b1c6882`, §14), awaiting owner review**. Plan written at `4e48aff`.
+> **Status:** APPROVED 22-12-2026 — the owner accepted OD-25 – OD-30 as recommended and authorized 8a ("Accept OD, start 8a"). **8a (`0977f87`, §11) approved 22-12-2026** ("Approve 8a, start 8b"); **8b (`308a831`, §12) approved 22-12-2026** ("Approve 8b, start 8c"); **8c (`8ba2eb7`, §13) approved 22-12-2026** ("Approve 8c, start 8d"); **8d (`db64e44`, `b1c6882`, §14) approved 22-12-2026 with OD-31 (a)** ("Approve 8d and OD-31"); **OD-31 implemented 22-12-2026 (`a023c38`, §15), awaiting owner review**. Plan written at `4e48aff`.
 >
 > **Parent plan:** `docs/PHASE5_PLAN.md` §4 M5, P5-Q11, P5-Q13, §15 row 8. Tags: **[P5-Q·]** = owner approved; **[RECOMMENDED]** = a technical way of carrying out an approved item; **[OWNER DECISION OD-·]** = §9.
 
@@ -330,7 +330,7 @@ Files above OD-29's limits were refused with the message; a register of 5,728 in
 
 **5. Security scan of Step 8** (`4570860..HEAD`): table *Step 8 security notes* in DEVELOPMENT.md. Nothing open.
 
-**6. For the owner — OD-31 [OWNER DECISION], nothing changed.** These columns are looked up often and have no index: `sale_items.saleId`, `purchase_items.purchaseId`, `sales_payment_allocations.saleId`, `sales_returns.saleId`, `sales_return_items.returnId`, `stock_movements.journalEntryId`. Measured on the data above: creating and posting an invoice takes about 170 ms, and about 140 ms with the indexes. The cost of the missing indexes grows with the number of documents.
+**6. OD-31 — DECIDED (a), 22-12-2026; carried out in §15.** These columns are looked up often and have no index: `sale_items.saleId`, `purchase_items.purchaseId`, `sales_payment_allocations.saleId`, `sales_returns.saleId`, `sales_return_items.returnId`, `stock_movements.journalEntryId`. Measured on the data above: creating and posting an invoice takes about 170 ms, and about 140 ms with the indexes. The cost of the missing indexes grows with the number of documents.
 - (a) **One forward-only migration that only adds these indexes** (no data, no rule changes), as a small step of its own. **[RECOMMENDED]**
 - (b) Leave it and measure again in Phase 6.
 
@@ -338,3 +338,15 @@ Files above OD-29's limits were refused with the message; a register of 5,728 in
 - `tsc --noEmit` and `eslint .` clean; `next build` OK; `npm audit` 0 vulnerabilities; secret scan clean.
 - vitest **848 / 848** (79 files); scale test **53 / 53**; E2E **78 / 78**.
 - `db:verify` **49 / 49** on the E2E and scale databases; `db:check-migrations` 38 in order, existing unchanged.
+
+---
+
+## 15. OD-31 — indexes for document lines (22-12-2026)
+
+Migration `20261222000300_phase5_document_indexes`: six indexes, exactly the columns of §14 point 6, and nothing else. No table, column, row, rule or trigger changes.
+
+- **Upgrade test** on a scratch copy of the E2E database (since dropped): rows of every table, triggers and functions identical before and after; schema diff empty; `db:verify` 49 / 49.
+- **Deployment:** `npm run db:migrate`, as always. Writing to these six tables waits while the indexes are built (well under a second at the size of §14).
+- **Test corrected:** the retry test in `posting-concurrency.test.ts` could let the first transaction finish before the second held its lock, so no deadlock arose, and it failed once on a busy machine. Both now wait for each other; what it checks is unchanged.
+
+**Results:** `tsc` and `eslint` clean; `next build` OK; vitest **848 / 848** (79 files); E2E **78 / 78**; `db:verify` 49 / 49; `db:check-migrations` 39 in order, existing unchanged; `npm audit` 0.
