@@ -51,6 +51,7 @@ inserts header + lines; the deferred DB trigger re-checks balance at commit.
 | **Other income** | Money account | Income account (from category) |
 | **Commission accrual** | Commission Expense | Commission Payable *(rep)* |
 | Commission paid | Commission Payable *(rep)* | Money account |
+| Commission payment reversed *(separate document `CPR-`; the payment never changes; another user than its recorder, above the approval limit by request; OD-36)* | Money account | Commission Payable *(rep)* |
 | **Contra** (cash → bank, bKash → cash) | Destination money account | Source money account |
 | **Journal voucher** | any (non-group) | any — must balance; above threshold needs approval |
 | **Opening balances** | Asset accounts / AR *(customer)* / Inventory | Liability accounts / AP *(supplier)* / Opening Balance Equity |

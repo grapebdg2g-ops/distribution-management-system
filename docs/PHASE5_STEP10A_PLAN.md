@@ -1,6 +1,6 @@
 # Phase 5 Step 10a — Reversal of a commission payment: design
 
-> **Status:** DESIGN, 22-12-2026 ("Accept OD, design 10a": OD-36 (a) and OD-37 (a) accepted). No code and no migration is written. Work starts only after the owner approves this design, its two migrations (§4) and OD-38, OD-39 (§7).
+> **Status:** **IMPLEMENTED 22-12-2026 (§9), awaiting owner review.** The design, its two migrations (§4), OD-38 (a) and OD-39 (a) were approved the same day ("Accept OD, build 10a"). 10b has not started.
 >
 > **Closes:** open item G7 of `docs/PHASE5_PLAN.md` §19. Patterns: salary payment reversal (Step 6d) and R1 (Step 3R).
 
@@ -58,7 +58,7 @@ No existing row changes and no existing migration is edited. Migrations: 40 → 
 - **E2E:** pay → reverse → pay correctly, and one request with its approval.
 - Upgrade 40 → 42 on a scratch copy; full regression; CI. Existing tests keep their assertions; any that must change because of rule 2 is listed with its reason.
 
-## 7. Decisions for the owner
+## 7. Decisions of the owner — both (a), 22-12-2026
 
 | ID | Question | Options | Recommendation |
 |---|---|---|---|
@@ -72,3 +72,25 @@ No existing row changes and no existing migration is edited. Migrations: 40 → 
 | The recorder is the only user with both permissions | Another Super Admin, Admin or Accountant is needed; same as every reversal today |
 | The money was really handed over to the wrong person | The reversal says the money is back in the account. It must be recorded only when it is; the dialog says so |
 | Replacing two database functions changes something else | Compared for every approval type and role (existing test); the full suite runs |
+
+---
+
+## 9. As built (22-12-2026)
+
+Built as designed. Points for the review:
+
+1. **The database also checks the mirror journal line by line** at COMMIT (`commission_payment_reversals_journal`): the same money account, amount and rep. A linked `REVERSAL` entry with other accounts is refused.
+2. **Any user with `sr:VIEW` may see** that a payment was reversed, by whom and why, as for write-offs.
+3. **Two test expectations changed**, none weaker: the `db:verify` count 57 → 58 (four files), and the new name of the 2300 check in `phase5-commission.test.ts`. The existing test that a raw reversal of a payment is refused is unchanged and passes.
+4. **E2E data:** a statement covers only a month that has ended, so `tests/e2e/earn-commission.ts` makes last month's sale and collection through the application's own services, only in a database named `e2e`.
+
+| Check | Result |
+|---|---|
+| New integration tests | 9, `tests/integration/phase5-commission-payment-reversals.test.ts` |
+| E2E | 88 / 88 (2 new) |
+| `db:verify` | 58 / 58 |
+| Upgrade 40 → 42 on a database with a commission payment made by the previous commit | No existing row changed; seed twice adds only the `CPR-` number series; no schema difference; 58 / 58 |
+| vitest, all 83 files | 890 / 890 |
+| Scale test | 53 / 53 |
+| `tsc`, `eslint`, build, `npm audit`, migration order | Clean; 0; 42 in order |
+| CI on `bc85d45` | Both jobs passed |
