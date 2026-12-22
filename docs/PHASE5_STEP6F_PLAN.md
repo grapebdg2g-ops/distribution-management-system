@@ -1,6 +1,6 @@
 # Phase 5 Step 6f — E2E, full regression, security scan, dependency audit, Step 6 documentation: plan
 
-> **Status:** PLAN — written 22-12-2026 at the owner's request ("Write Step 6f plan"). **Implementation not yet authorized.** No code, test, dependency or configuration change has been made for 6f. Branch `phase-5` at `0c59dd0` when written (CI on `0c59dd0`: both jobs succeeded).
+> **Status:** OWNER ACCEPTED (22-12-2026: "Accept and implement" — OD-15 and OD-16 as recommended). **Implemented 22-12-2026; awaiting owner review (S15).** Implementation record: §13. A new pre-existing finding needs an owner decision: OD-17 (§9).
 >
 > **Steps 6a–6e are complete and approved** (6e approved 22-12-2026). 6f adds no feature and no business rule; it closes Step 6.
 >
@@ -34,7 +34,7 @@
 
 ---
 
-## 3. E2E — `tests/e2e/phase5-salary.spec.ts` (new file, runs after `phase5.spec.ts`)
+## 3. E2E — `tests/e2e/phase5z-salary.spec.ts` (new file; the name sorts after `phase5.spec.ts`, whose users it needs)
 
 **Dates [RECOMMENDED]:** the salary month is the **previous calendar month in Asia/Dhaka, computed when the test runs** (approval needs the month to have ended, P7; payments are dated from the month's last day to today). No fixed date, so the spec does not go stale (the Phase 3 fixed-date problem of 21-12-2026). Known limit: in July the previous month (June) falls in the year before the E2E database's financial year; the spec then fails with a clear message rather than skip. This is test-only and does not touch any rule.
 
@@ -121,7 +121,9 @@ Parent §13.2 lists "an endpoint-walk test as Manager and Sales Manager" as the 
 | **OD-15** | **`mysql2` advisory** (§7). | (a) npm `overrides.mysql2 = "3.27.0"` — the same approach used for `effect` in Phase 4 (`overrides.effect`, decisions log 16-12-2026); Prisma CLI commands (`generate`, `migrate deploy`, `migrate status`, `migrate diff`, seed) are re-run on a scratch database to prove the CLI still works; if any fails, the override is dropped and the owner is asked again. (b) Accept and document as a dev-only risk until Prisma updates. (c) Downgrade Prisma (npm's suggestion) — breaking; not recommended. | **(a)**, with the CLI check; result `npm audit` 0 |
 | **OD-16** | **PR #4 description edit.** The parent plan lists the progress row; editing the PR body is an outward change on GitHub. | (a) Update the Step 6 row (and nothing else in the body) when 6f is pushed. (b) Leave the PR body unchanged. | **(a)** |
 
-No other decision is needed: everything else in this plan carries out approved items.
+| **OD-17** | **Found during implementation (pre-existing since Phase 1, not a Step 6 change; nothing changed).** The client IP comes from the first `X-Forwarded-For` value (`requestMeta()` in `src/server/http/handler.ts`), which any client can set: the per-IP login limit can be bypassed and the IP in login history / audit entries forged (the per-username limit and the account lock still apply). | (a) Trust `X-Forwarded-For` only from a configured reverse proxy: a new setting (environment variable) naming the trusted proxy hops; without it the socket address is used; take the client address from the right end of the header; tests. (b) Fix it with the Phase 6 deployment work (reverse proxy, HSTS), documented as a known limit until then. (c) Accept and document. | **(a)** as a separate, small change after Step 6f is approved, with its own review; until then documented in DEVELOPMENT.md (*Step 6 security notes*) |
+
+No other decision was needed for 6f: everything else carries out approved items.
 
 ---
 
@@ -153,3 +155,18 @@ No other decision is needed: everything else in this plan carries out approved i
 - No test is disabled, skipped or weakened.
 - SMS stays log-only; no real SMS or e-mail; the development database is not touched; only scratch databases created for 6f are dropped.
 - The repository stays public; PR #4 stays Draft; no merge; no push to `main`. Step 7 is not started without the owner's approval.
+
+---
+
+## 13. Implementation record (22-12-2026)
+
+| Item | Result |
+|---|---|
+| OD-15 | `package.json` `overrides.mysql2 = "3.27.0"`; lock file: `mysql2` 3.24.4 → 3.27.0 (`named-placeholders` dropped by `mysql2` itself). Prisma CLI on a fresh scratch database: `generate`, `migrate deploy`, `migrate status`, `migrate diff` (empty), seed twice, `db:verify` 47 / 47. `npm audit`: 0 |
+| §4 Endpoint walk | `tests/integration/phase5-salary-endpoint-walk.test.ts`: 127 `GET` routes, 5,679 calls as Manager, Sales Manager and a custom role with accounting:VIEW + reports + audit; no leak. 200-answers: Manager 77 routes, Sales Manager 49, custom role 16. The check fails when `seesSalary` is forced true (tried, then restored). Not in the plan: the third (custom) role, so masking by permission, not role name, is walked too |
+| §3 E2E | `tests/e2e/phase5z-salary.spec.ts` (file name changed from the plan's `phase5-salary.spec.ts`, which sorts *before* `phase5.spec.ts`): setup + E1–E11, all passing; E2E total **66 / 66**. Differences from the plan, test-only: (1) the reversal in E5 is by the Admin `karim` (phase 4 user); the threshold is the seeded 50,000, not changed: the 55,000 payment is above it, the 20,000 one below; (2) the setup adds 150,000 cash through an income dated today (the overdraw control is unchanged), and payments are dated today; (3) the phase 1–5 specs already use all 30 sign-ins one address may make in 15 minutes, so the spec first clears the per-address login counter in the E2E database (named `…e2e…`, refused otherwise), as if the window had passed; no application change; the limit stays tested in `tests/integration/auth.test.ts`; (4) `tests/e2e/session.ts` gains `rememberSession()` so a first sign-in's session is reused |
+| §5 Clean install | Scratch database: as OD-15 above |
+| §5 Upgrade | Worktree at `48930cb` (Step 5): 31 migrations, Step 5 test suite (19) and a data script (non-payroll 6100 expense 1,500 and voucher 2,500 Dr 6100 / Cr 2400; legacy employee with synthetic NID / salary; inactive employee without exit date). Then the Step 6 head: 36 migrations, schema diff empty, seed twice, `db:verify` 47 / 47. Unchanged: 6100 balance 4,000.00, 2400 balance −2,500.00, legacy values (hash), every table's row count except chart of accounts +1 (2410) and document sequences +4 (salary). 6100 became a system account. No legacy value in the captured output. Scratch databases dropped; existing databases untouched |
+| §6 Security scan | DEVELOPMENT.md *Step 6 security notes*. New finding OD-17 (pre-existing) |
+| §8 Docs | DEVELOPMENT.md (row 6f, security notes, decisions log); docs/WORKFLOWS.md §10; docs/PHASE5_PLAN.md M7 as-built; docs/DATABASE.md §12 (one sentence; no schema change); PR #4 Step 6 row (OD-16) |
+| Regression | Unit + integration **741 / 741** (66 files; 740 + the endpoint walk); E2E **66 / 66** (54 + 12); typecheck, lint and build clean; `db:verify` **47 / 47** on the test and E2E databases and both scratch databases; migrations **36** in order, existing unchanged; `npm audit` 0; secret scan clean |

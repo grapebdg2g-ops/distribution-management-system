@@ -8,6 +8,11 @@ type Cookies = Awaited<ReturnType<BrowserContext["cookies"]>>;
  */
 const sessions = new Map<string, Cookies>();
 
+/** Keep a session made outside signIn (a first sign-in that changed the temporary password). */
+export function rememberSession(username: string, cookies: Cookies) {
+  sessions.set(username, cookies);
+}
+
 export async function signIn(page: Page, who: { username: string; password: string }) {
   const ctx = page.context();
   await ctx.clearCookies(); // switch user within one test

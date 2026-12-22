@@ -377,3 +377,53 @@ Before upgrading: back up (`scripts/backup.sh` or Settings → Backup) with the 
 Posted sales, purchases, returns, collections, supplier payments, stock adjustments, stock counts, vouchers, expenses, income, journal entries, stock movements, approvals and the audit log cannot be changed or deleted with ordinary SQL either: drafts stay editable, and posted documents change only through the application's posting, approval and reversal steps (docs/DATABASE.md §6, §10, §11). This protection is **not tamper-proof** against someone who holds the application's database credentials, because that role owns the tables and can switch triggers off; a separate runtime role comes with deployment hardening in Phase 6. Keep the credentials secret and run `npm run db:verify` regularly.
 
 **Approvals and the audit log.** The database accepts approval requests and audit entries only from the application's own transactions, which carry the secret write key `DMS_DB_WRITE_KEY` (the database keeps only its SHA-256). With plain SQL, without the key, nobody can create a request, approve, reject, cancel, edit or delete one, or add an audit entry. Even with the key the approval rules hold in the database: a request starts **Pending**; only a different, active user with the right permissions for that type approves or rejects it (the same rules as the Approvals screen); what it is about (type, document, reason, amount in its payload, requester) never changes; once decided it never changes again and an approval cannot be moved to another document; requests are never deleted. The decision and audit times are the database server's clock. Limits: someone holding both the server's environment (the key) and the database login can act in any entitled user's name, as the application does after checking the session; and the table owner can still switch triggers off or replace the key with DDL — both are part of the Phase 6 database-role work. The key is sent to PostgreSQL as a query parameter, so production must keep PostgreSQL's parameter logging off or the key could appear in its logs. Content-Security-Policy and HSTS headers are also deferred to Phase 6. None of these limits is solved yet.
+
+## 10. Staff and salary (Phase 5 Step 6, as built)
+Plans: docs/PHASE5_STEP6_PLAN.md (owner decisions S1–S15, C1–C7, P1–P7, Q1–Q4) and the sub-step plans 6c–6f (OD-1–OD-16). Database objects: docs/DATABASE.md §12.
+
+### 10.1 Who may do what
+| Permission | Granted to (seed) | Allows |
+|---|---|---|
+| `staff:VIEW` / `CREATE` / `EDIT` / `EXPORT` | Admin, Manager (Accountant: VIEW) | Employee profiles (no salary, no NID); employee list CSV (VIEW + EXPORT) |
+| `salary:VIEW` | Admin, Accountant (Super Admin always) | Salary pages, reports, payslips; salary rows in ledgers and the audit log unmasked |
+| `salary:CREATE` | same | Structures, sheet generate / edit / recalculate / submit |
+| `salary:APPROVE` (+ `approvals:APPROVE`) | same | Approve a sheet (= post), reverse a sheet or payment, decide reversal requests |
+| `salary:POST` | same | Record payments, Pay sheet |
+| `salary:EXPORT` / `PRINT` | same | Salary report CSV / sheet print |
+
+Custom roles follow the same keys. The SR self-service login never reaches a salary endpoint.
+
+### 10.2 Employee profile
+`/staff` → New employee: name, designation, department, mobile, e-mail, address, join date. An employee is never deleted. **Deactivate** asks for the exit date and a reason; an inactive employee without an exit date is refused (P2, also by the database). An SR/DSR's name, mobile, designation and status are edited on the SR/DSR page. A login may be linked to the employee (not by that user themselves); salary rules use this link to recognise a user's own salary.
+
+### 10.3 Monthly salary
+1. **Structure** (`/salary/structures`): from a month on, gross salary plus recurring allowances and deductions. Locked once a submitted or posted line uses it; a later month gets a new structure.
+2. **Generate** (`/salary` → Generate sheet): one sheet per month, during or after the month. One line per employee eligible by join / exit date with a structure; full gross, no proration. Employees left out are listed (no structure; check dates).
+3. **Edit** the draft: one-time allowances / deductions per line (an adjustment may name an earlier posted sheet); net = gross + allowances − deductions, never below 0. **Recalculate** previews and applies structure changes.
+4. **Submit for approval**. Refused when stale, incomplete or all zero.
+5. **Approve and post** (`/salary/approvals`): another user, not a maker (creator, editors, submitters, recalculators), without an own line, only after the month has ended. Posting: journal SALARY dated the month's last day, Dr 6100 Salaries & Wages / Cr 2410 Salaries Payable (Payroll) per employee. **Reject** (reason) sends the sheet back to draft.
+
+### 10.4 Payments
+Per line (**Pay**) or for the whole sheet (**Pay sheet**): never above the line's unpaid net, dated from the month's last day to today, never the recorder's own salary, from an active cash / bank account; the overdraw policy and period lock apply. Journal SALARY_PAYMENT: Dr 2410 (employee) / Cr money account. Paid and unpaid are always derived from payments and reversals, never stored.
+
+### 10.5 Reversals
+- **Sheet:** only while no payment is recorded. At or below the approval threshold (`posting.journalApprovalThreshold`) directly by a `salary:APPROVE` holder who did not post it; above it a request decided by another user. A user with a line on the sheet never reverses or approves it.
+- **Payment:** at or below the threshold directly, never by the recorder or the paid employee's login; above it a request, which the recorder or the payee may make, decided by an independent user. The line is unpaid again; the sheet stays posted.
+- Both post a mirror journal on the original date while its period is open, otherwise today.
+
+### 10.6 Payslip, print and reports
+- **Payslip** (`/salary/payslips/[line]`): lines of posted sheets with net > 0; browser print.
+- **Sheet print** (`/salary/[id]/print`): needs `salary:PRINT`.
+- **Reports** (`/salary/reports`, at most 24 months, CSV audited):
+  - Salary payable as at a date, checked against the 2410 balance.
+  - Payment history.
+  - Employee salary history.
+  - Allowances and deductions.
+  - 6100 payroll vs non-payroll per month, checked against the ledger.
+
+### 10.7 What other users see
+- **General Ledger and Cashbook:** for users without `salary:VIEW`, the salary lines of an account on one date are one row, `Salary — restricted`, with the day's totals and no employee, number or memo. Balances are unchanged.
+- **Dashboard:** salary entries are collapsed in the same way.
+- **Audit-log viewer:** salary records read `Salary — restricted`; entries are never hidden.
+- **Accepted residual risk (Q4):** a date with one salary payment shows that amount, without identity.
+- The endpoint-walk test (Step 6f) calls every read endpoint as Manager and Sales Manager to keep this true.
