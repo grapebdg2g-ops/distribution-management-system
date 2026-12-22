@@ -241,6 +241,16 @@ describe("db:verify on field cash and assignments", () => {
     await prisma.$executeRawUnsafe(`ALTER TABLE "field_collections" ENABLE TRIGGER "field_collections_guard"`);
     expect(p).toBe("trigger field_collections_guard on field_collections is missing or disabled");
   });
+
+  it.each(["field_collections", "sr_deposits", "sr_write_offs", "commission_offsets", "sr_adjustment_reversals", "customer_rep_assignments"])(
+    "OD-35: TRUNCATE %s is refused, and V8 notices when that protection is off", async (table) => {
+      await expect(prisma.$executeRawUnsafe(`TRUNCATE "${table}" CASCADE`)).rejects.toThrow(new RegExp(`DMS_IMMUTABLE: ${table} cannot be truncated`));
+      await prisma.$executeRawUnsafe(`ALTER TABLE "${table}" DISABLE TRIGGER "dms_no_truncate"`);
+      const p = await problems(V.guard);
+      await prisma.$executeRawUnsafe(`ALTER TABLE "${table}" ENABLE TRIGGER "dms_no_truncate"`);
+      expect(p).toBe(`trigger dms_no_truncate on ${table} is missing or disabled`);
+    },
+  );
 });
 
 describe("parameter-logging warning (P5-Q20)", () => {

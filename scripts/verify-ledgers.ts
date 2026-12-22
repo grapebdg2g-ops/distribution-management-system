@@ -1011,7 +1011,7 @@ export const CHECKS: Check[] = [
     also: secretsInMessages,
   },
   {
-    name: "Field cash and assignments are protected by the database: guards, commit checks and the one-assignment index are in place",
+    name: "Field cash and assignments are protected by the database: guards, no-truncate triggers, commit checks and the one-assignment index are in place",
     sql: `WITH need(tbl, name) AS (VALUES
               ('field_collections', 'field_collections_guard'), ('field_collections', 'field_collections_receipt'),
               ('sales_payments', 'sales_payments_rep'), ('sales_payments', 'sales_payments_field_check'),
@@ -1021,7 +1021,9 @@ export const CHECKS: Check[] = [
               ('sr_adjustment_reversals', 'sr_adjustment_reversals_guard'), ('journal_entries', 'jes_sr_reversal_linked'),
               ('journal_entry_lines', 'jel_sr_receivable_floor'), ('journal_entry_lines', 'jel_rep_accounts'),
               ('customer_rep_assignments', 'customer_rep_assignments_guard'), ('sales', 'sales_rep_at_posting'),
-              ('sales_representatives', 'sales_representatives_check'), ('sales_representatives', 'sales_representatives_no_delete'))
+              ('sales_representatives', 'sales_representatives_check'), ('sales_representatives', 'sales_representatives_no_delete'),
+              ('field_collections', 'dms_no_truncate'), ('sr_deposits', 'dms_no_truncate'), ('sr_write_offs', 'dms_no_truncate'),
+              ('commission_offsets', 'dms_no_truncate'), ('sr_adjustment_reversals', 'dms_no_truncate'), ('customer_rep_assignments', 'dms_no_truncate'))
           SELECT 'trigger ' || n.name || ' on ' || n.tbl AS problem FROM need n
            WHERE NOT EXISTS (SELECT 1 FROM pg_trigger g WHERE g.tgrelid = to_regclass('"' || n.tbl || '"') AND g.tgname = n.name AND g.tgenabled <> 'D')
           UNION ALL
