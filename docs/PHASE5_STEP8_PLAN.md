@@ -1,6 +1,6 @@
 # Phase 5 Step 8 — Reports menu, XLSX, server-side PDF (M5): library audit and plan
 
-> **Status:** APPROVED 22-12-2026 — the owner accepted OD-25 – OD-30 as recommended and authorized 8a ("Accept OD, start 8a"). **8a (`0977f87`, §11) approved 22-12-2026** ("Approve 8a, start 8b"); **8b (`308a831`, §12) approved 22-12-2026** ("Approve 8b, start 8c"); **8c implemented 22-12-2026 (`8ba2eb7`, §13), awaiting owner review**; 8d not started. Plan written at `4e48aff`.
+> **Status:** APPROVED 22-12-2026 — the owner accepted OD-25 – OD-30 as recommended and authorized 8a ("Accept OD, start 8a"). **8a (`0977f87`, §11) approved 22-12-2026** ("Approve 8a, start 8b"); **8b (`308a831`, §12) approved 22-12-2026** ("Approve 8b, start 8c"); **8c (`8ba2eb7`, §13) approved 22-12-2026** ("Approve 8c, start 8d"); **8d implemented 22-12-2026 (`db64e44`, `b1c6882`, §14), awaiting owner review**. Plan written at `4e48aff`.
 >
 > **Parent plan:** `docs/PHASE5_PLAN.md` §4 M5, P5-Q11, P5-Q13, §15 row 8. Tags: **[P5-Q·]** = owner approved; **[RECOMMENDED]** = a technical way of carrying out an approved item; **[OWNER DECISION OD-·]** = §9.
 
@@ -288,3 +288,53 @@ No migration, no new dependency, no change to an accounting rule.
 - `tsc --noEmit` and `eslint .` clean; `next build` OK; `npm audit` 0 vulnerabilities.
 - vitest **843 / 843** (77 files); E2E **78 / 78**.
 - `db:verify` **49 / 49** on the E2E database; `db:check-migrations` 38 in order, existing unchanged.
+
+---
+
+## 14. Implementation record — 8d (22-12-2026)
+
+No new report, no migration, no new dependency, no change to an accounting rule. One defect of posting found and fixed (below).
+
+**1. Reconciliation on two years of synthetic trading.** `npm run test:scale` (new, `tests/scale/`, own configuration, not part of `npm test` or CI: it takes about 20 minutes). It builds a scratch database **through the application's own services**, so every rule and database guard applies: 11,712 invoices, 7,403 receipts, 72,513 journal lines, 47,042 stock movements, 480 customers, 480 products and 8 SR/DSR, from 01-01-2025 to 15-12-2026. Then, with separate SQL on the journal lines:
+- three periods (the whole two years, eight months across a year end, one month): all 7 sales, 4 gross profit, 2 collection and 2 purchase reports, stock movements and field cash equal the ledger;
+- three days: receivables by customer, SR/DSR and area = AR; supplier dues = AP; stock summary = Inventory; SR/DSR balances = 1250 and 2300;
+- all 49 ledger checks pass.
+- Salary reports are not in this data; their agreement with the ledger is tested in Step 6e and 8c.
+
+**2. Speed** (4 cores, database on the same machine). Limits in the test: 5 s for a screen, 15 s for a file.
+
+| Slowest answers over the two years | Time |
+|---|---|
+| Gross profit by customer or product, PDF | 2.0 – 2.1 s |
+| Gross profit, screen | 1.1 – 1.3 s |
+| Cashbook of a bank account, PDF | 1.4 s |
+| Receivables by customer, PDF | 0.8 s |
+| General ledger of Accounts Receivable, screen (all rows, 6.4 MB) | 0.5 s |
+| Every other report and file | under 1 s |
+| Creating and posting an invoice with payment (median) | about 0.17 s |
+| `db:verify`, 49 checks | 3.0 s |
+
+The message delivery log was empty in this data, so it was not measured at this size.
+
+Files above OD-29's limits were refused with the message; a register of 5,728 invoices came out complete.
+
+**3. Defect found and fixed — two postings could block each other (since Phase 2/3).** While building the data side by side, PostgreSQL stopped some postings with *deadlock detected*. Nothing wrong was ever saved (the whole posting is undone), but the user got "An unexpected error occurred" and had to post again. Example: an invoice with payment and a collection in the same second. docs/PHASE1_PLAN.md and docs/DATABASE.md already promised a retry; it had never been built.
+- *Lock order:* the journal number is now always the last number taken (`lockSequence`); payments lock the money account and supplier `FOR NO KEY UPDATE`, which still puts two payments one after the other but no longer stops a receipt that only refers to the account.
+- *Retry:* `withTx` runs a transaction again (at most 4 times) when PostgreSQL ended it for a deadlock or serialization failure, and for nothing else. All 143 uses were checked: none changes anything outside the transaction that a second run would spoil.
+- Missing sequences are created only when one is missing, instead of being checked at every posting.
+- `tests/integration/posting-concurrency.test.ts` (2) fails on the old code and passes now; numbers stay without gaps.
+
+**4. Endpoint walks**
+- `tests/integration/endpoint-refusals.test.ts` (3, new), over every route found in the file tree: **without a session** all methods of all routes refuse, except sign-in and the health check; **without any permission** only the own account, own notifications and the company logo answer; **an SR self-service account** gets only the routes that opted in, and no report or export file.
+- `phase5-salary-endpoint-walk.test.ts` now also reads the **contents of the Excel and PDF files**: no salary identity or document for Manager, Sales Manager and the accounting role.
+
+**5. Security scan of Step 8** (`4570860..HEAD`): table *Step 8 security notes* in DEVELOPMENT.md. Nothing open.
+
+**6. For the owner — OD-31 [OWNER DECISION], nothing changed.** These columns are looked up often and have no index: `sale_items.saleId`, `purchase_items.purchaseId`, `sales_payment_allocations.saleId`, `sales_returns.saleId`, `sales_return_items.returnId`, `stock_movements.journalEntryId`. Measured on the data above: creating and posting an invoice takes about 170 ms, and about 140 ms with the indexes. The cost of the missing indexes grows with the number of documents.
+- (a) **One forward-only migration that only adds these indexes** (no data, no rule changes), as a small step of its own. **[RECOMMENDED]**
+- (b) Leave it and measure again in Phase 6.
+
+**Results (22-12-2026):**
+- `tsc --noEmit` and `eslint .` clean; `next build` OK; `npm audit` 0 vulnerabilities; secret scan clean.
+- vitest **848 / 848** (79 files); scale test **53 / 53**; E2E **78 / 78**.
+- `db:verify` **49 / 49** on the E2E and scale databases; `db:check-migrations` 38 in order, existing unchanged.

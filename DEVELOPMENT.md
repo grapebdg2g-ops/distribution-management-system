@@ -564,7 +564,8 @@ Branch `phase-5` from `main` @ `712fded`; one draft PR; owner review after every
 | 7c | `853534c` | **Approved 22-12-2026.** Implemented 22-12-2026. Messaging screens (docs/PHASE5_STEP7_PLAN.md §8 row 7c, §15). Delivery log with masked recipients, filters, detail and audited CSV (`messaging:VIEW`); retry of a FAILED message (`messaging:CREATE`, OD-21; refused after an opt-out or while e-mail is not configured); due-reminder screen with preview, confirmation and batch page; channel status in Settings → Notifications. Fixed a 7b defect: empty reminder filters. No migration. vitest **799 / 799** (72 files), E2E **73 / 73**, `db:verify` 49 / 49 |
 | 8a | `0977f87` | **Approved 22-12-2026.** Reports foundation (docs/PHASE5_STEP8_PLAN.md §6 row 8a, §11). Library audit (P5-Q13, §2): `write-excel-file` 4.1.21 and `pdfkit` 0.21.0 chosen; `exceljs` and `xlsx` rejected for advisories; font Hind Siliguri (OFL). One report service for screen, CSV, XLSX, PDF and print; catalogue; seven sales reports; CSV escaping fix; audit and limits on the nine older CSV exports. No migration. vitest **816 / 816** (74 files), E2E **76 / 76**, `db:verify` 49 / 49 |
 | 8b | `308a831` | **Approved 22-12-2026.** 17 reports: collections, receivables, gross profit, stock, purchases, supplier dues (docs/PHASE5_STEP8_PLAN.md §12). Phase 3 defect fixed: ageing on a past date no longer counts later payments, returns and reversals. No migration. vitest **829 / 829** (75 files), E2E **77 / 77**, `db:verify` 49 / 49 |
-| 8c | `8ba2eb7` | **Implemented 22-12-2026; awaiting owner review.** 8 reports: SR/DSR balances, statement, deposits, write-offs, offsets, commission, targets, delivery log. Excel and PDF for registers, statements and salary reports; payslip PDF (docs/PHASE5_STEP8_PLAN.md §13). No migration. vitest **843 / 843** (77 files), E2E **78 / 78**, `db:verify` 49 / 49 |
+| 8c | `8ba2eb7` | **Approved 22-12-2026.** 8 reports: SR/DSR balances, statement, deposits, write-offs, offsets, commission, targets, delivery log. Excel and PDF for registers, statements and salary reports; payslip PDF (docs/PHASE5_STEP8_PLAN.md §13). No migration. vitest **843 / 843** (77 files), E2E **78 / 78**, `db:verify` 49 / 49 |
+| 8d | `db64e44`, `b1c6882` | **Implemented 22-12-2026; awaiting owner review.** Reports reconciled with the ledger and timed on two years of synthetic trading (`npm run test:scale`); endpoint walks for no session, no permission, SR self-service and inside Excel / PDF files; security scan (docs/PHASE5_STEP8_PLAN.md §14). Defect since Phase 2/3 fixed: postings at the same moment could end in a deadlock error; lock order corrected and the promised retry built. No migration; missing indexes put to the owner as OD-31. vitest **848 / 848** (79 files), scale **53 / 53**, E2E **78 / 78**, `db:verify` 49 / 49 |
 
 
 ### Release / deployment restriction (OD-5) — lifted 22-12-2026 on the approval of Step 6f (OD-14)
@@ -591,6 +592,18 @@ Release checklist item (any future deployment): confirm Steps 6e and 6f are comp
 | Secrets | No secret, `.env` or credential file in the Step 6 diff or the working tree (pattern scan); test data synthetic |
 | Dependencies | `npm audit` 0 after OD-15 (`mysql2` override, dev-only Prisma CLI path) |
 | **Client address (OD-17, fixed by owner decision (a′); implementation `eb26e95` approved 22-12-2026)** | Found in 6f: `requestMeta()` (since Phase 1) took the client IP from the **first** `X-Forwarded-For` value, which any client can set — the per-IP login limit could be bypassed and the IP in login history / audit entries forged. **Fixed:** `src/server/http/client-ip.ts` takes the entry `TRUSTED_PROXY_HOPS` places from the right (environment variable, whole number 1–10, default 1; a wrong value stops the request); `X-Real-IP` is no longer read. Every reverse proxy must append the address it received the request from (README, *Security notes for going live*). **Limit:** under `next start` route handlers never see the socket address and Next.js keeps a client-sent header, so without a proxy the address can still be forged: direct exposure is not supported (README). Per-username limit and account lock unchanged. Tests: `tests/unit/client-ip.test.ts` (6), `tests/integration/auth-client-ip.test.ts` (4: forged entry ignored, the per-address limit holds across changing forged values, two hops, wrong setting refused); checked on a local server |
+
+### Step 8 security notes (Step 8d, 22-12-2026)
+| Area | Result |
+|---|---|
+| Permissions | Each report needs `reports:VIEW` and the view permission of its module; files `reports:EXPORT`, print `reports:PRINT`; older pages keep their own rights. Checked for six roles and every report, and by walking every API route without a session, without permission and as SR self-service (`endpoint-refusals.test.ts`) |
+| Salary data | No salary identity or document in any answer, Excel or PDF file for users without `salary:VIEW` (`phase5-salary-endpoint-walk.test.ts` reads the files) |
+| Files | Made in memory, never stored, `Cache-Control: no-store`, file name reduced to safe characters. Excel and CSV cells are values; formula starts are neutralised. The PDF writer loads only the font in the repository and makes no network request |
+| Limits | 24 months; 10,000 rows (CSV, Excel), 2,000 (PDF, print); above that refused (OD-29) |
+| SQL | Prisma parameters and tagged `$queryRaw` only; no `Prisma.raw` or `…Unsafe` in the report code |
+| Audit | Every file is audited (`EXPORT`: report, format, filters, row count), never the data |
+| Secrets | None in the Step 8 diff (pattern scan); names and numbers in tests are invented |
+| Dependencies | `write-excel-file` 4.1.21, `pdfkit` 0.21.0 (OD-25), exact versions; `npm audit` 0 |
 
 ## Decisions log
 | Date | Decision |
@@ -669,6 +682,7 @@ Release checklist item (any future deployment): confirm Steps 6e and 6f are comp
 | 22-12-2026 | Owner accepted OD-25 – OD-30 as recommended ("Accept OD, start 8a"): `write-excel-file` + `pdfkit`; Hind Siliguri; a return counts on its own date; area = the customer's area today; 24 months, 10,000 rows for CSV / XLSX, 2,000 for PDF / print, refused above; slow stock = no sale in the last N days, default 90. Step 8a implemented the same day (row *8a*); stopped for owner review. 8b not started |
 | 22-12-2026 | Owner approved Step 8a and authorized 8b ("Approve 8a, start 8b"). Step 8b implemented the same day (row *8b*); stopped for owner review. 8c not started |
 | 22-12-2026 | Owner approved Step 8b and authorized 8c ("Approve 8b, start 8c"). Step 8c implemented the same day (row *8c*); stopped for owner review. 8d not started |
+| 22-12-2026 | Owner approved Step 8c and authorized 8d ("Approve 8c, start 8d"). Step 8d implemented the same day (row *8d*); OD-31 (indexes) open; stopped for owner review. Step 9 not started |
 
 ## Known environment notes
 - `prisma migrate dev` names a new migration from the clock. Until 18-12-2026 that sorts before the existing Phase 2 migrations; rename the folder as the *Migration naming rule* says (CI refuses it otherwise).
