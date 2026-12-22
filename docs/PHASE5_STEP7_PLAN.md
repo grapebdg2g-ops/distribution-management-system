@@ -1,6 +1,6 @@
 # Phase 5 Step 7 — Messaging (M6): templates, opt-out, dedup, outbox, SMTP, SMS log-only driver, worker, three events: plan
 
-> **Status:** APPROVED 22-12-2026 — the owner accepted OD-18 – OD-24 as recommended and authorized implementation ("Accept and implement"). **7a implemented 22-12-2026 (`23fcc86`), awaiting owner review (§13)**; 7b and 7c not started. Plan written at `e2c39ef`.
+> **Status:** APPROVED 22-12-2026 — the owner accepted OD-18 – OD-24 as recommended and authorized implementation ("Accept and implement"). **7a implemented 22-12-2026 (`23fcc86`) and approved 22-12-2026 (§13)**; 7b in progress; 7c not started. Plan written at `e2c39ef`.
 >
 > **Parent plan:** `docs/PHASE5_PLAN.md` §4 M6, P5-Q15 – Q17, §15 row 7. Tags: **[P5-Q·]** = owner approved; **[RECOMMENDED]** = a technical way of carrying out an approved item, adding no business rule; **[OWNER DECISION OD-·]** = §10, needs the owner's answer.
 >
