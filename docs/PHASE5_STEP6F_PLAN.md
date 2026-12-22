@@ -1,6 +1,6 @@
 # Phase 5 Step 6f — E2E, full regression, security scan, dependency audit, Step 6 documentation: plan
 
-> **Status:** **OWNER APPROVED 22-12-2026** ("Approve 6f and OD-17a"; implementation `214ca19`, record §13). OD-17: owner chose (a); it could not be built exactly as written (no socket address under `next start`), so the owner approved the corrected (a′): implemented 22-12-2026, awaiting review (§14).
+> **Status:** **OWNER APPROVED 22-12-2026** ("Approve 6f and OD-17a"; implementation `214ca19`, record §13). OD-17: owner chose (a); it could not be built exactly as written (no socket address under `next start`), so the owner approved the corrected (a′): implemented 22-12-2026 (`eb26e95`) and **approved 22-12-2026** (§14).
 >
 > **Steps 6a–6e are complete and approved** (6e approved 22-12-2026). 6f adds no feature and no business rule; it closes Step 6.
 >
