@@ -542,7 +542,7 @@ Implemented exactly as §19 G1–G9 and M3; migration `20261220000600_phase5_com
 3. **"Used" rule.** A rule counts as used once any statement line refers to it (a draft included), so it is then only ended.
 4. **Collections allocated later.** An allocation made by a back-dated collection carries the collection's date; a later allocation of customer credit carries the day it is applied (G8).
 5. **Rep type change.** Default-rule resolution follows the rep's current type; a type change after statements were posted does not change any posted line (rule and rate are stored on each line).
-6. **Truncate protection.** `dms_no_truncate` is added now on the five commission tables (the Step 3 tables still await the plan's "Last" migration).
+6. **Truncate protection.** `dms_no_truncate` is added now on the five commission tables (the Step 3 tables got it in Step 9: `20261222000400_phase5_no_truncate`, OD-35).
 7. **Legacy table.** The Phase 1 `commissions` table stays unused and unchanged.
 8. **Target freeze** after a posted statement belongs to the Targets step and is not built here.
 9. **`db:verify` fixture.** The new reconciliation reports any 2300 line outside the commission documents; the Step 3R `db:verify` test therefore earns its commission through a real posted statement instead of a plain test journal (the test is not weakened).

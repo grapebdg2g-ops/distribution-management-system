@@ -1,6 +1,6 @@
 # Phase 5 Step 9 — `db:verify`, parameter-logging warning, dashboard, menus (M10): plan
 
-> **Status:** APPROVED 22-12-2026 — the owner accepted OD-32 – OD-34 as recommended and authorized 9a ("Accept OD, start 9a"). **9a implemented 22-12-2026 (`fd45e65`, `fafd1fd`, §10), awaiting owner review**; OD-35 open. 9b not started.
+> **Status:** APPROVED 22-12-2026 — the owner accepted OD-32 – OD-34 as recommended and authorized 9a ("Accept OD, start 9a"). **9a approved 22-12-2026** (`fd45e65`, `fafd1fd`, §10) together with **OD-35 (a)** and the start of 9b ("Approve 9a, OD-35, 9b"). **OD-35 and 9b implemented 22-12-2026 (`04ad6e1`, `245ff18`, §11), awaiting owner review.** Step 10 not started.
 >
 > **Parent plan:** `docs/PHASE5_PLAN.md` §6 (startup check), §7 (menus, widgets), §10 (new checks), §15 row 9; P5-Q20. Tags: **[P5-Q·]** = owner approved; **[RECOMMENDED]** = a technical way of carrying out an approved item; **[OWNER DECISION OD-·]** = §7.
 
@@ -13,7 +13,7 @@
 3. Dashboard: SR/DSR field cash, commission payable, target achievement (§5).
 4. `DELIVERED_PHASE = 5`: the menus Staff (Employees, Salary), Reports, SMS & Email appear (§6).
 
-**Out of scope:** the full final regression, upgrade test and security scan of Phase 5 (Step 10); Phase 6 items; any accounting rule, permission or role grant. **No migration is needed.** If one turns out to be, work stops and the owner is asked. *(9a: one is needed for the truncate protection: OD-35, §10.)*
+**Out of scope:** the full final regression, upgrade test and security scan of Phase 5 (Step 10); Phase 6 items; any accounting rule, permission or role grant. **No migration is needed.** If one turns out to be, work stops and the owner is asked. *(One was needed for the truncate protection: OD-35, approved; §11.)*
 
 ---
 
@@ -44,7 +44,7 @@ All read-only, in the same snapshot as the others. Each gets a test that shows i
 | V5 | Posted write-offs and offsets: approved by a second person; journal Dr 6860 (write-off) or Dr 2300 of the rep (offset) / Cr 1250 of the rep | 2, 5 |
 | V6 | Assignments: at most one rep per customer at any time, never the Walk-in Customer; the rep on a posted invoice and on a field collection was the customer's rep when it was posted | 7 |
 | V7 | Messages: none sent to a customer who had opted out of that channel before (with OD-32); no value of a configured secret in any stored message or template | 8 |
-| V8 | Field cash and assignments are protected by the database: guards, commit checks and constraints in place and enabled (no-truncate: OD-35) | — [RECOMMENDED], as for targets, salary and messaging |
+| V8 | Field cash and assignments are protected by the database: guards, commit checks and constraints and no-truncate triggers (OD-35) in place and enabled | — [RECOMMENDED], as for targets, salary and messaging |
 
 Points to know:
 - **Permissions at the time** cannot be recomputed: roles change later and their old state is only in the audit log. V4 and V5 check people and approvals; that the person held the permission is enforced by the guard when the row is written. This is a deviation from the wording of §10 point 5.
@@ -155,10 +155,31 @@ After each: full vitest, E2E, build, `db:verify` on the E2E database, CI, then s
 
 **4. Defect found and fixed — timestamps on a server not set to UTC.** docs/DATABASE.md promises UTC, but triggers stamp some times (posting, reversal, journal entry) with the database's clock in the **server's** time zone. On a PostgreSQL server set to Asia/Dhaka they would have been six hours ahead of the others. All test databases use UTC, so it never showed. Every connection of the application now asks for UTC itself. No migration; no stored time changes. A test sets a database to Asia/Dhaka and fails without the fix.
 
-**5. For the owner — OD-35 [OWNER DECISION], nothing changed.** The parent plan (§12, "Last" migration; §19) promised the `dms_no_truncate` trigger for every protected table. **Six tables of Step 3 and 3R still lack it:** `field_collections`, `sr_deposits`, `sr_write_offs`, `commission_offsets`, `sr_adjustment_reversals`, `customer_rep_assignments`. Tried on a scratch copy and rolled back: `TRUNCATE` empties `field_collections` or `sr_deposits`, although deleting a row is refused. No application code does this; it needs direct database access. The plan of Step 9 wrongly assumed the triggers were there.
+**5. OD-35 [OWNER DECISION] — (a) approved 22-12-2026, carried out in §11.** The parent plan (§12, "Last" migration; §19) promised the `dms_no_truncate` trigger for every protected table. **Six tables of Step 3 and 3R still lack it:** `field_collections`, `sr_deposits`, `sr_write_offs`, `commission_offsets`, `sr_adjustment_reversals`, `customer_rep_assignments`. Tried on a scratch copy and rolled back: `TRUNCATE` empties `field_collections` or `sr_deposits`, although deleting a row is refused. No application code does this; it needs direct database access. The plan of Step 9 wrongly assumed the triggers were there.
 - (a) **One forward-only migration that adds this trigger to the six tables**, and V8 checks it. No data or rule changes. **[RECOMMENDED]**
 - (b) Leave it to Phase 6, with the separate database roles.
 
 **Results (22-12-2026):**
 - `tsc --noEmit` and `eslint .` clean; `next build` OK; `npm audit` 0.
 - vitest **869 / 869** (81 files); E2E **78 / 78**; scale test **53 / 53**; `db:verify` **57 / 57** on the E2E and scale databases (2.2 s on the latter).
+
+---
+
+## 11. Implementation record — OD-35 and 9b (22-12-2026)
+
+**1. OD-35:** forward-only migration `20261222000400_phase5_no_truncate`: the trigger `dms_no_truncate` on the six tables, nothing else. V8 requires all six. Tests: TRUNCATE, also with CASCADE, is refused on each table, and V8 names the table when its trigger is off.
+
+**2. "SR & DSR — this month" (OD-34)** for `sr:VIEW`, on the page and in the API (`srMonth`): field cash not yet deposited, field collections waiting to be posted, commission payable, sales and collection target achieved, with links to Targets, Field collections and Commission. It is one wide band instead of a small card, because it holds five figures.
+- **Interpretation, for the owner's review:** the percentage covers **only the SR / DSRs that have a target this month**, achievement and target alike; the band says how many have none. The achieved amount can therefore be lower than the total row of the Targets page, which adds everyone and for that reason shows no percentage. Without any target the band says "No target set"; a zero target shows "—" (T10).
+- Waiting field collections are all pending entries, whatever their date; balances are as of now.
+
+**3. SR self-service (M4):** own field cash, commission payable and target achievement; each query is limited to the own SR / DSR. A linked login whose role has no `sr:VIEW` does not get them, as it cannot open those pages.
+
+**4. "Sales Progress" (OD-33):** always against the same days last month, whole company; the target is gone from the page and the API. The bar still ends at 100 %, but the figure now shows the real percentage (it stopped at 100 % before).
+
+**5. Menus:** `DELIVERED_PHASE = 5`; no permission changed. An integration test fixes the table of §6 for the seven default roles. E2E N1 clicks every menu item as Super Admin, Admin, Accountant, Manager, Sales Manager, Data Entry and an SR self-service login: every page opens, with no refused request and no script error. Three E2E expectations that the menus are hidden changed to the approved behaviour (§6 named two; the third is the sidebar's "Phase 5" line); those for Salary, Data Entry and the SR stay or are stricter.
+- A custom role with `salary:VIEW` but without `staff:VIEW` does not see the Salary item, because it sits under Staff (OD-14); no default role is like that.
+
+**Results (22-12-2026):**
+- `tsc --noEmit` and `eslint .` clean; `next build` OK; `npm audit` 0; 40 migrations in order.
+- vitest **881 / 881** (82 files); E2E **86 / 86**; scale test **53 / 53** (dashboard at most 124 ms, faster than the 60 slowest answers, on two years of data); `db:verify` **57 / 57**.

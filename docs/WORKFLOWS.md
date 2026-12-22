@@ -370,6 +370,8 @@ Accounting → Statements: Trial Balance, General Ledger, Profit & Loss (exclude
 ### 9.9 Dashboard
 Cash & bank balances, Expenses Today, Profit & Loss this month and Pending accounting approvals (with "for you" and "yours") are computed from posted journal lines and approval requests only, and only for users allowed to see them; the API (`/api/v1/dashboard`) returns `null` for any section the user may not see. The dashboard only reads.
 
+**SR & DSR — this month** (`sr:VIEW`, Phase 5): field cash not yet deposited (1250), field collections waiting to be posted, commission payable (2300), and achievement of the month's sales and collection targets by the definition of the Targets page, for the SR / DSRs that have a target. An SR self-service login sees its own figures only. **Sales Progress** compares the whole company's sales with the same days last month.
+
 ### 9.10 Upgrading, backup and restore
 Before upgrading: back up (`scripts/backup.sh` or Settings → Backup) with the application stopped; set `DMS_DB_WRITE_KEY` in the server's environment (`openssl rand -hex 32`); then `npx prisma migrate deploy`, `npm run db:seed` (it also registers the write key), `npm run db:verify` (27 / 27), and only then start the application. If a migration fails, do not edit it or mark it applied: run `scripts/restore.sh <backup>` (one transaction, all or nothing; it removes half-applied objects), fix the cause, and deploy again. See docs/DATABASE.md §11.
 
