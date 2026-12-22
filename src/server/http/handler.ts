@@ -5,6 +5,7 @@ import { z, ZodError, type ZodType } from "zod";
 import { prisma } from "../db";
 import { AppError } from "../errors";
 import { clientIp, trustedProxyHops } from "./client-ip";
+import { loggable } from "../log";
 import { CSRF_HEADER, SESSION_COOKIE, can, safeEqual, validateSession, type AuthContext } from "../auth/session";
 import type { Action, Module } from "@/lib/permissions";
 import { SELF_SERVICE_DENIED, SELF_SERVICE_OPEN_MODULES } from "../modules/sr/scope";
@@ -112,7 +113,7 @@ export function toAppError(err: unknown): AppError {
 
 export function errorResponse(err: unknown, requestId?: string) {
   const appErr = toAppError(err);
-  if (appErr.code === "INTERNAL") console.error(`[api] ${requestId ?? ""}`, err);
+  if (appErr.code === "INTERNAL") console.error(`[api] ${requestId ?? ""}`, loggable(err));
   return NextResponse.json(
     { error: { code: appErr.code, message: appErr.message, details: appErr.details ?? null, requestId } },
     { status: appErr.status },
@@ -122,11 +123,26 @@ export function errorResponse(err: unknown, requestId?: string) {
 async function readBody(req: NextRequest): Promise<unknown> {
   const text = await req.text();
   if (!text) return {};
+  let body: unknown;
   try {
-    return JSON.parse(text);
+    body = JSON.parse(text);
   } catch {
     throw new AppError("VALIDATION_ERROR", "Request body must be valid JSON");
   }
+  if (text.includes("\\u0000")) JSON.parse(text, (_key, value) => { if (typeof value === "string") refuseNul(value); });
+  return body;
+}
+
+/** PostgreSQL text cannot hold the NUL character: refuse it as bad input before it reaches a query. */
+function refuseNul(...values: string[]) {
+  if (values.some((v) => v.includes("\0"))) throw new AppError("VALIDATION_ERROR", "The request contains a character that cannot be stored");
+}
+
+/** A filter value the database cannot compare with (an unknown status, a day that does not exist). On a read this is bad input. */
+function isBadFilter(err: unknown): boolean {
+  const e = err as { name?: string; message?: string } | null, msg = e?.message ?? "";
+  return (e?.name === "PrismaClientValidationError" && msg.includes("Invalid value for argument"))
+    || /^Invalid (?:ISO date|time value)/.test(msg) || /Raw query failed\. Code: `(?:22007|22008|22P02)`/.test(msg); // PostgreSQL: not a date, no such date, not a number
 }
 
 type RouteContext = { params: Promise<Record<string, string>> };
@@ -159,8 +175,9 @@ export function handler<B = undefined, Q = undefined>(
         throw new AppError("FORBIDDEN", SELF_SERVICE_DENIED);
       }
 
-      const params = routeCtx ? await routeCtx.params : {};
+      const params = (await routeCtx?.params) ?? {}; // Next.js gives undefined for a route without a dynamic part
       const rawQuery = Object.fromEntries(req.nextUrl.searchParams.entries());
+      refuseNul(...Object.values(params), ...Object.values(rawQuery));
       const query = (opts.query ? opts.query.parse(rawQuery) : undefined) as Q;
       const body = (opts.body ? opts.body.parse(await readBody(req)) : undefined) as B;
 
@@ -192,7 +209,7 @@ export function handler<B = undefined, Q = undefined>(
         throw err;
       }
     } catch (err) {
-      return errorResponse(err, meta.requestId);
+      return errorResponse(req.method === "GET" && isBadFilter(err) ? new AppError("VALIDATION_ERROR", "Check the filter values") : err, meta.requestId);
     }
   };
 }

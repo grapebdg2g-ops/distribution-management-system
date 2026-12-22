@@ -639,6 +639,9 @@ describe("payments, payment reversals and sheet reversals (S5-pay, S6, S8, S9, S
 // ---------------------------------------------------------------------------------------------------------------
 describe("canDecide parity — salary reversals (type level, §4.5.1)", () => {
   it("canDecide(auth, type) equals dms_may_decide(user, type, NULL, NULL) for every role and custom user, for the three salary types", async () => {
+    // Step 10c: a type added later must be compared too.
+    const inDb = await prisma.$queryRaw<{ t: string }[]>`SELECT unnest(enum_range(NULL::"ApprovalType"))::text AS t`;
+    expect([...new Set<string>([...TYPE_LEVEL, ...OTHER_TYPES])].sort()).toEqual(inDb.map((r) => r.t).sort());
     const users: Record<string, Who> = { SUPER_ADMIN: admin };
     for (const code of ROLE_CODES.filter((c) => c !== "SUPER_ADMIN")) users[code] = await userWithRole(code);
     users.APPROVALS_AND_SALARY = await userWithCustomRole("P6_APPR_SAL", [["approvals", "APPROVE"], ["salary", "APPROVE"]]);

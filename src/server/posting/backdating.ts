@@ -2,6 +2,7 @@ import "server-only";
 import { prisma, type Db } from "../db";
 import { AppError, rule } from "../errors";
 import { audit } from "../audit";
+import { loggable } from "../log";
 import type { AuthContext } from "../auth/session";
 import { isoToDbDate, dbDateToISO, isoToDMY, todayISO } from "@/lib/dates";
 
@@ -70,7 +71,7 @@ export async function withBackdatingAudit<T>(actor: AuthContext, target: { entit
       await audit(prisma, {
         userId: actor.user.id, action: "REJECT_BACKDATED", entity: target.entity, entityId: target.entityId,
         after: { reason: e.message, date: d.date, products: d.products }, ...meta,
-      }).catch((err) => console.error("Could not audit a back-dated rejection", err));
+      }).catch((err) => console.error("Could not audit a back-dated rejection", loggable(err)));
     }
     throw e;
   }

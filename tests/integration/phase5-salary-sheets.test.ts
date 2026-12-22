@@ -623,6 +623,10 @@ describe("period lock, closed year and db:verify", () => {
     expect((await report()).ok).toBe(true);
     // (a) a direct reversal whose writer is a user on the sheet (adminC's employee E5 is on every sheet).
     const direct = await prisma.salarySheetReversal.findFirstOrThrow({ where: { approvalId: null } });
+    // Step 10c: a reversal document is never changed or deleted.
+    for (const sql of [`DELETE FROM "salary_sheet_reversals"`, `UPDATE "salary_sheet_reversals" SET "reason" = 'changed'`, `UPDATE "salary_sheet_reversals" SET "date" = "date" + 1`]) {
+      await expect(prisma.$executeRawUnsafe(`${sql} WHERE "id" = '${direct.id}'`), sql).rejects.toThrow(/DMS_IMMUTABLE/);
+    }
     await tamper("salary_sheet_reversals", `UPDATE "salary_sheet_reversals" SET "createdById" = '${adminC.user.id}' WHERE "id" = '${direct.id}'`);
     try {
       const r = await report();

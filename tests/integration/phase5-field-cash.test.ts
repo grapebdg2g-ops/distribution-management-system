@@ -353,6 +353,8 @@ describe("shortage write-offs and commission offsets (B3)", () => {
     // A decided document is final; documents are never deleted.
     await expect(prisma.$executeRaw`UPDATE "commission_offsets" SET "status" = 'PENDING' WHERE "id" = ${off2.id}`).rejects.toThrow(/DMS_IMMUTABLE/);
     await expect(prisma.$executeRaw`DELETE FROM "sr_write_offs" WHERE "id" = ${w.id}`).rejects.toThrow(/never deleted/);
+    await expect(prisma.$executeRaw`DELETE FROM "commission_offsets" WHERE "id" = ${off2.id}`).rejects.toThrow(/never deleted/);
+    await expect(prisma.$executeRaw`UPDATE "commission_offsets" SET "amount" = "amount" + 1 WHERE "id" = ${off2.id}`).rejects.toThrow(/DMS_IMMUTABLE/);
     // Direct SQL cannot post a pending request without the approval.
     const pend = await requestAdjustment(poster.auth, "writeOff", { date: TODAY, repId: nasir.id, amount: "0.01", reason: "x".repeat(6) }, meta).catch((e: Error) => e.message);
     expect(String(pend)).toMatch(/holds ৳ ?0.00/);

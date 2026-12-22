@@ -132,3 +132,44 @@ it("SR self-service: only the routes that opted in; no report, no file", async (
     ]
   `);
 }, 120_000);
+
+/** Changing routes (POST, PUT, PATCH, DELETE) that did not refuse this caller. */
+async function changed(who: { token: string; csrf?: string }) {
+  const out = new Set<string>();
+  for (const r of routes.filter((x) => x.method !== "GET" && !x.rel.startsWith("auth/"))) for (const { url, params } of targets(r.rel)) {
+    const res = await r.run(req(url, { ...who, method: r.method, body: {} }), ctx(params));
+    expect(res.status, `${r.method} ${url}`).toBeLessThan(500);
+    if (res.status !== 403) out.add(`${r.method} ${r.rel}`);
+  }
+  return [...out].sort();
+}
+
+it("Step 10c: every changing route refuses a request without the CSRF token, even from the Super Admin", async () => {
+  const { token } = await superAdmin();
+  expect(await changed({ token })).toEqual([]);
+}, 120_000);
+
+it("Step 10c: every changing route refuses an account without permission; SR self-service reaches only its own entries", async () => {
+  expect(await changed(await userWithCustomRole("NO_RIGHTS_WRITE", []))).toMatchInlineSnapshot(`
+    [
+      "POST notifications/[id]/read",
+      "POST notifications/read-all",
+    ]
+  `);
+  const { user } = await userWithRole("SALES_REPRESENTATIVE");
+  const rep = await createRep((await superAdmin()).auth, { name: "Kamal", type: "SR", mobile: "01911000010" }, meta);
+  const { employeeId } = await prisma.salesRepresentative.findUniqueOrThrow({ where: { id: rep.id }, select: { employeeId: true } });
+  await prisma.user.update({ where: { id: user.id }, data: { employeeId } });
+  const s = await createSession(prisma, user.id, { ip: "127.0.0.1" });
+  expect(await changed({ token: s.token, csrf: s.csrfToken })).toMatchInlineSnapshot(`
+    [
+      "PATCH orders/[id]",
+      "POST customers",
+      "POST field-collections",
+      "POST field-collections/[id]/cancel",
+      "POST notifications/[id]/read",
+      "POST notifications/read-all",
+      "POST orders",
+    ]
+  `);
+}, 120_000);
