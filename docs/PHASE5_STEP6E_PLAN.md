@@ -1,6 +1,6 @@
 # Phase 5 Step 6e — Salary masking, salary reports, exports, payslip, audit-viewer masking: plan
 
-> **Status:** PLAN — written 22-12-2026. Owner decisions OD-11 – OD-14 **OWNER APPROVED** as recommended (22-12-2026, §10, "Accept recommendations"). Implementation **authorized** 22-12-2026 ("Approve and implement") and **implemented** the same day (§13); **awaiting owner review (S15)**. Branch `phase-5` at `061204e` when written.
+> **Status:** PLAN — written 22-12-2026. Owner decisions OD-11 – OD-14 **OWNER APPROVED** as recommended (22-12-2026, §10, "Accept recommendations"). Implementation **authorized** 22-12-2026 ("Approve and implement") and **implemented** the same day (§13, `b42dc62`, `784cf9e`); **OWNER APPROVED 22-12-2026** ("Approve Step 6e"). Branch `phase-5` at `061204e` when written.
 >
 > **Steps 6a–6d are complete, approved and unchanged** (6d and its race fix approved 21 / 22-12-2026). This plan builds on their database objects and services and modifies none of their rules.
 >
