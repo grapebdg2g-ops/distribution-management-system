@@ -710,6 +710,7 @@ model StockMovement {
   @@index([productId, warehouseId, createdAt])
   @@index([sourceType, sourceId])
   @@index([movementDate])
+  @@index([journalEntryId])
   @@map("stock_movements")
 }
 
@@ -917,6 +918,7 @@ model PurchaseItem {
 
   returnItems PurchaseReturnItem[]
 
+  @@index([purchaseId])
   @@map("purchase_items")
 }
 
@@ -1120,6 +1122,7 @@ model SaleItem {
 
   returnItems SalesReturnItem[]
 
+  @@index([saleId])
   @@map("sale_items")
 }
 
@@ -1162,6 +1165,7 @@ model SalesPaymentAllocation {
   allocatedOn DateTime?    @db.Date // Phase 5 G8: the day it was allocated; null (older rows) = the collection's date
 
   @@id([paymentId, saleId])
+  @@index([saleId])
   @@map("sales_payment_allocations")
 }
 
@@ -1190,6 +1194,7 @@ model SalesReturn {
   items            SalesReturnItem[]
   commissionEvents CommissionStatementEvent[]
 
+  @@index([saleId])
   @@map("sales_returns")
 }
 
@@ -1206,6 +1211,7 @@ model SalesReturnItem {
   unitCost   Decimal     @db.Decimal(18, 4) // original COGS cost
   lineTotal  Decimal     @db.Decimal(18, 2)
 
+  @@index([returnId])
   @@map("sales_return_items")
 }
 

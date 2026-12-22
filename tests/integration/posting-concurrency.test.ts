@@ -48,12 +48,14 @@ it("sales with payment, collections, purchases with payment and supplier payment
 it("a transaction ended by a deadlock is run again; other errors are not", async () => {
   const [a, b] = lanes.map((l) => l.customer);
   let runs = 0;
+  let holding = 0;
   let both: () => void = () => {};
   const ready = new Promise<void>((r) => { both = r; });
   const lock = (first: string, second: string) => withTx(async (tx) => {
     runs += 1;
     await tx.$queryRaw`SELECT "id" FROM "customers" WHERE "id" = ${first} FOR UPDATE`;
-    if (runs >= 2) both();
+    holding += 1;
+    if (holding >= 2) both(); // go on only when each holds its first row, so the deadlock is certain
     await ready;
     await tx.$queryRaw`SELECT "id" FROM "customers" WHERE "id" = ${second} FOR UPDATE`;
     return second;
