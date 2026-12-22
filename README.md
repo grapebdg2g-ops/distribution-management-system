@@ -135,6 +135,7 @@ Run it as a second, always-on process next to `npm start` (for example a second 
 | `npm run worker` | Messaging worker (sends queued SMS — log-only — and e-mail); run next to `npm start` |
 | `npm run typecheck` / `lint` | TypeScript and ESLint (including the rule that only the posting engine writes ledgers) |
 | `npm run test` / `test:unit` / `test:integration` / `test:e2e` | Automated tests |
+| `npm run test:scale` | Reports on two years of synthetic data: totals against the ledger, and speed (about 20 minutes; wipes `TEST_DATABASE_URL`) |
 | `npm run db:migrate` | Apply pending migrations (`prisma migrate deploy`) |
 | `npm run db:seed` | Seed configuration (idempotent) |
 | `npm run db:verify` | Ledger integrity check |

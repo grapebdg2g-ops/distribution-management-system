@@ -9,9 +9,11 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { readdirSync } from "node:fs";
 import path from "node:path";
 import type { NextRequest } from "next/server";
+import readXlsxFile from "read-excel-file/node";
 import { prisma } from "@/server/db";
 import { REPORT_KEYS } from "@/server/modules/reports/service";
-import { call, type ctx } from "../http";
+import { ctx, req } from "../http";
+import { downloadedPdfTexts } from "../pdf-text";
 import { LEGACY_AMOUNT, LEGACY_NID, salaryFixture, type Who } from "../salary-6e-fixture";
 
 type Route = (r: NextRequest, c: ReturnType<typeof ctx>) => Promise<Response>;
@@ -55,7 +57,20 @@ function candidates(segment: string, rel: string): string[] {
   return salaryIds;
 }
 
-function queries(rel: string): string[] {
+/** Step 8d: the same questions as Excel and PDF files, for the routes that make them. */
+const FILES = /^(accounting\/reports|reports|salary\/reports|salary\/payslips|sales\/registers\/export)/;
+const queries = (rel: string) => (FILES.test(rel) ? [...new Set(jsonQueries(rel).map((q) => q.replace(/&?format=csv/, "")))].flatMap((q) => ["", "xlsx", "pdf"].map((f) => (f ? `${q}${q ? "&" : ""}format=${f}` : q))).concat(jsonQueries(rel)) : jsonQueries(rel));
+
+/** What a reader of the file sees. */
+async function fileText(res: Response): Promise<string> {
+  const body = Buffer.from(await res.arrayBuffer());
+  const type = res.headers.get("content-type") ?? "";
+  if (type.includes("spreadsheetml")) return (await readXlsxFile(body)).map((sheet) => JSON.stringify(sheet.data)).join("\n");
+  if (type.includes("pdf")) return downloadedPdfTexts(body).join("\n");
+  return body.toString("utf8");
+}
+
+function jsonQueries(rel: string): string[] {
   const base = ["", "pageSize=200", "format=csv", "from=2026-07-01&to=2026-12-31", "asOf=2026-12-31"];
   if (rel.startsWith("accounting/reports")) {
     return [`from=2026-07-01&to=2026-12-31&asOf=2026-12-31&accountId=${F.acc.salaries}`, `from=2026-07-01&to=2026-12-31&accountId=${F.acc.payable}`,
@@ -70,6 +85,9 @@ function queries(rel: string): string[] {
 
 describe("endpoint walk (parent §13.2): no salary data for users without salary:VIEW", () => {
   it("every GET route as Manager, Sales Manager and an accounting custom role", async () => {
+    // The readers do find names in a file: the salary user's own Excel and PDF hold them.
+    const salaryReport = (await import("@/app/api/v1/salary/reports/[report]/route")).GET as Route;
+    for (const f of ["xlsx", "pdf"]) expect(await fileText(await salaryReport(req(`/api/v1/salary/reports/payments?from=2026-10-01&to=2026-12-15&format=${f}`, F.admin), ctx({ report: "payments" }))), f).toContain("Test Employee");
     const files = walk(API);
     const routes: { rel: string; GET: Route }[] = [];
     for (const f of files) {
@@ -80,6 +98,7 @@ describe("endpoint walk (parent §13.2): no salary data for users without salary
     const answered: Record<string, Set<string>> = {};
     const leaks: string[] = [];
     let calls = 0;
+    let files200 = 0;
     for (const who of [F.manager, F.salesManager, F.ledger] as Who[]) {
       const label = who === F.manager ? "Manager" : who === F.salesManager ? "Sales Manager" : "accounting role";
       answered[label] = new Set();
@@ -92,7 +111,9 @@ describe("endpoint walk (parent §13.2): no salary data for users without salary
           const p = rel.replace(/\[([^\]]+)\]/g, (_, s: string) => params[s]);
           for (const q of queries(rel)) {
             const url = `/api/v1/${p}${q ? `?${q}` : ""}`;
-            const r = await call(GET, url, who, { params });
+            const res = await GET(req(url, { token: who.token, csrf: who.csrf }), ctx(params));
+            const r = { status: res.status, text: await fileText(res) };
+            if (r.status === 200 && /format=(xlsx|pdf)/.test(q)) files200 += 1;
             calls += 1;
             if ([401, 403, 404, 405, 409, 422].includes(r.status)) continue;
             if (r.status === 200) answered[label].add(rel);
@@ -105,11 +126,12 @@ describe("endpoint walk (parent §13.2): no salary data for users without salary
       }
     }
     expect(leaks).toEqual([]);
+    expect(files200).toBeGreaterThan(200);
     // The walk is not trivially all refusals: the masked ledgers and statements answered.
     expect(answered.Manager.has("accounting/reports/[report]")).toBe(true);
     expect(answered["accounting role"].has("accounting/reports/[report]")).toBe(true);
     expect(answered["Sales Manager"].has("accounting/reports/[report]")).toBe(true);
     expect(answered.Manager.has("reports/[report]")).toBe(true);
-    console.info(`endpoint walk: ${routes.length} GET routes, ${calls} calls; answered 200 — ${Object.entries(answered).map(([k, v]) => `${k}: ${v.size}`).join(", ")}`);
+    console.info(`endpoint walk: ${routes.length} GET routes, ${calls} calls, ${files200} Excel / PDF files read; answered 200 — ${Object.entries(answered).map(([k, v]) => `${k}: ${v.size}`).join(", ")}`);
   }, 600_000);
 });

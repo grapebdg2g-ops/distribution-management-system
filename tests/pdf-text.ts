@@ -1,3 +1,5 @@
+import { inflateSync } from "node:zlib";
+
 /**
  * Text of an uncompressed pdfkit PDF, one string per drawn text (tests only): maps each font's glyph codes back through its ToUnicode
  * table. Bangla comes out in glyph order; Latin text and numbers read normally.
@@ -21,4 +23,20 @@ export function pdfTexts(pdf: Buffer): string[] {
     if (map) out.push((hex.match(/.{4}/g) ?? []).map((h) => map.get(parseInt(h, 16)) ?? "").join(""));
   }
   return out;
+}
+
+/** The same for a PDF as it is downloaded: its streams are unpacked first. */
+export function downloadedPdfTexts(pdf: Buffer): string[] {
+  const src = pdf.toString("latin1");
+  let out = "";
+  let at = 0;
+  for (const m of src.matchAll(/\/Length (\d+)\b[^>]*>>\s*stream\r?\n/g)) {
+    const start = m.index + m[0].length;
+    if (start < at) continue;
+    const end = start + Number(m[1]);
+    const packed = /\/FlateDecode/.test(src.slice(src.lastIndexOf("obj", start), start));
+    out += src.slice(at, start) + (packed ? inflateSync(pdf.subarray(start, end)).toString("latin1") : src.slice(start, end));
+    at = end;
+  }
+  return pdfTexts(Buffer.from(out + src.slice(at), "latin1"));
 }
