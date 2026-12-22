@@ -9,6 +9,7 @@ import { nextDocNumber } from "../../posting/numbering";
 import { D, dec, money, moneyStr, type Dec } from "@/lib/money";
 import { isoToDbDate } from "@/lib/dates";
 import { refreshPaymentStatus, saleDues } from "./dues";
+import { queuePaymentReceived } from "../messaging/events";
 
 type Meta = { ip?: string | null; requestId?: string | null };
 
@@ -67,6 +68,8 @@ export async function createSalesPayment(tx: Tx, actor: AuthContext, a: SalesPay
     after: { receiptNo, customerId: a.customerId, date: a.date, amount: moneyStr(amount), moneyAccount: acc?.name ?? null, fieldRepId: a.fieldRepId ?? null, collectedByRepId: a.collectedByRepId ?? null, reference: a.reference ?? null, atSaleId: a.atSaleId ?? null, allocations: allocations.map((x) => ({ saleId: x.saleId, amount: moneyStr(x.amount) })), credit: moneyStr(amount.minus(allocated)) },
     ...meta,
   });
+  // Phase 5 Step 7: payment received → customer, for a collection (office or field); not for a payment at sale.
+  if (!a.atSaleId) await queuePaymentReceived(tx, { paymentId, receiptNo, customerId: a.customerId, date: a.date, amount: moneyStr(amount), userId: actor.user.id });
   return { id: paymentId, receiptNo, allocated: moneyStr(allocated), credit: moneyStr(amount.minus(allocated)) };
 }
 

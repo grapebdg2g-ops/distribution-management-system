@@ -327,7 +327,7 @@ export async function decideAdjustment(actor: AuthContext, id: string, decision:
     });
     return { id, status: decision === "APPROVED" ? ("POSTED" as const) : ("REJECTED" as const), adjustmentNo: posted?.adjustmentNo ?? null };
   }));
-  await notifyLowStock(crossings).catch(() => 0); // after commit; a failed notification never undoes the posting
+  await notifyLowStock(crossings, { entity: "StockAdjustment", id }).catch(() => 0); // after commit; a failed notification never undoes the posting
   return result;
 }
 

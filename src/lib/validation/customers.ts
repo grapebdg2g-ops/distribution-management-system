@@ -18,6 +18,9 @@ export const customerSchema = z.object({
   type: z.enum(customerTypes, { error: "Select the customer type" }),
   defaultTier: z.enum(priceTiers, { error: "Select the default price tier" }),
   creditLimit: moneyInput("Credit limit").default("0"),
+  // Phase 5 Step 7: no SMS / no e-mail to this customer. Left out, the stored choice is kept.
+  smsOptOut: z.boolean().optional(),
+  emailOptOut: z.boolean().optional(),
 });
 export type CustomerInput = z.infer<typeof customerSchema>;
 

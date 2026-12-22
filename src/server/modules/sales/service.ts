@@ -473,7 +473,7 @@ export async function postSale(actor: AuthContext, id: string, raw: unknown, met
     });
     return { id, status: "POSTED" as const, invoiceNo, receiptNo, crossings: stockCrossings(plan) };
   })));
-  await notifyLowStock(result.crossings).catch(() => undefined);
+  await notifyLowStock(result.crossings, { entity: "Sale", id: result.id }).catch(() => undefined);
   return { id: result.id, status: result.status, invoiceNo: result.invoiceNo, receiptNo: result.receiptNo };
 }
 

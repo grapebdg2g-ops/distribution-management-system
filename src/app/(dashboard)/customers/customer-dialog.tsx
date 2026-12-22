@@ -11,9 +11,9 @@ import { useSubmit } from "@/components/forms/use-submit";
 
 export type CustomerFormValues = {
   code: string; name: string; businessName: string; mobile: string; email: string; address: string; area: string; areaId: string;
-  type: string; defaultTier: string; creditLimit: string;
+  type: string; defaultTier: string; creditLimit: string; smsOptOut: boolean; emailOptOut: boolean;
 };
-const empty: CustomerFormValues = { code: "", name: "", businessName: "", mobile: "", email: "", address: "", area: "", areaId: "", type: "RETAIL", defaultTier: "RETAIL", creditLimit: "0" };
+const empty: CustomerFormValues = { code: "", name: "", businessName: "", mobile: "", email: "", address: "", area: "", areaId: "", type: "RETAIL", defaultTier: "RETAIL", creditLimit: "0", smsOptOut: false, emailOptOut: false };
 
 /** Create or edit a customer. The Walk-in Customer shows only its descriptive fields (decision Q6). */
 export function CustomerDialog({ customer, isWalkIn, label, onSaved }: { customer?: CustomerFormValues & { id: string }; isWalkIn?: boolean; label?: string; onSaved?: (id: string) => void }) {
@@ -72,6 +72,14 @@ export function CustomerDialog({ customer, isWalkIn, label, onSaved }: { custome
             <Select id={`${id}-tier`} value={v.defaultTier} onChange={set("defaultTier")} disabled={v.type !== "BOTH"}><option value="RETAIL">Retail price</option><option value="WHOLESALE">Wholesale price</option></Select>
           </Field>}
           {!isWalkIn && <Field label="Credit limit (৳)" htmlFor={`${id}-cl`} error={s.fieldErrors.creditLimit} hint="0 = cash only"><Input id={`${id}-cl`} inputMode="decimal" value={v.creditLimit} onChange={set("creditLimit")} /></Field>}
+          {!isWalkIn && <fieldset className="sm:col-span-2 rounded-lg border border-zinc-200 p-3">
+            <legend className="px-1 text-sm font-medium text-zinc-800">Messages to this customer</legend>
+            <div className="flex flex-wrap gap-6">
+              <label className="flex items-center gap-2 text-sm text-zinc-700"><input type="checkbox" className="h-4 w-4 accent-brand-700" checked={v.smsOptOut} onChange={(e) => { const c = e.target.checked; setV((o) => ({ ...o, smsOptOut: c })); }} />No SMS (opted out)</label>
+              <label className="flex items-center gap-2 text-sm text-zinc-700"><input type="checkbox" className="h-4 w-4 accent-brand-700" checked={v.emailOptOut} onChange={(e) => { const c = e.target.checked; setV((o) => ({ ...o, emailOptOut: c })); }} />No e-mail (opted out)</label>
+            </div>
+            <p className="mt-1 text-xs text-zinc-500">Payment confirmations and due reminders skip a channel the customer opted out of.</p>
+          </fieldset>}
           <Field label="Address" htmlFor={`${id}-ad`} error={s.fieldErrors.address} className="sm:col-span-2"><Textarea id={`${id}-ad`} rows={2} value={v.address} onChange={set("address")} /></Field>
         </form>
       </Dialog>

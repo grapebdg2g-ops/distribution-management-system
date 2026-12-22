@@ -23,8 +23,8 @@ export const EVENT_PLACEHOLDERS: Record<MessageEventName, readonly string[]> = {
 /** Sample values for the template preview (no real data). */
 export const SAMPLE_VALUES: Record<MessageEventName, Record<string, string>> = {
   LOW_STOCK: { product_code: "P-0001", product_name: "Sample Product", qty: "4", min_stock: "10", unit: "pcs", company: "Your Company" },
-  PAYMENT_RECEIVED: { customer_name: "Sample Customer", receipt_no: "MR-2627-000001", amount: "৳5,000.00", date: "01-01-2027", due: "৳12,500.00", company: "Your Company" },
-  DUE_REMINDER: { customer_name: "Sample Customer", due: "৳12,500.00", oldest_due_date: "01-11-2026", overdue_days: "61", company: "Your Company" },
+  PAYMENT_RECEIVED: { customer_name: "Sample Customer", receipt_no: "MR-2627-000001", amount: "৳ 5,000.00", date: "01-01-2027", due: "৳ 12,500.00", company: "Your Company" },
+  DUE_REMINDER: { customer_name: "Sample Customer", due: "৳ 12,500.00", oldest_due_date: "01-11-2026", overdue_days: "61", company: "Your Company" },
 };
 
 export const MAX_SUBJECT = 200;

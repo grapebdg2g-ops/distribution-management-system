@@ -1,6 +1,6 @@
 # Phase 5 Step 7 — Messaging (M6): templates, opt-out, dedup, outbox, SMTP, SMS log-only driver, worker, three events: plan
 
-> **Status:** APPROVED 22-12-2026 — the owner accepted OD-18 – OD-24 as recommended and authorized implementation ("Accept and implement"). **7a implemented 22-12-2026 (`23fcc86`) and approved 22-12-2026 (§13)**; 7b in progress; 7c not started. Plan written at `e2c39ef`.
+> **Status:** APPROVED 22-12-2026 — the owner accepted OD-18 – OD-24 as recommended and authorized implementation ("Accept and implement"). **7a implemented 22-12-2026 (`23fcc86`) and approved 22-12-2026 (§13)**; **7b implemented 22-12-2026 (§14), awaiting owner review**; 7c not started. Plan written at `e2c39ef`.
 >
 > **Parent plan:** `docs/PHASE5_PLAN.md` §4 M6, P5-Q15 – Q17, §15 row 7. Tags: **[P5-Q·]** = owner approved; **[RECOMMENDED]** = a technical way of carrying out an approved item, adding no business rule; **[OWNER DECISION OD-·]** = §10, needs the owner's answer.
 >
@@ -284,3 +284,60 @@ Owner decisions **OD-18 – OD-24 accepted as recommended** ("Accept and impleme
 - **Pre-check:** a copy with one row in `sms_logs` is refused with `DMS_MESSAGING_MIGRATION`, and the migration is not recorded as applied.
 - Worker run against the scratch database: started, audited `WORKER_START` / `WORKER_STOP`, stopped cleanly on SIGTERM; `SMS_DRIVER=twilio` refused at start-up.
 - Scratch databases dropped; the development database was not touched.
+
+---
+
+## 14. Implementation record — 7b (22-12-2026)
+
+Started on the owner's approval of 7a ("Approve 7a", 22-12-2026). No migration: 7b uses the tables, guards and settings of 7a.
+
+**Delivered (§8 row 7b):**
+- **Payment received → customer** (`src/server/modules/messaging/events.ts` `queuePaymentReceived`):
+  - queued inside the collection's transaction (`createSalesPayment`) for an office collection and for a posted field collection; a rolled-back collection leaves no message;
+  - switches `notify.smsPayment` / `notify.emailPayment` (both off by default); the customer's opt-out per channel; e-mail only when configured (OD-19);
+  - values: customer name, receipt number, amount, date, balance due after the payment, company name;
+  - one message per receipt and channel (`PAYMENT_RECEIVED:{payment}:{channel}`).
+- **Low stock → staff** (`queueLowStock`, called by `notifyLowStock`):
+  - at the same moment as the in-app notice, after the sale or the approved stock adjustment has committed, so it never undoes the posting;
+  - the same people as the in-app notice: active users who can view stock, and Super Admins; SMS to their mobile, e-mail to their e-mail address;
+  - switches `notify.lowStockSms` / `notify.lowStockEmail` (off by default), and needs the in-app "Notify on low stock" on, as the setting's help text says;
+  - one message per document, product, user and channel.
+- **Due reminders** (`reminders.ts`), API only in 7b; the screen is 7c:
+  - `POST /api/v1/messaging/reminders/preview` (nothing queued), `POST /api/v1/messaging/reminders` (queue), `GET /api/v1/messaging/reminders` (batches); `messaging:CREATE`, and the service also needs `customers:VIEW`; SR self-service refused;
+  - filters: channels, area, SR / DSR, overdue days (default `notify.dueReminderDays`), minimum due;
+  - each customer and channel marked will send, or skipped: opted out, e-mail not configured, template off, no valid mobile, no e-mail address, reminded recently (`messaging.reminderRepeatDays`);
+  - queue: one `MSG-000001` batch and its messages in one transaction; the batch's queued count equals the messages; at most 500 customers; audited `QUEUE` with the batch number, channels and counts only (no names or amounts).
+- **Templates** (`templates.ts`, `/messaging/templates`, `GET /api/v1/messaging/templates`, `PATCH /api/v1/messaging/templates/{id}`):
+  - list with `messaging:VIEW`; change subject, text and on / off with `messaging:EDIT`;
+  - only the placeholders of the event; SMS at most 1,000 characters, e-mail 2,000, subject 200 and required for e-mail;
+  - preview with sample values and the SMS length in parts;
+  - audited `UPDATE` with the text before and after.
+- **Customer opt-out:** two switches "No SMS" and "No e-mail" on the customer form (`customers:EDIT`), shown on the customer page; audited in the customer's `UPDATE` (before / after). Left out of a request, the stored choice is kept.
+
+**Interpretations made while building (no new business rule; reported for review):**
+1. A payment taken **at the sale** gets no payment message: it is part of the invoice, and invoice messages are not in Phase 5 (OD-22). The **Walk-in Customer** is never messaged. Only office collections and posted field collections are "payment received".
+2. **Balance due** in the payment message is the customer's receivable after the payment (the figure on the customer list). When the customer holds an advance, it shows ৳ 0.00, not a negative figure.
+3. **Due** in a reminder is the same receivable. **Overdue days** count from the oldest unpaid invoice, or, when no invoice is unpaid, from the opening balance date. A customer with a balance but neither is not listed. Inactive customers are not listed.
+4. **Reminded recently** counts per channel, and a message that `FAILED` does not count, so it can be reminded again.
+5. **Sales Manager scoping:** office users see every customer on the customer list, so a Sales Manager can remind every customer. Only SR / DSR self-service accounts are scoped there, and reminders refuse them.
+6. The **500 limit** counts every customer in the selection, skipped ones included; a larger selection is refused with a request to narrow the filters, rather than cut silently.
+7. Only **one batch is queued at a time** (a database lock while queueing), so two users cannot remind the same customers twice inside the repeat window.
+8. The batch row keeps the filters and the list of skipped customers and reasons, so the queued result can show them; the audit row keeps counts only (§6).
+9. Staff without a mobile or e-mail address are left out of low-stock messages on that channel, with no log row.
+
+**Observation for the owner (no change made):** the taka sign `৳` is not in the GSM-7 SMS alphabet, so every SMS that shows an amount is sent as Unicode, 70 characters per part (67 when split): the default payment SMS is two parts. The templates page shows the parts for each text. While SMS stay log-only this costs nothing; it matters only when an SMS provider is approved later (writing "Tk" in place of `৳` in the template would keep it to GSM-7).
+
+**Tests (no SMS or e-mail sent; nothing is delivered, no worker runs):**
+- `tests/integration/phase5-messaging-events.test.ts` (14):
+  - payment received: off by default; office collection SMS with receipt, amount and balance after it; e-mail only when configured; opt-out per channel; none for a payment at sale or the Walk-in Customer; posted field collection; a queueing failure never fails the collection;
+  - low stock: in-app only by default; with the switches on, the right staff and channels, none to users without stock view; approved stock adjustment;
+  - due reminders: preview reasons and filters (default overdue days, minimum due, area, SR / DSR), nothing queued by a preview; queue with batch number, counts equal to the messages, audit free of names and amounts; repeat window; permissions (VIEW-only, no customer view, Sales Manager allowed, SR self-service refused);
+  - templates: placeholders, lengths, e-mail subject, audit before / after, template off stops queueing, API permissions;
+  - customer opt-out: saved, kept when left out, audited.
+- The template preview's sample amounts now carry the same space as real messages (`৳ 5,000.00`).
+
+**Results (22-12-2026):**
+- `tsc --noEmit` and `eslint` clean; `next build` OK.
+- vitest **791 / 791** (71 files); E2E **66 / 66**.
+- `db:verify` **49 / 49** on the test and E2E databases; `db:check-migrations` 38 in order, existing unchanged; no new migration.
+- Templates page, edit dialog (preview, SMS parts) and the customer form's opt-out switches checked in the built app on the E2E database.
