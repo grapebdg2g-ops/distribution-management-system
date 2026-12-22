@@ -57,6 +57,15 @@ npm run db:seed
 npm run db:verify
 ```
 
+**From Phase 4 to Phase 5** (tested on a filled Phase 4 database, docs/PHASE5_STEP10_PLAN.md §10):
+
+1. Stop the application. Run `scripts/backup.sh` and copy the file to another disk.
+2. Get the new version and compare `.env` with `.env.example`. New: `SMS_DRIVER`, the `SMTP_…` values and `TRUSTED_PROXY_HOPS`. Keep `DMS_DB_WRITE_KEY` as it is.
+3. Run the four commands above and `npm run build`. If a migration stops with a `DMS_…` message, nothing of that migration is kept: restore the backup with `scripts/restore.sh` (docs/DATABASE.md §11) before you start the old version again.
+4. Start the server **and** the worker (`npm run worker`).
+5. The seed adds the new permissions to the standard roles only. Give them to your own roles in Settings → Roles.
+6. Create areas, assign customers to their SR / DSR, and add commission rules. An invoice posted earlier keeps the SR / DSR it has.
+
 ## Tests
 
 ```bash
@@ -150,6 +159,8 @@ Run it as a second, always-on process next to `npm start` (for example a second 
 - **Client address (OD-17).** The app takes the client address from the right of `X-Forwarded-For`, past `TRUSTED_PROXY_HOPS` proxies (default 1). Every proxy must **append** the address it received the request from — Nginx: `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;` (or `$remote_addr` on the only proxy); Caddy's `reverse_proxy` sets it by default (it replaces a value from an untrusted client). Set `TRUSTED_PROXY_HOPS` to the number of such proxies. **Do not expose the app directly** (without a proxy): Next.js keeps a client-sent `X-Forwarded-For`, so the login rate limit, login history and audit entries would record a forged address.
 - Use a strong, unique database password and do not expose PostgreSQL to the internet.
 - Keep `DMS_DB_WRITE_KEY` only in the server's environment, separate from anyone who has database access; rotate it if it may have leaked.
+- Run the worker as its own always-on process, and restart it together with the server after an update or a change in `.env`.
+- Still open until Phase 6: separate database roles, CSP and HSTS headers. The full list of known limits: docs/PHASE5_STEP10_PLAN.md §11.4.
 - Keep `.env`, `storage/` and `backups/` out of version control and readable only by the app user.
 - Posted financial records cannot be edited or deleted, even directly in SQL: database triggers refuse it. Corrections are made by reversal entries.
 

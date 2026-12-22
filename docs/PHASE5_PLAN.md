@@ -1,7 +1,7 @@
 # DMS — Phase 5 Plan (Final, corr. 1) — implementation authorized
 
 > **Status:** FINAL, corr. 1 (17-12-2026). All owner decisions P5-Q1 – P5-Q21, B1 – B8, C1 – C3, D1 – D3, E1 – E2 and F1 are **DECIDED** (§1); observation O1 is **CONFIRMED — NO CHANGE REQUIRED** (§17). The owner gave the separate, explicit **Phase 5 implementation authorization on 17-12-2026** (branch `phase-5` from `main` @ `712fded`, one draft PR, owner review after every step, no merge, no Phase 6, no production deployment, no SMS provider). The SMS provider is not approved: log-only driver in every environment, production included (P5-Q15 / §1.4).
-> File: approved as `PHASE5_PLAN_FINAL.md` (Final, corr. 1); added to the repository unchanged except this header, in implementation Step 0. As-built notes and any deviations will be added at the end.
+> File: approved as `PHASE5_PLAN_FINAL.md` (Final, corr. 1); added to the repository unchanged except this header, in implementation Step 0. **As built: §21** (22-12-2026).
 >
 > Baseline: `main` @ `712fded` (Phase 4 merged; 23 migrations; `db:verify` 27 checks; 476 unit + integration and 42 E2E tests).
 
@@ -563,3 +563,25 @@ Implemented as docs/PHASE5_STEP5_PLAN.md (revision 2) with owner decisions T1–
 
 Open items (unchanged): reversal of a posted commission payment (G7) — **built in Step 10a, OD-36**; the Phase 2–3 raw-reversal gap (Phase 6). Customer refunds made by journal voucher are not seen by commission or targets: as in Step 4, only return documents count (limitation explicitly accepted by the owner, 18-12-2026). The dashboard widget is Step 9 (T12).
 
+---
+
+## 21. Phase 5 as built (22-12-2026)
+
+All modules in scope (M1 – M7, M10) are built. Every decision with its code and tests: docs/PHASE5_STEP10_PLAN.md §11.5. 19 migrations (42 in all), 58 `db:verify` checks.
+
+**Different from, or added to, this plan — each approved by the owner:**
+
+| Point | As built | Where |
+|---|---|---|
+| Salary account | New 2410 Salaries Payable (Payroll); 2400 untouched | S1, §1.4b |
+| Write-off and offset | Can be reversed by a separate document (Step 3R) | R1, §18 |
+| Commission base | max(0, min(A − F, N − C)) | G2, §19 |
+| Commission payment | Can be reversed (Step 10a) | OD-36, OD-38, OD-39 |
+| Truncate protection | Six Step 3 tables got it in Step 9, not Step 3 | OD-35 |
+| §10 point 5 | `db:verify` checks people and approvals; that they held the permission at that time is enforced when the row is written | docs/PHASE5_STEP9_PLAN.md §3 |
+| §10 point 2 | "Within the balance at posting" is enforced at each commit; `db:verify` checks today's balance | the same |
+| Six indexes for document lines | Added in Step 8 | OD-31 |
+| Client address | Taken from the right of `X-Forwarded-For` (`TRUSTED_PROXY_HOPS`) | OD-17 |
+| Opt-out | Checked again just before sending | OD-32 |
+
+**Acceptance criteria (§16):** 1 – 11 are met. 12: nothing Critical or High is open; the limits of §9.2 stay open for Phase 6; OD-40 (low) waits for the owner. 13: the PR stays Draft until the owner approves the merge.

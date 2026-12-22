@@ -349,6 +349,8 @@ The triggers above refuse every ordinary `INSERT`, `UPDATE`, `DELETE`, `TRUNCATE
   ```
 
   `auto_explain` has a setting of its own (`auto_explain.log_parameter_max_length`), which is not checked; set it to `0` too if that module is loaded.
+- `salary_sheet_editors` (who edited a salary draft, S7) refuses changes and deletes, but accepts an added row from plain SQL. An added name can only stop that person from approving. Open question OD-40 (docs/PHASE5_STEP10_PLAN.md §11.3).
+- Which tables are guarded, and why the others are not, is fixed by `tests/integration/phase5-database-protection.test.ts`: a new table must be guarded or listed there.
 - Derived values that the application recomputes (for example `purchases.paymentStatus`) may be updated by plain SQL; they are never used as balances, which are always computed from the journal.
 
 So: protect the database credentials, take regular backups, and run `npm run db:verify` regularly.
@@ -362,7 +364,7 @@ So: protect the database credentials, take regular backups, and run `npm run db:
 
 The Step 11 upgrade test exercised all of this on a copy of a Phase 3 database (see DEVELOPMENT.md, "Phase 4 test results"); Phase 5 Step 10b did the same from Phase 4 (docs/PHASE5_STEP10_PLAN.md §10).
 
-## 12. Phase 5 changes (migrations `20261220000000` …; in progress)
+## 12. Phase 5 changes (migrations `20261220000000` … `20261222000600`)
 Plan: docs/PHASE5_PLAN.md. Forward-only; the 23 Phase 1–4 migrations are unchanged (`npm run db:check-migrations`). This section grows with each implementation step.
 
 | Migration | Contents |

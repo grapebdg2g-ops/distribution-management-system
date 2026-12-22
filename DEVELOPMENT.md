@@ -3,7 +3,7 @@
 Project: Distribution Management System (wholesale + retail, Bangladesh, BDT)
 
 ## Current status
-**Stage:** Phase 4 (Accounting) **completed and merged into `main`** (merge commit `712fded`, 17-12-2026; both CI jobs passed). **Phase 5 (Business operations): implementation authorized by the owner on 17-12-2026, in progress on branch `phase-5`** (from `main` @ `712fded`), delivered step by step through one draft pull request with owner review after every step; **not merged** without the owner's separate approval. Plan: docs/PHASE5_PLAN.md (Final, corr. 1; decisions P5-Q1–Q21, B1–B8, C1–C3, D1–D3, E1–E2, F1; O1 confirmed).
+**Stage:** Phase 4 (Accounting) **completed and merged into `main`** (merge commit `712fded`, 17-12-2026; both CI jobs passed). **Phase 5 (Business operations): implementation authorized by the owner on 17-12-2026, all steps built on branch `phase-5`; Step 10c awaits the owner's review** (from `main` @ `712fded`), delivered step by step through one draft pull request with owner review after every step; **not merged** without the owner's separate approval. Plan: docs/PHASE5_PLAN.md (Final, corr. 1; decisions P5-Q1–Q21, B1–B8, C1–C3, D1–D3, E1–E2, F1; O1 confirmed).
 
 ## Phases
 | Phase | Scope | Status |
@@ -538,7 +538,7 @@ No Critical or High issue remains. The open limits above (table-owner role, hold
 | Backup → restore after `…001100`: audit entries, approvals and the registered key hash restored; forged audit insert still refused, the application's keyed write still accepted | ✅ |
 | `db:verify` on the E2E database after the browser run | ✅ 27 / 27 |
 
-## Phase 5 — in progress (authorized 17-12-2026)
+## Phase 5 — all steps built, not merged (authorized 17-12-2026)
 Branch `phase-5` from `main` @ `712fded`; one draft PR; owner review after every step; no step starts before both CI jobs pass on the previous one. Plan: docs/PHASE5_PLAN.md (§15 lists the steps). Not authorized: merging, Phase 6, production deployment or migration, selecting or activating an SMS provider (log-only driver in every environment).
 
 | Step | Commit | Delivered |
@@ -571,7 +571,8 @@ Branch `phase-5` from `main` @ `712fded`; one draft PR; owner review after every
 | 9b, OD-35 | `04ad6e1`, `245ff18` | **Approved 22-12-2026.** docs/PHASE5_STEP9_PLAN.md §11. Migration `20261222000400_phase5_no_truncate` (OD-35); dashboard band "SR & DSR — this month" (OD-34), own figures for SR self-service (M4), Sales Progress without targets (OD-33); `DELIVERED_PHASE = 5`: Staff, Reports and SMS & Email in the menu. vitest **881 / 881** (82 files), E2E **86 / 86**, scale **53 / 53**, `db:verify` 57 / 57 |
 | 10 | — | Plan accepted 22-12-2026 (docs/PHASE5_STEP10_PLAN.md; OD-36 (a), OD-37 (a)). 10c not started |
 | 10a | `bc85d45` | **Approved 22-12-2026.** docs/PHASE5_STEP10A_PLAN.md. Reversal of a commission payment (OD-36, OD-38 (a), OD-39 (a)); migrations `20261222000500_phase5_commission_payment_reversal_enum`, `20261222000600_phase5_commission_payment_reversals`; `db:verify` 57 → 58 |
-| 10b | `04e5561` | **Done 22-12-2026; awaiting owner review.** docs/PHASE5_STEP10_PLAN.md §10: upgrade from a real Phase 4 database, refused and broken upgrades, backup and restore, regression. One defect fixed: `scripts/restore.sh` now runs the seed when the backup is from an older version; test `restore-script.test.ts`. No migration |
+| 10b | `04e5561` | **Approved 22-12-2026.** docs/PHASE5_STEP10_PLAN.md §10: upgrade from a real Phase 4 database, refused and broken upgrades, backup and restore, regression. One defect fixed: `scripts/restore.sh` now runs the seed when the backup is from an older version; test `restore-script.test.ts`. No migration |
+| 10c | `c28a4c6` | **Done 22-12-2026; awaiting owner review.** docs/PHASE5_STEP10_PLAN.md §11: security scan, every decision compared with code and tests, upgrade and production notes, plan "as built". Two small defects fixed (values of a failed query in the server's log; nonsense filters answered with 500). New tests: `phase5-database-protection`, `phase5-log-content`, `phase5-bad-input`, `e2e/phase5zzzzzz-*`. No migration. Question OD-40 |
 
 
 ### Release / deployment restriction (OD-5) — lifted 22-12-2026 on the approval of Step 6f (OD-14)
@@ -696,7 +697,8 @@ Release checklist item (any future deployment): confirm Steps 6e and 6f are comp
 | 22-12-2026 | Owner approved Step 9b and OD-35 as implemented; Step 9 is complete ("Approve 9b, plan Step 10"). Step 10 plan written: upgrade test from Phase 4, regression, security scan. OD-36 (no reversal of a commission payment, G7) and OD-37 (delivery in parts) put to the owner. No code |
 | 22-12-2026 | Owner accepted OD-36 (a): reversal of a commission payment is built before the final verification; and OD-37 (a): verification in two parts ("Accept OD, design 10a"). Design written; OD-38 (may the recorder decide a request) and OD-39 (inactive SR / DSR) put to the owner. No code |
 | 22-12-2026 | Owner approved the Step 10a design with its two migrations, OD-38 (a): the recorder of a commission payment never decides its reversal; OD-39 (a): refused while the SR / DSR is inactive ("Accept OD, build 10a"). Implemented; awaiting review |
-| 22-12-2026 | Owner approved Step 10a and the start of 10b ("Approve 10a, start 10b"). 10b done; awaiting review |
+| 22-12-2026 | Owner approved Step 10a and the start of 10b ("Approve 10a, start 10b"). 10b done |
+| 22-12-2026 | Owner approved Step 10b and the start of 10c ("Approve 10b, start 10c"). 10c done; awaiting review. OD-40 (a name can be added to a salary sheet's editors by direct SQL) put to the owner; nothing changed |
 
 ## Known environment notes
 - `prisma migrate dev` names a new migration from the clock. Until 18-12-2026 that sorts before the existing Phase 2 migrations; rename the folder as the *Migration naming rule* says (CI refuses it otherwise).
