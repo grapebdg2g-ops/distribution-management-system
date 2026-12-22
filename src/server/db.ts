@@ -5,8 +5,10 @@ import { LEGACY_OMIT } from "@/lib/legacy-omit";
 
 // S13: every query omits the legacy employee `nid` and `salary` columns (src/lib/legacy-omit.ts).
 
+// Timestamps are stored in UTC (docs/DATABASE.md). Triggers stamp some of them with the database's clock, which follows the
+// session's time zone, so every connection uses UTC whatever the server's own setting is.
 function create(url: string) {
-  return new PrismaClient({ adapter: new PrismaPg({ connectionString: url }), omit: LEGACY_OMIT });
+  return new PrismaClient({ adapter: new PrismaPg({ connectionString: url, options: "-c TimeZone=UTC" }), omit: LEGACY_OMIT });
 }
 
 type DmsPrismaClient = ReturnType<typeof create>;
