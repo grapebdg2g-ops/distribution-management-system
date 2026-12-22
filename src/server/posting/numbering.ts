@@ -36,18 +36,31 @@ export async function reconfigureSequence(tx: Tx, id: string, data: { prefix: st
 }
 
 /**
+ * Lock a sequence row until the end of the transaction. A posting that writes a second document after its own journal entry (payment
+ * at sale, payment with a purchase) locks that document's sequence BEFORE the journal entry: JOURNAL is always the last sequence
+ * locked, so it cannot deadlock with a posting of the second document alone.
+ */
+export async function lockSequence(tx: Tx, docType: DocType, dateISO: string, opts: { allowLocked?: boolean } = {}) {
+  const fy = await openFinancialYearFor(tx, dateISO, opts);
+  const find = () => tx.$queryRaw<{ id: string; prefix: string; nextNumber: number; padding: number }[]>`
+    SELECT "id", "prefix", "nextNumber", "padding" FROM "document_sequences"
+    WHERE "docType" = ${docType} AND "financialYearId" = ${fy.id}
+    FOR UPDATE`;
+  let rows = await find();
+  if (!rows.length) {
+    await ensureSequences(tx, fy);
+    rows = await find();
+  }
+  if (!rows[0]) throw new AppError("INTERNAL", `Missing sequence ${docType}`);
+  return rows[0];
+}
+
+/**
  * Gap-free document number. MUST run inside the posting transaction: the sequence row is
  * locked FOR UPDATE, so concurrent postings serialize and a rollback releases the number.
  */
 export async function nextDocNumber(tx: Tx, docType: DocType, dateISO: string, opts: { allowLocked?: boolean } = {}): Promise<string> {
-  const fy = await openFinancialYearFor(tx, dateISO, opts);
-  await ensureSequences(tx, fy);
-  const rows = await tx.$queryRaw<{ id: string; prefix: string; nextNumber: number; padding: number }[]>`
-    SELECT "id", "prefix", "nextNumber", "padding" FROM "document_sequences"
-    WHERE "docType" = ${docType} AND "financialYearId" = ${fy.id}
-    FOR UPDATE`;
-  const seq = rows[0];
-  if (!seq) throw new AppError("INTERNAL", `Missing sequence ${docType}`);
+  const seq = await lockSequence(tx, docType, dateISO, opts);
   await tx.documentSequence.update({ where: { id: seq.id }, data: { nextNumber: seq.nextNumber + 1 } });
   return `${seq.prefix}${String(seq.nextNumber).padStart(seq.padding, "0")}`;
 }

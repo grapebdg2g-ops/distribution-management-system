@@ -8,7 +8,7 @@ import type { AuthContext } from "../../auth/session";
 import type { ListQuery } from "../../http/handler";
 import { postJournal, reverseJournal, type JournalLineInput } from "../../posting/journal";
 import { liveOn } from "../../posting/as-of";
-import { nextDocNumber } from "../../posting/numbering";
+import { lockSequence, nextDocNumber } from "../../posting/numbering";
 import { assertFundsAvailable } from "../../posting/funds";
 import { applyStock, isLatestForProducts, planStock, planStockReversal } from "../../posting/stock";
 import { assertNotBackdated, withBackdatingAudit } from "../../posting/backdating";
@@ -271,6 +271,7 @@ export async function postPurchase(actor: AuthContext, id: string, raw: unknown,
     }
 
     const purchaseNo = await nextDocNumber(tx, "PURCHASE", dateISO);
+    if (dec(pay.paidAmount).gt(0)) await lockSequence(tx, "PURCHASE_PAYMENT", dateISO); // before the journal entry (lock order)
     const plan = await planStock(tx, {
       warehouseId: p.warehouseId, date: dateISO, type: "PURCHASE", sourceType: "PURCHASE", sourceId: id, userId: actor.user.id,
       lines: p.items.map((it, i) => ({ productId: it.productId, qty: it.qty.toString(), value: calc.lines[i].landedValue, sourceLineId: it.id })),
@@ -359,8 +360,8 @@ async function createSupplierPayment(tx: Tx, actor: AuthContext, a: PaymentArgs,
   const supplier = await tx.supplier.findUnique({ where: { id: a.supplierId } });
   if (!supplier) throw notFound("Supplier");
   const amount = money(dec(a.amount));
-  // Serialize payments of one supplier so allocations never race.
-  await tx.$queryRaw`SELECT "id" FROM "suppliers" WHERE "id" = ${a.supplierId} FOR UPDATE`;
+  // Serialize payments of one supplier so allocations never race (NO KEY: other documents of the supplier do not wait).
+  await tx.$queryRaw`SELECT "id" FROM "suppliers" WHERE "id" = ${a.supplierId} FOR NO KEY UPDATE`;
 
   const paymentId = randomUUID();
   const paymentNo = await nextDocNumber(tx, "PURCHASE_PAYMENT", a.date);

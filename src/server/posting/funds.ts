@@ -19,7 +19,8 @@ import { formatDate } from "@/lib/dates";
  *   ALLOW              no check
  *
  * Call inside the posting transaction, before the journal is written. The money account rows are
- * locked (id order) so two concurrent payments cannot both pass the check.
+ * locked (id order) so two concurrent payments cannot both pass the check. NO KEY: a receipt that only refers to the
+ * account (foreign key) does not wait, otherwise a payment and a receipt could wait for each other.
  */
 export type Outflow = { moneyAccountId: string; amount: Dec };
 export type OverdrawOverride = { reason?: string | null } | null | undefined;
@@ -51,7 +52,7 @@ export async function assertFundsAvailable(
   if (!byAccount.size) return;
 
   const ids = [...byAccount.keys()].sort();
-  await tx.$queryRaw`SELECT "id" FROM "accounts" WHERE "id" = ANY(${ids}::text[]) ORDER BY "id" FOR UPDATE`;
+  await tx.$queryRaw`SELECT "id" FROM "accounts" WHERE "id" = ANY(${ids}::text[]) ORDER BY "id" FOR NO KEY UPDATE`;
   const accounts = await tx.moneyAccount.findMany({ where: { id: { in: ids } } });
 
   const short: { moneyAccountId: string; name: string; available: string; required: string }[] = [];

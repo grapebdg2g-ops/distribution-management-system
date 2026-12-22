@@ -7,7 +7,7 @@ import { parseInput } from "../../validate";
 import { can, type AuthContext } from "../../auth/session";
 import type { ListQuery } from "../../http/handler";
 import { postJournal, reverseJournal, type JournalLineInput } from "../../posting/journal";
-import { nextDocNumber } from "../../posting/numbering";
+import { lockSequence, nextDocNumber } from "../../posting/numbering";
 import { customerBalance } from "../../posting/ledger";
 import { assertFundsAvailable } from "../../posting/funds";
 import { applyStock, isLatestForProducts, outCost, planStock, planStockReversal, stockState } from "../../posting/stock";
@@ -424,6 +424,7 @@ export async function postSale(actor: AuthContext, id: string, raw: unknown, met
     }
 
     const invoiceNo = await nextDocNumber(tx, "SALE", dateISO);
+    if (paid.gt(0)) await lockSequence(tx, "SALES_PAYMENT", dateISO); // before the journal entry (lock order)
     // Dr AR (grand total) + Sales Discount (invoice discount) [+ Rounding if negative]
     // Cr Sales (subtotal) + VAT Output + Delivery income [+ Rounding if positive]; Dr COGS / Cr Inventory
     const lines: JournalLineInput[] = [];
