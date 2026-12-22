@@ -2,7 +2,7 @@
 
 > **Status:** PLAN — written 21-12-2026. Owner decisions OD-7 – OD-10 **OWNER APPROVED** as recommended (21-12-2026, §10). Branch `phase-5` at `907029f` when written (CI on `907029f`: both jobs succeeded); committed as a plan document only (`b87e14b`).
 >
-> **Plan approved and Step 6d authorized by the owner on 21-12-2026 ("Approve and implement"). Step 6d is IMPLEMENTED and APPROVED by the owner (21-12-2026, "Approve 6d and migration").** Implementation record: §13. The owner also approved the additive migration `20261221000100_phase5_salary_payment_sheet_lock` (§13.1), implemented 21-12-2026 in `5c965f8` and awaiting owner review (S15). No schema, seed, permission or configuration change. Step 6e not started.
+> **Plan approved and Step 6d authorized by the owner on 21-12-2026 ("Approve and implement"). Step 6d is IMPLEMENTED and APPROVED by the owner (21-12-2026, "Approve 6d and migration").** Implementation record: §13. The owner also approved the additive migration `20261221000100_phase5_salary_payment_sheet_lock` (§13.1), implemented 21-12-2026 in `5c965f8` and approved by the owner on 22-12-2026 ("Approve migration fix"). No schema, seed, permission or configuration change. Step 6e not started.
 >
 > **Steps 6a, 6b and 6c are complete, approved and unchanged** (6c approved 21-12-2026). This plan builds on their database objects and services as they are and modifies none of them, except the small additive changes named in §5.4 (approval routing and the record-level decision check that the parent plan §4.5.1 assigns to 6d).
 >
@@ -178,7 +178,7 @@ Implemented as planned; no migration and no change to any 6a / 6b / 6c database 
 2. **6a test updated (assertion, not weakened).** `phase5-salary-foundation.test.ts` expected the database's message when the payee's login decides a payment reversal request through `decideApprovalIn`. The 6d record-level check now refuses first with "This payment is your own salary, so another user must decide its reversal (Q3)". The test now asserts that app refusal. It also writes the same decision by direct SQL and asserts the database's refusal, so both layers are covered.
 3. Payment amounts in error messages: only the unpaid amount of the line the actor is paying (`salary:POST` holders). Reasons, payloads and notifications carry the payment number and month only.
 
-### 13.1 Database race fix (owner approved 21-12-2026)
+### 13.1 Database race fix (owner approved 21-12-2026; implementation approved 22-12-2026)
 
 - **Migration** `20261221000100_phase5_salary_payment_sheet_lock` — forward-only and additive. It does not replace `dms_guard_salary_payment` (unlike the proposal's wording); a new function `dms_lock_salary_payment_sheet()` and BEFORE INSERT trigger `salary_payments_a_sheet_lock` take the sheet row `FOR SHARE` and refuse a sheet that is not POSTED. The trigger name sorts before `salary_payments_guard`, so it fires first and the database locks the sheet before the line, the order the services use. The effect is what was proposed; the form follows the 6c precedent of not replacing earlier objects.
 - **Behaviour.** A sheet reversal holds the sheet row `FOR UPDATE`; a payment insert now waits for it and, once it commits, reads REVERSED and is refused (`DMS_SALARY_INVALID`). A payment holds the row `FOR SHARE`; a sheet reversal waits for it and then finds the payment (P3, `DMS_SALARY_SHEET_PAID`). Two payments on one sheet do not wait for each other at the sheet.
