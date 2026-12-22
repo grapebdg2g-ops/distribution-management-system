@@ -21,7 +21,7 @@ test.describe.serial("Phase 4 accounting", () => {
     await signIn(page, ADMIN);
     const nav = page.getByRole("navigation", { name: "Main navigation" });
     await expect(nav.getByRole("link", { name: "Accounting", exact: true })).toBeVisible();
-    await expect(page.getByText("Phase 4 · modules appear as they are delivered")).toBeVisible();
+    await expect(page.getByText("Phase 5 · modules appear as they are delivered")).toBeVisible();
     await signIn(page, RINA);
     await expect(page.getByRole("navigation", { name: "Main navigation" }).getByRole("link", { name: "Accounting", exact: true })).toHaveCount(0);
   });

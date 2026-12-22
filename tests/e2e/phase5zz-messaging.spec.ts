@@ -157,9 +157,10 @@ test.describe.serial("Phase 5 Step 7: messaging", () => {
     await expect(page.getByText("Received Tk from {{customer_name}}")).toBeVisible();
   });
 
-  test("M7: Data Entry and the SR cannot open any messaging page; the menu stays hidden", async ({ page }) => {
+  test("M7: Data Entry and the SR cannot open any messaging page; the menu shows only to those who may", async ({ page }) => {
     for (const who of [RINA, NASIR]) {
       await signIn(page, who);
+      await expect(page.getByRole("link", { name: "SMS & Email" })).toHaveCount(0);
       for (const path of ["/messaging", "/messaging/reminders", "/messaging/templates", batchUrl]) {
         await page.goto(path);
         await expect(page.getByText(/do not have (access|permission)|Access denied/i).first(), `${who.username} ${path}`).toBeVisible();
@@ -167,6 +168,6 @@ test.describe.serial("Phase 5 Step 7: messaging", () => {
       expect((await page.request.get("/api/v1/messaging/messages")).status()).toBe(403);
     }
     await signIn(page, ADMIN);
-    await expect(page.getByRole("link", { name: "SMS & Email" })).toHaveCount(0);
+    await expect(page.getByRole("link", { name: "SMS & Email" })).toHaveCount(1); // Step 9: DELIVERED_PHASE = 5
   });
 });

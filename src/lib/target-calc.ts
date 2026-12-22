@@ -111,3 +111,9 @@ export function monthLabel(month: string): string {
   const [y, m] = month.split("-").map(Number);
   return `${MONTHS[m - 1]} ${y}`;
 }
+
+/** One month's progress of the SR / DSRs that have a target (dashboard). */
+export type TargetProgress = {
+  month: string; withTarget: number; withoutTarget: number;
+  sales: { achieved: string; target: string; percent: string | null }; collections: { achieved: string; target: string; percent: string | null };
+};

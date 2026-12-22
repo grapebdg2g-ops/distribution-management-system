@@ -1,7 +1,7 @@
 import type { Module } from "./permissions";
 
 /** Phase currently delivered. Sidebar shows only modules whose phase <= this (no dead links). */
-export const DELIVERED_PHASE = 4;
+export const DELIVERED_PHASE = 5;
 
 export interface NavItem {
   label: string;
@@ -105,7 +105,7 @@ export const NAV: NavItem[] = [
     ],
   },
   {
-    // OD-14 (Step 6e): Salary sits under Staff and shows only to salary:VIEW holders; hidden with the section while DELIVERED_PHASE = 4.
+    // OD-14 (Step 6e): Salary sits under Staff and shows only to salary:VIEW holders.
     label: "Staff", href: "/staff", icon: "Users", module: "staff", phase: 5,
     children: [
       { label: "Employees", href: "/staff", module: "staff" },

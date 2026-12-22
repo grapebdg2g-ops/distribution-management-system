@@ -8,9 +8,9 @@ import type { RepScope } from "./scope";
 import { postedAllocations, postedInvoices, postedReturns } from "./posted-activity";
 import { MAX_RANGE_MONTHS, targetCreateSchema, targetDetailSchema, targetQuerySchema, targetUpdateSchema } from "@/lib/validation/targets";
 import {
-  achievementByMonth, achievementLines, achievementPercent, achievementVariance, monthLabel, monthStartEnd, monthsBetween, type AchievementLine,
+  achievementByMonth, achievementLines, achievementPercent, achievementVariance, monthLabel, monthStartEnd, monthsBetween, type AchievementLine, type TargetProgress,
 } from "@/lib/target-calc";
-import { D, dec, moneyStr } from "@/lib/money";
+import { D, dec, moneyStr, sum } from "@/lib/money";
 import { dbDateToISO, isoToDbDate, todayISO } from "@/lib/dates";
 import type { Prisma } from "@/generated/prisma/client";
 
@@ -82,8 +82,8 @@ export type TargetRow = {
 export type TargetTotals = { salesTarget: string; salesAchieved: string; collectionTarget: string; collectionAchieved: string };
 
 /**
- * Target achievement per SR/DSR and month — the one report function behind the page, the API and the CSV (and later the
- * Reports menu and dashboard widget, Steps 8 and 9). Active reps appear in every month; an inactive rep only in months
+ * Target achievement per SR/DSR and month — the one report function behind the page, the API and the CSV (also behind the
+ * Reports menu and the dashboard, Steps 8 and 9). Active reps appear in every month; an inactive rep only in months
  * where it has a target or posted activity (T8: history stays visible).
  */
 export async function targetAchievementReport(raw: unknown, scope: RepScope): Promise<{ from: string; to: string; months: string[]; rows: TargetRow[]; totals: TargetTotals }> {
@@ -141,6 +141,24 @@ export async function targetAchievementReport(raw: unknown, scope: RepScope): Pr
   }
   rows.sort((x, y) => (x.month === y.month ? 0 : x.month < y.month ? 1 : -1));
   return { from, to, months, rows, totals: { salesTarget: moneyStr(tot.st), salesAchieved: moneyStr(tot.sa), collectionTarget: moneyStr(tot.ct), collectionAchieved: moneyStr(tot.ca) } };
+}
+
+/**
+ * One month's target progress for the dashboard, from the report above (B8). Target and achievement cover the same
+ * people: an SR / DSR without a target is counted in `withoutTarget`, and its achievement is left out of the percentage.
+ */
+export async function targetProgress(month: string, scope: RepScope): Promise<TargetProgress> {
+  const { rows } = await targetAchievementReport({ month }, scope);
+  const set = rows.filter((r) => r.targetId);
+  const line = (achieved: (r: TargetRow) => string, target: (r: TargetRow) => string | null) => {
+    const a = moneyStr(sum(set.map(achieved)));
+    const t = moneyStr(sum(set.map((r) => target(r) ?? "0")));
+    return { achieved: a, target: t, percent: achievementPercent(a, t) };
+  };
+  return {
+    month, withTarget: set.length, withoutTarget: rows.length - set.length,
+    sales: line((r) => r.salesAchieved, (r) => r.salesTarget), collections: line((r) => r.collectionAchieved, (r) => r.collectionTarget),
+  };
 }
 
 /** One target (scoped: another rep's target is "not found"). */

@@ -99,15 +99,16 @@ test.describe.serial("Phase 5 Step 8: reports", () => {
     expect(pdf.suggestedFilename()).toMatch(/^payslip-.*\.pdf$/);
   });
 
-  test("R3: Data Entry and the SR are refused; the menu item stays hidden", async ({ page }) => {
+  test("R3: Data Entry and the SR are refused and see no menu item; the Admin does", async ({ page }) => {
     for (const who of [RINA, NASIR]) {
       await signIn(page, who);
+      await expect(page.getByRole("navigation", { name: "Main navigation" }).getByRole("link", { name: "Reports", exact: true })).toHaveCount(0);
       for (const p of ["/reports", "/reports/sales-by-product", "/reports/sales-by-product/print"]) {
         await page.goto(p);
         await expect(page.getByRole("heading", { name: "Access denied" }), `${who.username} ${p}`).toBeVisible();
       }
     }
     await signIn(page, ADMIN);
-    await expect(page.getByRole("navigation", { name: "Main navigation" }).getByRole("link", { name: "Reports", exact: true })).toHaveCount(0);
+    await expect(page.getByRole("navigation", { name: "Main navigation" }).getByRole("link", { name: "Reports", exact: true })).toHaveCount(1); // Step 9: DELIVERED_PHASE = 5
   });
 });
