@@ -566,7 +566,8 @@ Branch `phase-5` from `main` @ `712fded`; one draft PR; owner review after every
 | 8b | `308a831` | **Approved 22-12-2026.** 17 reports: collections, receivables, gross profit, stock, purchases, supplier dues (docs/PHASE5_STEP8_PLAN.md §12). Phase 3 defect fixed: ageing on a past date no longer counts later payments, returns and reversals. No migration. vitest **829 / 829** (75 files), E2E **77 / 77**, `db:verify` 49 / 49 |
 | 8c | `8ba2eb7` | **Approved 22-12-2026.** 8 reports: SR/DSR balances, statement, deposits, write-offs, offsets, commission, targets, delivery log. Excel and PDF for registers, statements and salary reports; payslip PDF (docs/PHASE5_STEP8_PLAN.md §13). No migration. vitest **843 / 843** (77 files), E2E **78 / 78**, `db:verify` 49 / 49 |
 | 8d | `db64e44`, `b1c6882` | **Approved 22-12-2026.** Reports reconciled with the ledger and timed on two years of synthetic trading (`npm run test:scale`); endpoint walks for no session, no permission, SR self-service and inside Excel / PDF files; security scan (docs/PHASE5_STEP8_PLAN.md §14). Defect since Phase 2/3 fixed: postings at the same moment could end in a deadlock error; lock order corrected and the promised retry built. No migration; missing indexes put to the owner as OD-31. vitest **848 / 848** (79 files), scale **53 / 53**, E2E **78 / 78**, `db:verify` 49 / 49 |
-| OD-31 | `a023c38` | **Implemented 22-12-2026; awaiting owner review.** Migration `20261222000300_phase5_document_indexes`: six indexes, nothing else (docs/PHASE5_STEP8_PLAN.md §15). vitest **848 / 848**, E2E **78 / 78**, `db:verify` 49 / 49, 39 migrations in order |
+| OD-31 | `a023c38` | **Approved 22-12-2026.** Migration `20261222000300_phase5_document_indexes`: six indexes, nothing else (docs/PHASE5_STEP8_PLAN.md §15). vitest **848 / 848**, E2E **78 / 78**, `db:verify` 49 / 49, 39 migrations in order |
+| 9 | — | **Planned 22-12-2026; no code.** docs/PHASE5_STEP9_PLAN.md; OD-32 – OD-34 open |
 
 
 ### Release / deployment restriction (OD-5) — lifted 22-12-2026 on the approval of Step 6f (OD-14)
@@ -685,6 +686,7 @@ Release checklist item (any future deployment): confirm Steps 6e and 6f are comp
 | 22-12-2026 | Owner approved Step 8b and authorized 8c ("Approve 8b, start 8c"). Step 8c implemented the same day (row *8c*); stopped for owner review. 8d not started |
 | 22-12-2026 | Owner approved Step 8c and authorized 8d ("Approve 8c, start 8d"). Step 8d implemented the same day (row *8d*); OD-31 (indexes) open; stopped for owner review. Step 9 not started |
 | 22-12-2026 | Owner approved Step 8d and OD-31 (a) ("Approve 8d and OD-31"): one forward-only migration that only adds six indexes. Implemented the same day (row *OD-31*); stopped for owner review. Step 9 not authorized |
+| 22-12-2026 | Owner approved OD-31 and asked for the Step 9 plan ("Approve, plan Step 9"). Step 8 is complete. Plan written (docs/PHASE5_STEP9_PLAN.md) with OD-32 – OD-34 for the owner; no code until they are accepted |
 
 ## Known environment notes
 - `prisma migrate dev` names a new migration from the clock. Until 18-12-2026 that sorts before the existing Phase 2 migrations; rename the folder as the *Migration naming rule* says (CI refuses it otherwise).

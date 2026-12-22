@@ -1,6 +1,6 @@
 # Phase 5 Step 8 — Reports menu, XLSX, server-side PDF (M5): library audit and plan
 
-> **Status:** APPROVED 22-12-2026 — the owner accepted OD-25 – OD-30 as recommended and authorized 8a ("Accept OD, start 8a"). **8a (`0977f87`, §11) approved 22-12-2026** ("Approve 8a, start 8b"); **8b (`308a831`, §12) approved 22-12-2026** ("Approve 8b, start 8c"); **8c (`8ba2eb7`, §13) approved 22-12-2026** ("Approve 8c, start 8d"); **8d (`db64e44`, `b1c6882`, §14) approved 22-12-2026 with OD-31 (a)** ("Approve 8d and OD-31"); **OD-31 implemented 22-12-2026 (`a023c38`, §15), awaiting owner review**. Plan written at `4e48aff`.
+> **Status:** APPROVED 22-12-2026 — the owner accepted OD-25 – OD-30 as recommended and authorized 8a ("Accept OD, start 8a"). **8a (`0977f87`, §11) approved 22-12-2026** ("Approve 8a, start 8b"); **8b (`308a831`, §12) approved 22-12-2026** ("Approve 8b, start 8c"); **8c (`8ba2eb7`, §13) approved 22-12-2026** ("Approve 8c, start 8d"); **8d (`db64e44`, `b1c6882`, §14) approved 22-12-2026 with OD-31 (a)** ("Approve 8d and OD-31"); **OD-31 (`a023c38`, §15) approved 22-12-2026** ("Approve, plan Step 9"). Step 8 is complete. Plan written at `4e48aff`.
 >
 > **Parent plan:** `docs/PHASE5_PLAN.md` §4 M5, P5-Q11, P5-Q13, §15 row 8. Tags: **[P5-Q·]** = owner approved; **[RECOMMENDED]** = a technical way of carrying out an approved item; **[OWNER DECISION OD-·]** = §9.
 
