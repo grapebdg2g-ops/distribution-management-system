@@ -5,7 +5,7 @@ import type { ListQuery } from "../../http/handler";
 import type { AuthContext } from "../../auth/session";
 import { SALARY_AUDIT_ENTITIES, SALARY_RESTRICTED, salaryEntryIds, seesSalary } from "../salary/masking";
 
-function range(from?: string, to?: string) {
+export function range(from?: string, to?: string) {
   const r: { gte?: Date; lt?: Date } = {};
   if (from && isValidISODate(from)) r.gte = isoToDbDate(from);
   if (to && isValidISODate(to)) {

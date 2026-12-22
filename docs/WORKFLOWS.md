@@ -427,3 +427,30 @@ Per line (**Pay**) or for the whole sheet (**Pay sheet**): never above the line'
 - **Audit-log viewer:** salary records read `Salary — restricted`; entries are never hidden.
 - **Accepted residual risk (Q4):** a date with one salary payment shows that amount, without identity.
 - The endpoint-walk test (Step 6f) calls every read endpoint as Manager and Sales Manager to keep this true.
+
+## 11. SMS and e-mail (Phase 5 Step 7, as built)
+Plan: docs/PHASE5_STEP7_PLAN.md (P5-Q15 – Q17, OD-18 – OD-24). Database objects: docs/DATABASE.md §12. Running the worker: README, "Messaging worker".
+
+### 11.1 From event to message
+1. An event queues a message in the delivery log (`sms_logs`), with the text already filled in from the template. A failure to queue never stops the business document.
+2. The worker (`npm run worker`) picks up queued messages every 5 seconds and sends them. A failed send is tried again after 1, 2, 4 and 8 minutes; after five attempts the message is **Failed**. A message queued again by hand waits 16 minutes between attempts.
+3. **SMS are log-only:** no provider is approved, so an SMS ends as "Logged only — no SMS provider" and is never sent. **E-mail** is queued only when a mail server is configured on the server.
+
+| Event | To | When | Switch (Settings → Notifications, off by default) |
+|---|---|---|---|
+| Payment received | Customer | An office collection or a field collection is posted; not a payment at sale, never the Walk-in Customer | Payment confirmation SMS / e-mail |
+| Low stock | Active users who can view stock | A sale or approved adjustment takes a product to or below its minimum | Low-stock SMS / e-mail, together with "Notify on low stock" |
+| Due reminder | Chosen customers | A user queues a batch (11.2) | — |
+
+A customer can be **opted out** of SMS, e-mail or both on the customer form (`customers:EDIT`).
+
+### 11.2 Due reminders
+`/messaging/reminders` (`messaging:CREATE` and `customers:VIEW`; not for SR self-service):
+1. Choose area, SR / DSR, days overdue, minimum due and the channels.
+2. **Preview** lists each customer as will be queued, or skipped with the reason: opted out, no address, reminded recently, e-mail not configured, template off.
+3. **Queue** creates one batch (`MSG-000001`) of at most 500 customers. Balances and reasons are checked again at that moment. The batch page shows each message's state and who was skipped.
+
+### 11.3 Delivery log, retry and templates
+- **Delivery log** (`/messaging`, `messaging:VIEW`): recipients are always masked; the text is on the message's own page. The CSV has no text and is audited.
+- **Queue again** (`messaging:CREATE`): only for a failed message; five more attempts. Refused if the customer has opted out since, or if it is an e-mail and no mail server is configured.
+- **Templates** (`/messaging/templates`, change with `messaging:EDIT`): one per event and channel; only the listed placeholders; changes are audited with the text before and after. A changed template affects messages queued afterwards.

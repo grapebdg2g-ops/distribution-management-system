@@ -121,10 +121,11 @@ This rebuilds every control figure from the immutable journal and stock ledgers:
 ```bash
 npm run worker
 ```
-Run it as a second, always-on process next to `npm start` (for example a second systemd service or PM2 app), with the **same** `.env`: it uses `DATABASE_URL` and `DMS_DB_WRITE_KEY`, because the database accepts message updates and audit rows only from the application. Postings queue their messages in the same transaction; the worker sends them afterwards, retries after 1, 2, 4, 8 and 16 minutes and marks a message failed after five attempts. If the worker is stopped, messages wait; no posting fails. Stop it with SIGTERM: it finishes the current round first. A worker stopped in the middle of a send can, after a restart, send that one message a second time.
+Run it as a second, always-on process next to `npm start` (for example a second systemd service or PM2 app), with the **same** `.env`: it uses `DATABASE_URL` and `DMS_DB_WRITE_KEY`, because the database accepts message updates and audit rows only from the application. Postings queue their messages in the same transaction; the worker sends them afterwards, retries after 1, 2, 4 and 8 minutes and marks a message failed after five attempts (a message queued again by hand is retried every 16 minutes). If the worker is stopped, messages wait; no posting fails. Stop it with SIGTERM: it finishes the current round first. A worker stopped in the middle of a send can, after a restart, send that one message a second time.
 
 - **SMS** is log-only (`SMS_DRIVER="log"`): no SMS provider is approved, so SMS are written to the delivery log and the worker's output (mobile masked, no text) and are never sent. Any other `SMS_DRIVER` stops the worker.
 - **E-mail** goes through SMTP when `SMTP_HOST`, `SMTP_FROM` (and, if the server needs them, `SMTP_USER` / `SMTP_PASSWORD`) are set. Without `SMTP_HOST`, e-mail is "not configured" and none is queued. The worker never prints or stores these values; a failed send keeps only a short reason.
+- **State of each message:** the delivery log at `/messaging`; a failed message can be queued again there. Settings → Notifications shows whether e-mail is configured. The web server and the worker both read these variables, so restart both after a change.
 
 ## Useful scripts
 

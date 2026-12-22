@@ -8,6 +8,7 @@ import { Badge } from "@/components/ui/badge";
 import { Alert } from "@/components/ui/alert";
 import { formatDateTime } from "@/lib/dates";
 import { EVENT_PLACEHOLDERS, type MessageEventName } from "@/lib/messaging";
+import { MessagingTabs } from "../tabs";
 import { TemplateDialog } from "./template-dialog";
 
 export const metadata = { title: "Message templates" };
@@ -22,6 +23,7 @@ export default async function TemplatesPage() {
   return (
     <>
       <PageHeader title="Message templates" description="The text of each SMS and e-mail. Placeholders in {{double braces}} are filled when a message is queued; only the placeholders listed for an event can be used." />
+      <MessagingTabs active="templates" canRemind={can(auth, "messaging", "CREATE") && can(auth, "customers", "VIEW")} />
       <Alert tone="info" className="mb-4">SMS are log-only: no SMS provider is approved, so SMS are recorded in the delivery log and never sent. E-mail is {status.email === "configured" ? "configured" : status.email === "invalid" ? "misconfigured on the server" : "not configured on the server, so no e-mail is queued"}.</Alert>
       <div className="grid gap-4 lg:grid-cols-2">
         {rows.map((t) => (

@@ -1,6 +1,6 @@
 # Phase 5 Step 7 — Messaging (M6): templates, opt-out, dedup, outbox, SMTP, SMS log-only driver, worker, three events: plan
 
-> **Status:** APPROVED 22-12-2026 — the owner accepted OD-18 – OD-24 as recommended and authorized implementation ("Accept and implement"). **7a implemented 22-12-2026 (`23fcc86`) and approved 22-12-2026 (§13)**; **7b implemented 22-12-2026 (§14), awaiting owner review**; 7c not started. Plan written at `e2c39ef`.
+> **Status:** APPROVED 22-12-2026 — the owner accepted OD-18 – OD-24 as recommended and authorized implementation ("Accept and implement"). **7a implemented 22-12-2026 (`23fcc86`) and approved 22-12-2026 (§13)**; **7b implemented 22-12-2026 (`e53d351`, §14) and approved 22-12-2026**; **7c implemented 22-12-2026 (§15), awaiting owner review**. Plan written at `e2c39ef`.
 >
 > **Parent plan:** `docs/PHASE5_PLAN.md` §4 M6, P5-Q15 – Q17, §15 row 7. Tags: **[P5-Q·]** = owner approved; **[RECOMMENDED]** = a technical way of carrying out an approved item, adding no business rule; **[OWNER DECISION OD-·]** = §10, needs the owner's answer.
 >
@@ -341,3 +341,41 @@ Started on the owner's approval of 7a ("Approve 7a", 22-12-2026). No migration: 
 - vitest **791 / 791** (71 files); E2E **66 / 66**.
 - `db:verify` **49 / 49** on the test and E2E databases; `db:check-migrations` 38 in order, existing unchanged; no new migration.
 - Templates page, edit dialog (preview, SMS parts) and the customer form's opt-out switches checked in the built app on the E2E database.
+
+---
+
+## 15. Implementation record — 7c (22-12-2026)
+
+Started on the owner's approval of 7b ("Approve 7b, start 7c", 22-12-2026). No migration and no new dependency.
+
+**Delivered (§8 row 7c):**
+- **Delivery log** (`/messaging`, `/messaging/messages/{id}`; `src/server/modules/messaging/log.ts`; `messaging:VIEW`):
+  - date, event, channel, masked recipient, status, attempts, last error; the text is on the detail page;
+  - filters: event, channel, status, date range, reminder batch; "Sent" and "Logged only — no SMS provider" (OD-20) are separate filters;
+  - the full recipient and the provider's reference never leave the server, in the pages, the API or the CSV;
+  - CSV of the filtered log: masked, without message text, at most 10,000 rows, audited `EXPORT` with the filters and row count.
+- **Retry** (OD-21; `POST /api/v1/messaging/messages/{id}/retry`; `messaging:CREATE`): a `FAILED` message goes back to `QUEUED` on the same row, attempts kept, five more allowed; audited `RETRY` without recipient or text. Two users pressing it together queue it once.
+- **Reminders screen** (`/messaging/reminders`, `/messaging/reminders/{id}`; `messaging:CREATE` and `customers:VIEW`): filters → preview with reasons → confirm → batch page with each message's state and the skipped customers. A changed filter drops the preview. A selection above 500 customers cannot be queued.
+- **Settings → Notifications:** a *Channels* section: e-mail configured / not configured / misconfigured, SMS log-only. No server value is shown.
+- **Tabs** between the three pages; the menu item stays hidden until Step 9.
+
+**Defect of 7b found by the E2E test and fixed:** an empty "minimum due" was refused, and an empty "overdue days" sent to the API counted as 0 instead of the setting. Both now mean "not given", with a test.
+
+**Interpretations made while building (reported for review):**
+1. A retry is **refused when the customer has opted out** of that channel since the message was queued.
+2. A retry of an **e-mail is refused while e-mail is not configured**, because it could only fail again (same reasoning as OD-19).
+3. The batch list and batch page need `customers:VIEW` as well as `messaging:CREATE`, like the preview, because they name customers.
+4. The CSV leaves out the message text (it holds names and balances); the detail page shows it.
+
+**Tests (no SMS or e-mail leaves the machine):**
+- `tests/integration/phase5-messaging-log.test.ts` (8): masking in lists, detail, API and CSV; filters; CSV audit; retry permissions, refusals, parallel retry, audit and delivery afterwards; batch detail.
+- `tests/integration/phase5-messaging-events.test.ts`: empty and invalid reminder filters added.
+- `tests/e2e/phase5zz-messaging.spec.ts` (7, §9): opt-out on the form; settings; a collection queues SMS and e-mail and the worker logs / sends them; a Sales Manager previews and queues, the opted-out customer is skipped; repeat window; template preview and refusal; Data Entry and SR refused on every page.
+- The E2E server has a dummy SMTP host that can never resolve (`smtp.e2e.invalid`), so e-mail is queued; `tests/e2e/run-worker.ts` runs the worker rounds with nodemailer's in-memory transport and refuses a database whose name does not contain `e2e`.
+- The endpoint walk (`phase5-salary-endpoint-walk.test.ts`) finds routes by itself, so it now covers the messaging reads too.
+
+**Results (22-12-2026):**
+- `tsc --noEmit` and `eslint .` clean; `next build` OK; `npm audit` 0 vulnerabilities.
+- vitest **799 / 799** (72 files); E2E **73 / 73**.
+- `db:verify` **49 / 49** on the E2E database; `db:check-migrations` 38 in order, existing unchanged.
+- The upgrade check of 7a still stands: 7b and 7c add no migration.

@@ -1,7 +1,7 @@
 import "server-only";
 import { z } from "zod";
 import { prisma, withTx, type Db } from "../../db";
-import { AppError, forbidden } from "../../errors";
+import { AppError, forbidden, notFound } from "../../errors";
 import { audit } from "../../audit";
 import { can, type AuthContext } from "../../auth/session";
 import { SELF_SERVICE_DENIED } from "../sr/scope";
@@ -10,7 +10,7 @@ import { customerBalances } from "../customers/service";
 import { saleDues } from "../sales/dues";
 import { D, dec, formatBDT, moneyStr } from "@/lib/money";
 import { dbDateToISO, formatDate, todayISO } from "@/lib/dates";
-import { normaliseBdMobile, validEmail, type ChannelName } from "@/lib/messaging";
+import { maskRecipient, normaliseBdMobile, statusLabel, validEmail, type ChannelName } from "@/lib/messaging";
 import { emailConfigured } from "./config";
 import { parseInput } from "../../validate";
 import { enqueueMessages, type MessageDraft } from "./outbox";
@@ -28,12 +28,16 @@ import { enqueueMessages, type MessageDraft } from "./outbox";
 export const MAX_BATCH = 500;
 type Meta = { ip?: string | null; requestId?: string | null };
 
+/** An empty form field means "not given", never 0. */
+const blank = (v: unknown) => (v === null || (typeof v === "string" && !v.trim()) ? undefined : v);
+const DAYS = "Enter whole days, 0 to 3650";
+
 export const reminderFilters = z.object({
   channels: z.array(z.enum(["SMS", "EMAIL"])).min(1, "Choose SMS, e-mail or both").max(2).transform((c) => [...new Set(c)].sort() as ChannelName[]),
   areaId: z.string().trim().max(40).optional().nullable().transform((v) => v || null),
   repId: z.string().trim().max(40).optional().nullable().transform((v) => v || null),
-  overdueDays: z.coerce.number().int().min(0).max(3650).optional(),
-  minDue: z.string().trim().regex(/^\d+(\.\d{1,2})?$/, "Enter an amount").optional().nullable().transform((v) => v || null),
+  overdueDays: z.preprocess(blank, z.coerce.number({ error: DAYS }).int(DAYS).min(0, DAYS).max(3650, DAYS).optional()), // blank = the setting
+  minDue: z.preprocess(blank, z.string().trim().regex(/^\d+(\.\d{1,2})?$/, "Enter an amount").optional()).transform((v) => v ?? null),
 });
 export type ReminderFilters = z.infer<typeof reminderFilters>;
 
@@ -169,11 +173,41 @@ export async function queueReminders(actor: AuthContext, raw: unknown, meta: Met
 }
 
 export async function listBatches(actor: AuthContext, q: { page: number; pageSize: number }) {
-  if (actor.selfServiceRepId) throw new AppError("FORBIDDEN", SELF_SERVICE_DENIED);
+  assertAllowed(actor);
   const [rows, total] = await Promise.all([
-    prisma.messageBatch.findMany({ orderBy: { createdAt: "desc" }, skip: (q.page - 1) * q.pageSize, take: q.pageSize, include: { createdBy: { select: { fullName: true } } } }),
+    prisma.messageBatch.findMany({
+      orderBy: [{ createdAt: "desc" }, { id: "desc" }], skip: (q.page - 1) * q.pageSize, take: q.pageSize,
+      select: { id: true, batchNo: true, channels: true, queuedCount: true, skippedCount: true, createdAt: true, createdBy: { select: { fullName: true } } },
+    }),
     prisma.messageBatch.count(),
   ]);
   return { rows, total };
 }
 
+/** One batch: its filters, the state of its messages now, and the customers it skipped with the reason. */
+export async function getBatch(actor: AuthContext, id: string) {
+  assertAllowed(actor);
+  const b = await prisma.messageBatch.findUnique({ where: { id }, include: { createdBy: { select: { fullName: true } } } });
+  if (!b) throw notFound("Reminder batch");
+  const f = b.filters as { areaId?: string | null; repId?: string | null; overdueDays?: number; minDue?: string | null };
+  const skipped = b.skipped as { customerId: string; channel: ChannelName; reason: string }[];
+  const [area, rep, customers, messages] = await Promise.all([
+    f.areaId ? prisma.area.findUnique({ where: { id: f.areaId }, select: { name: true } }) : null,
+    f.repId ? prisma.salesRepresentative.findUnique({ where: { id: f.repId }, select: { code: true, employee: { select: { name: true } } } }) : null,
+    prisma.customer.findMany({ where: { id: { in: skipped.map((s) => s.customerId) } }, select: { id: true, code: true, name: true } }),
+    prisma.messageLog.findMany({
+      where: { batchId: id }, orderBy: [{ customer: { code: "asc" } }, { channel: "asc" }],
+      select: { id: true, channel: true, recipient: true, status: true, providerRef: true, customer: { select: { id: true, code: true, name: true } } },
+    }),
+  ]);
+  const byId = new Map(customers.map((c) => [c.id, c]));
+  return {
+    id: b.id, batchNo: b.batchNo, channels: b.channels, queuedCount: b.queuedCount, skippedCount: b.skippedCount, createdAt: b.createdAt, createdBy: b.createdBy.fullName,
+    filters: { area: area?.name ?? null, rep: rep ? `${rep.employee.name} (${rep.code})` : null, overdueDays: f.overdueDays ?? 0, minDue: f.minDue ?? null },
+    messages: messages.map((m) => ({
+      id: m.id, customer: m.customer, channel: m.channel as ChannelName, recipient: maskRecipient(m.channel, m.recipient),
+      status: m.status, statusLabel: statusLabel(m.channel, m.status, m.providerRef),
+    })),
+    skipped: skipped.map((s) => ({ customer: byId.get(s.customerId) ?? null, channel: s.channel, reason: s.reason })),
+  };
+}

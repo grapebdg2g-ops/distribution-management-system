@@ -215,6 +215,11 @@ describe("due reminders", () => {
     expect(mine.find((l) => l.customerId === late.id)).toMatchObject({ due: "300.00", oldestDueDate: D30, overdueDays: 30 });
     expect((await previewReminders(admin, { channels: ["SMS"], overdueDays: 1 })).lines.some((l) => l.customerId === fresh.id)).toBe(true);
     expect((await previewReminders(admin, { channels: ["SMS"], minDue: "250" })).lines.map((l) => l.customerId)).not.toContain(noMail.id);
+    // Empty form fields mean "not given": the overdue setting (not 0 days) and no minimum.
+    const blankForm = await previewReminders(admin, { channels: ["SMS"], areaId: "", repId: "", overdueDays: "", minDue: "" });
+    expect(blankForm.filters).toMatchObject({ overdueDays: 7, minDue: null, areaId: null, repId: null });
+    expect(await fail(previewReminders(admin, { channels: ["SMS"], overdueDays: "abc" }))).toMatch(/whole days/);
+    expect(await fail(previewReminders(admin, { channels: ["SMS"], minDue: "-5" }))).toMatch(/Enter an amount/);
     delete process.env.SMTP_HOST;
     const off = await previewReminders(admin, { channels: ["EMAIL"] });
     expect(off.lines.find((l) => l.customerId === late.id)).toMatchObject({ status: "skip", reason: "e-mail not configured" });
