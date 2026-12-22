@@ -454,3 +454,12 @@ A customer can be **opted out** of SMS, e-mail or both on the customer form (`cu
 - **Delivery log** (`/messaging`, `messaging:VIEW`): recipients are always masked; the text is on the message's own page. The CSV has no text and is audited.
 - **Queue again** (`messaging:CREATE`): only for a failed message; five more attempts. Refused if the customer has opted out since, or if it is an e-mail and no mail server is configured.
 - **Templates** (`/messaging/templates`, change with `messaging:EDIT`): one per event and channel; only the listed placeholders; changes are audited with the text before and after. A changed template affects messages queued afterwards.
+
+## 12. Reports (Phase 5 Step 8, being built)
+Plan: docs/PHASE5_STEP8_PLAN.md (P5-Q11, Q13, OD-25 – OD-30). Built so far (8a): the catalogue and the sales reports.
+
+- **`/reports`** lists only what the user may open: `reports:VIEW` and the view permission of the report's module (sales reports: `sales:VIEW`). Not for SR self-service accounts.
+- **Excel, PDF, CSV** need `reports:EXPORT`; **Print** needs `reports:PRINT`. All show the screen's figures, with company, filters, user and time.
+- **Limits:** 24 months; 10,000 rows for Excel and CSV; 2,000 for PDF and print. Above a limit the file is refused, never cut.
+- **Every export file is in the audit log** (`EXPORT`): report, format, filters and row count, never the data. This covers the CSV exports of the other menus too.
+- **Sales reports:** net sales = after item and invoice discounts, without VAT, delivery charge and round-off. A return counts on its own date. Reversed invoices are left out. Area, category and brand are today's.

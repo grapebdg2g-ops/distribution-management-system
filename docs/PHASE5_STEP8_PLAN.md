@@ -1,6 +1,6 @@
 # Phase 5 Step 8 — Reports menu, XLSX, server-side PDF (M5): library audit and plan
 
-> **Status:** PLAN ONLY, written 22-12-2026 at `4e48aff` on the owner's instruction "Approve 7c, plan Step 8". **No code, no dependency and no migration has been added.** Implementation waits for the owner's answers in §9.
+> **Status:** APPROVED 22-12-2026 — the owner accepted OD-25 – OD-30 as recommended and authorized 8a ("Accept OD, start 8a"). **8a implemented 22-12-2026 (§11), awaiting owner review**; 8b – 8d not started. Plan written at `4e48aff`.
 >
 > **Parent plan:** `docs/PHASE5_PLAN.md` §4 M5, P5-Q11, P5-Q13, §15 row 8. Tags: **[P5-Q·]** = owner approved; **[RECOMMENDED]** = a technical way of carrying out an approved item; **[OWNER DECISION OD-·]** = §9.
 
@@ -163,7 +163,7 @@ Every report needs `reports:VIEW` **and** the view permission in the last column
 
 ---
 
-## 9. Owner decisions
+## 9. Owner decisions — ALL DECIDED as recommended (22-12-2026)
 
 | # | Question | Options | Recommended |
 |---|---|---|---|
@@ -178,6 +178,42 @@ Every report needs `reports:VIEW` **and** the view permission in the last column
 
 ## 10. Declarations
 
-- No code, dependency, font or migration was added; the audit ran only in a scratch folder.
+- At planning time no code, dependency, font or migration was added; the audit ran only in a scratch folder.
 - The repository stays public, PR #4 stays Draft, no merge, no push to `main`.
-- Step 8a does not start before the owner answers §9.
+- Step 8a did not start before the owner answered §9.
+
+---
+
+## 11. Implementation record — 8a (22-12-2026)
+
+No migration. No change to an accounting rule.
+
+**Delivered (§6 row 8a):**
+- **Dependencies (OD-25):** `write-excel-file` 4.1.21 and `pdfkit` 0.21.0, exact versions. 48 packages in the lock file are new, all MIT, Apache-2.0, BSD-3-Clause or BlueOak-1.0.0; none has an install script. One existing development package moved with them (`@isaacs/nonrecursive-glob-match` 1.1.0 → 1.1.9). pdfkit ships no types; `src/types/pdfkit.d.ts` declares the part used, so no `@types` package was added.
+- **Font (OD-26):** `assets/fonts/hind-siliguri/` with its OFL licence.
+- **Writers** (`src/server/reports/`): CSV, XLSX, PDF from one table object.
+- **Report service** (`src/server/modules/reports/`): one definition per report; screen, API, files and print read the same result.
+- **Screens:** `/reports` (catalogue), `/reports/{key}` (100 rows a page, totals over all rows), `/reports/{key}/print`. API: `GET /api/v1/reports/{key}?format=json|csv|xlsx|pdf`. The menu item stays hidden until Step 9.
+- **Seven sales reports:** by product, category, brand, customer, SR/DSR, area, channel; filters and comparison with the previous period or the same period last year.
+- **CSV escaping fix:** a text such as `-2+3+cmd|x` is now neutralised in every CSV of the application.
+- **Audit of the nine older CSV exports** (entity `Report`; filters and row count, no data).
+
+**Defect found by the tests and fixed before commit:** one very long name squeezed short PDF columns, so a code could be cut. Now only long columns give way.
+
+**Interpretations made while building (reported for review):**
+1. **A reversed invoice is not counted at all**, as in the Phase 3 registers. If it was reversed in a later month, Profit & Loss shows the sale in the first month and the reversal in the later one, so those two months can differ from the report.
+2. **The limit of OD-29 also applies to the nine older exports.** Until now sales and collections were cut at 10,000 rows and the registers at 5,000, without a word in the file. Now up to 10,000 rows are exported and more is refused with a message.
+3. **Print is not audited**; Excel, PDF and CSV are. Printing uses the browser and creates no file on our side, as with today's print pages.
+4. **Quantities have no total** in the product report, because pieces and kilograms cannot be added.
+5. **Files are built in memory, not streamed.** M5 asked for streaming of large exports; the limits keep every file small (§2: 10,000 rows took about 0.5 s).
+
+**Tests (synthetic data only):**
+- `tests/unit/report-writers.test.ts` (8): formula starts in CSV and XLSX, XLSX read back, PDF text read back, page heads and numbers, cut names, digits beyond Excel's precision, **recorded glyphs of the Bangla conjuncts** in both weights.
+- `tests/integration/phase5-reports-sales.test.ts` (9): hand-worked figures; seven groupings with one total, equal to the documents and the ledger; return in its own month; comparison; roles and formats; limits; audit of all exports.
+- `tests/e2e/phase5zzz-reports.spec.ts` (3): production build, downloads, print page, roles. (Brought forward from 8d, because fonts and libraries must be proven in the built application.)
+- The endpoint walk now also calls every report as Manager, Sales Manager and an accounting role.
+
+**Results (22-12-2026):**
+- `tsc --noEmit` and `eslint .` clean; `next build` OK; `npm audit` 0 vulnerabilities.
+- vitest **816 / 816** (74 files); E2E **76 / 76**.
+- `db:verify` **49 / 49** on the E2E database; `db:check-migrations` 38 in order, existing unchanged.

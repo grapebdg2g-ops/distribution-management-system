@@ -74,8 +74,8 @@ silently corrupt the books.
 | Database | PostgreSQL | 16 or 17 | |
 | Money math | decimal.js (Prisma `Decimal`) | 10.x | no JS `number` for money, ever |
 | Password hashing | argon2 (argon2id) | 0.4x | |
-| PDF | @react-pdf/renderer | 4.x | A4 invoice + 80 mm thermal templates |
-| Excel / CSV | exceljs / own CSV writer | 4.4.x | streamed for large reports |
+| Excel / CSV | write-excel-file / own CSV writer | 4.1.21 | Phase 5 Step 8 audit (docs/PHASE5_STEP8_PLAN.md §2); at most 10,000 rows |
+| PDF | pdfkit with Hind Siliguri (OFL) | 0.21.0 | server-side, Bangla conjuncts; at most 2,000 rows |
 | Email | nodemailer (SMTP) | — | creds from env |
 | SMS | provider adapter (e.g. SSL Wireless, BulkSMSBD, Twilio) | — | chosen per your account |
 | Tests | Vitest (unit/integration on real Postgres), Playwright (E2E) | 5.x / 1.66 | |

@@ -1,13 +1,15 @@
 import { z } from "zod";
 import { handler } from "@/server/http/handler";
+import { auditExport } from "@/server/reports/export-audit";
 import { dueList } from "@/server/modules/customers/service";
 import { csvResponse } from "@/server/http/csv";
 import { formatDate } from "@/lib/dates";
 
 const q = z.object({ asOf: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(), search: z.string().max(100).optional(), area: z.string().max(100).optional(), salesRepId: z.string().max(40).optional() });
 
-export const GET = handler({ permission: ["customers", "EXPORT"], query: q }, async ({ query }) => {
+export const GET = handler({ permission: ["customers", "EXPORT"], query: q }, async ({ auth, query, meta }) => {
   const d = await dueList(query);
+  await auditExport(auth, "customer-dues", "csv", { ...query, asOf: d.asOf }, d.rows.length, meta);
   return csvResponse(`customer-dues-${d.asOf}.csv`, [
     ["As of", formatDate(d.asOf)],
     [],

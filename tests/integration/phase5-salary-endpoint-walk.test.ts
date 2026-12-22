@@ -10,6 +10,7 @@ import { readdirSync } from "node:fs";
 import path from "node:path";
 import type { NextRequest } from "next/server";
 import { prisma } from "@/server/db";
+import { REPORT_KEYS } from "@/server/modules/reports/service";
 import { call, type ctx } from "../http";
 import { LEGACY_AMOUNT, LEGACY_NID, salaryFixture, type Who } from "../salary-6e-fixture";
 
@@ -48,6 +49,7 @@ function candidates(segment: string, rel: string): string[] {
   const salaryIds = [F.sheets.oct.id, F.sheets.sep.id, F.L.octA, F.P.octA.id, F.P.octB2.id, F.E.a, F.sheets.oct.journalEntryId!];
   if (segment === "report" && rel.startsWith("accounting/")) return ["trial-balance", "general-ledger", "profit-loss", "balance-sheet", "cash-flow", "cashbook", "cash-position", "supplier-statement", "voucher-register", "expense-register", "income-register"];
   if (segment === "report" && rel.startsWith("salary/")) return ["payable", "payments", "employee-history", "components", "payroll-6100"];
+  if (segment === "report" && rel.startsWith("reports/")) return REPORT_KEYS;
   if (segment === "type") return ["products", "customers", "suppliers"];
   if (segment === "name") return ["probe.sql"];
   return salaryIds;
@@ -107,6 +109,7 @@ describe("endpoint walk (parent §13.2): no salary data for users without salary
     expect(answered.Manager.has("accounting/reports/[report]")).toBe(true);
     expect(answered["accounting role"].has("accounting/reports/[report]")).toBe(true);
     expect(answered["Sales Manager"].has("accounting/reports/[report]")).toBe(true);
+    expect(answered.Manager.has("reports/[report]")).toBe(true);
     console.info(`endpoint walk: ${routes.length} GET routes, ${calls} calls; answered 200 — ${Object.entries(answered).map(([k, v]) => `${k}: ${v.size}`).join(", ")}`);
   }, 600_000);
 });
