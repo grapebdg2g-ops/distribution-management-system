@@ -1,6 +1,6 @@
 # Phase 5 Step 10a — Reversal of a commission payment: design
 
-> **Status:** **IMPLEMENTED 22-12-2026 (§9), awaiting owner review.** The design, its two migrations (§4), OD-38 (a) and OD-39 (a) were approved the same day ("Accept OD, build 10a"). 10b has not started.
+> **Status:** **IMPLEMENTED (§9) and APPROVED by the owner, 22-12-2026 ("Approve 10a, start 10b").** The design, its two migrations (§4), OD-38 (a) and OD-39 (a) were approved the same day ("Accept OD, build 10a").
 >
 > **Closes:** open item G7 of `docs/PHASE5_PLAN.md` §19. Patterns: salary payment reversal (Step 6d) and R1 (Step 3R).
 
