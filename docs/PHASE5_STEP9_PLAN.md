@@ -1,6 +1,6 @@
 # Phase 5 Step 9 — `db:verify`, parameter-logging warning, dashboard, menus (M10): plan
 
-> **Status:** APPROVED 22-12-2026 — the owner accepted OD-32 – OD-34 as recommended and authorized 9a ("Accept OD, start 9a"). **9a approved 22-12-2026** (`fd45e65`, `fafd1fd`, §10) together with **OD-35 (a)** and the start of 9b ("Approve 9a, OD-35, 9b"). **OD-35 and 9b implemented 22-12-2026 (`04ad6e1`, `245ff18`, §11), awaiting owner review.** Step 10 not started.
+> **Status:** APPROVED 22-12-2026 — the owner accepted OD-32 – OD-34 as recommended and authorized 9a ("Accept OD, start 9a"). **9a approved 22-12-2026** (`fd45e65`, `fafd1fd`, §10) together with **OD-35 (a)** and the start of 9b ("Approve 9a, OD-35, 9b"). **OD-35 and 9b implemented 22-12-2026 (`04ad6e1`, `245ff18`, §11) and approved the same day ("Approve 9b, plan Step 10").** Step 9 is complete. Step 10: docs/PHASE5_STEP10_PLAN.md.
 >
 > **Parent plan:** `docs/PHASE5_PLAN.md` §6 (startup check), §7 (menus, widgets), §10 (new checks), §15 row 9; P5-Q20. Tags: **[P5-Q·]** = owner approved; **[RECOMMENDED]** = a technical way of carrying out an approved item; **[OWNER DECISION OD-·]** = §7.
 
