@@ -569,7 +569,7 @@ Branch `phase-5` from `main` @ `712fded`; one draft PR; owner review after every
 | OD-31 | `a023c38` | **Approved 22-12-2026.** Migration `20261222000300_phase5_document_indexes`: six indexes, nothing else (docs/PHASE5_STEP8_PLAN.md §15). vitest **848 / 848**, E2E **78 / 78**, `db:verify` 49 / 49, 39 migrations in order |
 | 9a | `fd45e65`, `fafd1fd` | **Approved 22-12-2026.** docs/PHASE5_STEP9_PLAN.md §10 (OD-32 – OD-34 accepted 22-12-2026). 8 new `db:verify` checks (field cash, assignments, opt-outs), parameter-logging warning at startup and in `db:verify` (P5-Q20), opt-out checked right before sending (OD-32). Defect fixed: database-stamped times were not UTC on a server with another time zone. No migration; OD-35 (truncate protection of six Step 3 tables) raised. vitest **869 / 869** (81 files), E2E **78 / 78**, scale **53 / 53**, `db:verify` 57 / 57 |
 | 9b, OD-35 | `04ad6e1`, `245ff18` | **Approved 22-12-2026.** docs/PHASE5_STEP9_PLAN.md §11. Migration `20261222000400_phase5_no_truncate` (OD-35); dashboard band "SR & DSR — this month" (OD-34), own figures for SR self-service (M4), Sales Progress without targets (OD-33); `DELIVERED_PHASE = 5`: Staff, Reports and SMS & Email in the menu. vitest **881 / 881** (82 files), E2E **86 / 86**, scale **53 / 53**, `db:verify` 57 / 57 |
-| 10 | — | Plan written 22-12-2026 (docs/PHASE5_STEP10_PLAN.md); OD-36, OD-37 open. Nothing started |
+| 10 | — | Plan accepted 22-12-2026 (docs/PHASE5_STEP10_PLAN.md; OD-36 (a), OD-37 (a)). 10a designed (docs/PHASE5_STEP10A_PLAN.md); OD-38, OD-39 and two migrations await the owner. No code |
 
 
 ### Release / deployment restriction (OD-5) — lifted 22-12-2026 on the approval of Step 6f (OD-14)
@@ -692,6 +692,7 @@ Release checklist item (any future deployment): confirm Steps 6e and 6f are comp
 | 22-12-2026 | Owner accepted OD-32 – OD-34 and authorized Step 9a ("Accept OD, start 9a"). Implemented the same day (row *9a*); OD-35 raised; stopped for owner review. Step 9b not started |
 | 22-12-2026 | Owner approved Step 9a, OD-35 (a) and the start of 9b ("Approve 9a, OD-35, 9b"). Both implemented the same day (row *9b, OD-35*); stopped for owner review. Step 10 not started; showing the menus does not authorize production deployment |
 | 22-12-2026 | Owner approved Step 9b and OD-35 as implemented; Step 9 is complete ("Approve 9b, plan Step 10"). Step 10 plan written: upgrade test from Phase 4, regression, security scan. OD-36 (no reversal of a commission payment, G7) and OD-37 (delivery in parts) put to the owner. No code |
+| 22-12-2026 | Owner accepted OD-36 (a): reversal of a commission payment is built before the final verification; and OD-37 (a): verification in two parts ("Accept OD, design 10a"). Design written; OD-38 (may the recorder decide a request) and OD-39 (inactive SR / DSR) put to the owner. No code |
 
 ## Known environment notes
 - `prisma migrate dev` names a new migration from the clock. Until 18-12-2026 that sorts before the existing Phase 2 migrations; rename the folder as the *Migration naming rule* says (CI refuses it otherwise).

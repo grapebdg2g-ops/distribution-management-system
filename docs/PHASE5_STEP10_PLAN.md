@@ -1,6 +1,6 @@
 # Phase 5 Step 10 — Final verification (all modules): plan
 
-> **Status:** PLAN, 22-12-2026 ("Approve 9b, plan Step 10"). Nothing of it has been run and no code is written. Work starts only after the owner decides §7 and authorizes it.
+> **Status:** PLAN, 22-12-2026. **OD-36 (a) and OD-37 (a) accepted the same day ("Accept OD, design 10a").** 10a is designed in docs/PHASE5_STEP10A_PLAN.md and awaits approval. No code is written and nothing of 10b or 10c has been run.
 >
 > **Parent plan:** `docs/PHASE5_PLAN.md` §9 (security), §11 (tests, upgrade), §12 (upgrade steps), §13 (docs), §15 row 10. Tags: **[P5-Q·]** = owner approved; **[RECOMMENDED]** = a technical way of carrying out an approved item; **[OWNER DECISION OD-·]** = §7.
 
@@ -93,7 +93,7 @@ Known limits stay **open** and are named again: table-owner role, holder of logi
 
 | ID | Question | Options | Recommendation |
 |---|---|---|---|
-| **OD-36** | **A wrong commission payment cannot be corrected.** A payment to the wrong SR / DSR, from the wrong account or with a wrong amount has no reversal: open item G7 since Step 4. The database refuses a raw reversal, and vouchers may not use Commission Payable. Every other payment in the system has a reversal | (a) Build it **before** the final verification, as its own sub-step 10a: a reversal document on the pattern of salary payments — with a reason; at or below the approval limit directly by another user than the one who recorded it, holding `sr:APPROVE` and `accounting:APPROVE`; above it by an approved request; money returns to the same account, Commission Payable rises again; no reversal into a locked period. Needs **one or two forward-only migrations**; a short design is shown to you before any code. (b) Move it to Phase 6 and name it as a known limit in README | **(a)** — it is real money, and the final verification should cover the final state |
+| **OD-36** | **A wrong commission payment cannot be corrected.** A payment to the wrong SR / DSR, from the wrong account or with a wrong amount has no reversal: open item G7 since Step 4. The database refuses a raw reversal, and vouchers may not use Commission Payable. Every other payment in the system has a reversal | (a) Build it **before** the final verification, as its own sub-step 10a: a reversal document on the pattern of salary payments — with a reason; at or below the approval limit directly by another user than the one who recorded it, holding `sr:APPROVE` and `accounting:APPROVE`; above it by an approved request; money returns to the same account, Commission Payable rises again; the date follows D8 (today when the period is locked). Needs **one or two forward-only migrations**; a short design is shown to you before any code. (b) Move it to Phase 6 and name it as a known limit in README | **(a)** — it is real money, and the final verification should cover the final state |
 | **OD-37** | **How the final verification is delivered** | (a) Two parts with your review between them: 10b upgrade, restore and regression; 10c security scan, decision review, docs and PR text. (b) All at once | **(a)** — a finding in 10b can be decided before the scan |
 
 ---
@@ -105,6 +105,8 @@ Known limits stay **open** and are named again: table-owner role, holder of logi
 | **10a** | Only with OD-36 (a): design, then after your approval migration, service, page, tests, a `db:verify` check |
 | **10b** | §3, §4, §5; results in this file |
 | **10c** | §6; review of all decisions (P5-Q1 – Q21, B, C, D, E, F, R, S, T, U, G, OD-1 – OD-37) against the code, each with file and test; docs (README upgrade steps and production notes, DATABASE, WORKFLOWS, DEVELOPMENT, parent plan "as built"); PR #4 description as a summary of the whole phase |
+
+The counts in §3 – §5 (40 migrations, 57 checks) are those before 10a; with 10a as designed they become 42 and 58.
 
 After each: CI green, then stop for the owner's review. After 10c Phase 5 is complete on the branch. **Marking PR #4 ready, merging and production deployment each need a separate approval.**
 
