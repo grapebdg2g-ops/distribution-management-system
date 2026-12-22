@@ -286,9 +286,10 @@ export async function dueList(f: { asOf?: string; search?: string; area?: string
     repSales = new Set(s.map((x) => x.id));
   }
   const bal = new Map(balRows.map((r) => [r.customerId, r.bal]));
+  const byCustomer = Map.groupBy(dues.filter((d) => !repSales || repSales.has(d.id)), (d) => d.customerId);
   const rows: DueRow[] = [];
   for (const c of customers) {
-    const mine = dues.filter((d) => d.customerId === c.id && (!repSales || repSales.has(d.id)));
+    const mine = byCustomer.get(c.id) ?? [];
     if (repSales && !mine.length) continue;
     const b = { d0_30: [] as string[], d31_60: [] as string[], d61_90: [] as string[], d90p: [] as string[] };
     for (const d of mine) b[ageBucket(d.date, asOf)].push(d.due);

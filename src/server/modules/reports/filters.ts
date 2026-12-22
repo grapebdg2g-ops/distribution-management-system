@@ -12,12 +12,22 @@ export const reportQuery = z.object({
   from: z.string().max(10).optional(), to: z.string().max(10).optional(),
   compare: z.enum(["previous", "year"]).optional().catch(undefined),
   channel: z.enum(["WHOLESALE", "RETAIL"]).optional().catch(undefined),
-  repId: id, areaId: id, categoryId: id, brandId: id,
+  repId: id, areaId: id, categoryId: id, brandId: id, accountId: id, supplierId: id,
+  asOf: z.string().max(10).optional(),
+  days: z.coerce.number().int().min(1).max(3650).optional().catch(undefined),
 });
 export type ReportQuery = z.infer<typeof reportQuery>;
-export type FilterKey = "period" | "compare" | "channel" | "rep" | "area" | "category" | "brand";
+export type FilterKey = "period" | "compare" | "channel" | "rep" | "area" | "category" | "brand" | "account" | "supplier" | "asOf" | "days";
 
 const bad = (field: string, msg: string) => new AppError("VALIDATION_ERROR", msg, { fieldErrors: { [field]: [msg] } });
+
+/** The day of a balance report: today by default, never in the future. */
+export function reportDay(q: { asOf?: string }) {
+  const day = q.asOf || todayISO();
+  if (!isValidISODate(day)) throw bad("asOf", "Enter a valid date");
+  if (day > todayISO()) throw bad("asOf", "The date cannot be in the future");
+  return day;
+}
 
 /** Default: this month to today. */
 export function reportRange(q: { from?: string; to?: string }) {

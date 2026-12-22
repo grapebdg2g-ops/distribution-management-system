@@ -456,10 +456,14 @@ A customer can be **opted out** of SMS, e-mail or both on the customer form (`cu
 - **Templates** (`/messaging/templates`, change with `messaging:EDIT`): one per event and channel; only the listed placeholders; changes are audited with the text before and after. A changed template affects messages queued afterwards.
 
 ## 12. Reports (Phase 5 Step 8, being built)
-Plan: docs/PHASE5_STEP8_PLAN.md (P5-Q11, Q13, OD-25 – OD-30). Built so far (8a): the catalogue and the sales reports.
+Plan: docs/PHASE5_STEP8_PLAN.md (P5-Q11, Q13, OD-25 – OD-30). Built so far (8a, 8b): the catalogue; sales, collections, receivables, gross profit, stock, purchases and supplier dues.
 
-- **`/reports`** lists only what the user may open: `reports:VIEW` and the view permission of the report's module (sales reports: `sales:VIEW`). Not for SR self-service accounts.
+- **`/reports`** lists only what the user may open: `reports:VIEW` and the view permission of the report's module (sales, collections and gross profit: `sales`; field cash: also `sr`; receivables: `customers`; stock: `stock`; purchases: `purchases`; supplier dues: `suppliers`). Not for SR self-service accounts.
 - **Excel, PDF, CSV** need `reports:EXPORT`; **Print** needs `reports:PRINT`. All show the screen's figures, with company, filters, user and time.
 - **Limits:** 24 months; 10,000 rows for Excel and CSV; 2,000 for PDF and print. Above a limit the file is refused, never cut.
 - **Every export file is in the audit log** (`EXPORT`): report, format, filters and row count, never the data. This covers the CSV exports of the other menus too.
 - **Sales reports:** net sales = after item and invoice discounts, without VAT, delivery charge and round-off. A return counts on its own date. Reversed invoices are left out. Area, category and brand are today's.
+- **Collections:** posted receipts by receipt date. The field cash report is the SR/DSR Receivable ledger: held at start + collected − deposited − written off − offset = held at end.
+- **Receivables and supplier dues** show any past day as it was: a later payment, return or reversal is not yet counted. The due list in the Customers menu works the same way. SR/DSR and area are the customer's today.
+- **Gross profit** = net sales − cost of goods sold + cost of returned goods put back in stock.
+- **Slow stock:** in stock and not sold in the last N days (default 90). **Never sold:** in stock with no posted sale. **Reorder list:** active products at or below their minimum.

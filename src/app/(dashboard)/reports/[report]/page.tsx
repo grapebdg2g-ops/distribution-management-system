@@ -12,7 +12,7 @@ import { Card } from "@/components/ui/card";
 import { Alert } from "@/components/ui/alert";
 import { Table, THead, TBody, Th, Td, EmptyRow } from "@/components/ui/table";
 import { Pagination } from "@/components/ui/pagination";
-import { DateRange, FilterSelect } from "@/components/ui/filters";
+import { AsOfDate, DateRange, FilterSelect } from "@/components/ui/filters";
 
 const PAGE_SIZE = 100;
 const btn = "inline-flex h-10 items-center gap-2 rounded-lg border border-zinc-300 bg-white px-4 text-sm font-medium text-zinc-700 hover:bg-zinc-50";
@@ -53,19 +53,24 @@ export default async function ReportPage({ params, searchParams }: Props) {
       <Card>
         <div className="flex flex-wrap items-center gap-2 border-b border-zinc-100 p-3">
           {def.filters.includes("period") && <DateRange />}
+          {def.filters.includes("asOf") && <AsOfDate />}
+          {def.filters.includes("days") && <FilterSelect name="days" label="No sale in the last" none="No sale in 90 days" options={["30", "60", "120", "180", "365"].map((d) => ({ value: d, label: `No sale in ${d} days` }))} />}
           {def.filters.includes("compare") && <FilterSelect name="compare" label="Compare with" none="No comparison" options={[{ value: "previous", label: "Previous period" }, { value: "year", label: "Same period last year" }]} />}
           {def.filters.includes("channel") && <FilterSelect name="channel" label="Channel" options={[{ value: "WHOLESALE", label: "Wholesale" }, { value: "RETAIL", label: "Retail" }]} />}
           {def.filters.includes("rep") && <FilterSelect name="repId" label="SR / DSR" options={opts.reps} />}
           {def.filters.includes("area") && <FilterSelect name="areaId" label="Area" options={opts.areas} />}
           {def.filters.includes("category") && <FilterSelect name="categoryId" label="Category" options={opts.categories} />}
           {def.filters.includes("brand") && <FilterSelect name="brandId" label="Brand" options={opts.brands} />}
+          {def.filters.includes("account") && <FilterSelect name="accountId" label="Account" options={opts.accounts} />}
+          {def.filters.includes("supplier") && <FilterSelect name="supplierId" label="Supplier" options={opts.suppliers} />}
         </div>
         {problem && <Alert tone="info" className="m-3">{problem}</Alert>}
         {t && total > EXPORT_LIMITS.pdf && <Alert tone="info" className="m-3">PDF and print take at most {EXPORT_LIMITS.pdf.toLocaleString("en-US")} rows, Excel and CSV {EXPORT_LIMITS.csv.toLocaleString("en-US")}. Narrow the filters to get the missing buttons back.</Alert>}
         {t && (
           <>
             <p className="px-4 pt-3 text-sm text-zinc-600">{t.filters.map(([k, v]) => `${k}: ${v}`).join(" · ")}</p>
-            <Table>
+            {/* Many columns: narrower cells and wrapped heads, so that the last column is in view on a laptop. */}
+            <Table className={t.columns.length > 8 ? "mt-2 [&_td]:px-2 [&_th]:whitespace-normal [&_th]:px-2 [&_th]:align-bottom [&_th]:tracking-normal" : "mt-2"}>
               <THead><tr>{t.columns.map((c) => <Th key={c.key} align={isNumeric(c.type) ? "right" : "left"}>{c.label}</Th>)}</tr></THead>
               <TBody>
                 {total === 0 && <EmptyRow colSpan={t.columns.length}>No data for these filters.</EmptyRow>}

@@ -2,7 +2,7 @@ import "server-only";
 import writeXlsxFile, { type CellObject } from "write-excel-file/node";
 import { type ColumnType, isNumeric, type ReportStamp, type ReportTable } from "./types";
 
-const FORMAT: Record<Exclude<ColumnType, "text">, string> = { money: "#,##0.00", qty: "#,##0.###", percent: "0.0" };
+const FORMAT: Record<Exclude<ColumnType, "text">, string> = { money: "#,##0.00", qty: "#,##0.###", cost: "#,##0.00##", percent: "0.0" };
 /** Characters XML 1.0 does not allow: one of them would make the workbook unreadable. */
 const INVALID_XML = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffe\uffff]/g;
 const CELL_MAX = 32767; // Excel's limit for a text cell

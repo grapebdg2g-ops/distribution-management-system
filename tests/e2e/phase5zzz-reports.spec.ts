@@ -46,6 +46,30 @@ test.describe.serial("Phase 5 Step 8: reports", () => {
     await expect(page.getByRole("link", { name: "Excel" })).toHaveCount(0);
   });
 
+  test("R4: 8b reports on real documents: every one opens, its Excel and PDF download, and money agrees with the older pages", async ({ page }) => {
+    await signIn(page, ADMIN);
+    await page.goto("/reports");
+    const links = await page.locator('a[href^="/reports/"]').evaluateAll((a) => a.map((x) => x.getAttribute("href")!));
+    expect(links).toHaveLength(24);
+    for (const href of links) {
+      await page.goto(href);
+      await expect(page.locator("main table"), href).toBeVisible();
+      for (const format of ["xlsx", "pdf"]) expect((await page.request.get(`/api/v1${href}?format=${format}`)).status(), `${href} ${format}`).toBe(200);
+    }
+    const total = async () => (await page.getByTestId("report-total").getByRole("cell").last().innerText()).trim();
+    await page.goto("/reports/receivables-by-area");
+    const ar = await total();
+    await page.goto("/customers/dues");
+    await expect(page.getByRole("row").filter({ hasText: /^Total/ }).getByRole("cell").last()).toHaveText(ar);
+    await page.goto("/reports/stock-summary");
+    await page.getByRole("textbox", { name: "As at" }).fill("01-01-2026");
+    await page.getByRole("textbox", { name: "As at" }).press("Enter");
+    await expect(page.getByText("As at: 01-01-2026")).toBeVisible();
+    await page.goto("/reports/slow-stock");
+    await page.getByLabel("No sale in the last").selectOption("30");
+    await expect(page.getByText("No sale in the last: 30 days")).toBeVisible();
+  });
+
   test("R3: Data Entry and the SR are refused; the menu item stays hidden", async ({ page }) => {
     for (const who of [RINA, NASIR]) {
       await signIn(page, who);

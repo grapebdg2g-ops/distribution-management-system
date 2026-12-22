@@ -4,7 +4,7 @@
  */
 import { formatNumber } from "@/lib/money";
 
-export type ColumnType = "text" | "qty" | "money" | "percent";
+export type ColumnType = "text" | "qty" | "money" | "cost" | "percent";
 export interface ReportColumn { key: string; label: string; type: ColumnType }
 export type ReportRow = Record<string, string | null>;
 export interface ReportTable {
@@ -28,6 +28,7 @@ export function displayValue(v: string | null | undefined, type: ColumnType): st
   if (v === null || v === undefined || v === "") return "";
   if (type === "text" || !/^-?\d+(\.\d+)?$/.test(v)) return v;
   if (type === "money") return formatNumber(v, 2);
+  if (type === "cost") return formatNumber(v, 4).replace(/0{1,2}$/, ""); // unit cost: 2 to 4 decimals
   if (type === "percent") return formatNumber(v, 1);
   return formatNumber(v, 3).replace(/\.?0+$/, "");
 }

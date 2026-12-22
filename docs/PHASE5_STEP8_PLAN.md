@@ -1,6 +1,6 @@
 # Phase 5 Step 8 — Reports menu, XLSX, server-side PDF (M5): library audit and plan
 
-> **Status:** APPROVED 22-12-2026 — the owner accepted OD-25 – OD-30 as recommended and authorized 8a ("Accept OD, start 8a"). **8a implemented 22-12-2026 (`0977f87`, §11), awaiting owner review**; 8b – 8d not started. Plan written at `4e48aff`.
+> **Status:** APPROVED 22-12-2026 — the owner accepted OD-25 – OD-30 as recommended and authorized 8a ("Accept OD, start 8a"). **8a (`0977f87`, §11) approved 22-12-2026** ("Approve 8a, start 8b"); **8b implemented 22-12-2026 (§12), awaiting owner review**; 8c – 8d not started. Plan written at `4e48aff`.
 >
 > **Parent plan:** `docs/PHASE5_PLAN.md` §4 M5, P5-Q11, P5-Q13, §15 row 8. Tags: **[P5-Q·]** = owner approved; **[RECOMMENDED]** = a technical way of carrying out an approved item; **[OWNER DECISION OD-·]** = §9.
 
@@ -216,4 +216,42 @@ No migration. No change to an accounting rule.
 **Results (22-12-2026):**
 - `tsc --noEmit` and `eslint .` clean; `next build` OK; `npm audit` 0 vulnerabilities.
 - vitest **816 / 816** (74 files); E2E **76 / 76**.
+- `db:verify` **49 / 49** on the E2E database; `db:check-migrations` 38 in order, existing unchanged.
+
+---
+
+## 12. Implementation record — 8b (22-12-2026)
+
+No migration, no new dependency, no change to an accounting rule.
+
+**Delivered (§6 row 8b): 17 reports**, all through the 8a service, so each has screen, Excel, PDF, CSV and print, the same rights, limits and audit.
+
+| Group | Reports | Filters |
+|---|---|---|
+| Collections | by SR/DSR; by account; field collections and deposits | dates, rep, account |
+| Receivables | with ageing by customer, by SR/DSR, by area | as-at date, rep, area |
+| Gross profit | by product, category, customer, SR/DSR | dates, channel, rep, area, category, brand |
+| Stock | summary; movement summary; slow and non-moving; reorder list | date or dates, days, category, brand |
+| Purchases | by supplier; by product | dates, supplier, category |
+| Suppliers | dues and ageing | as-at date |
+
+**Defect of Phase 3 found and fixed — ageing on a past date.** The due list (`/customers/dues`) with an earlier "as of" date took the balance of that day but subtracted payments and returns made *later* from the invoices. The difference appeared under "Opening / other". `saleDues` and `purchaseDues` now count a payment, return or reversal only from its own date (`src/server/posting/as-of.ts`). Balances were always right, and figures as of today are unchanged; only the ageing columns of past dates change.
+
+**Interpretations made while building (reported for review):**
+1. **SR/DSR in receivables is the customer's SR/DSR today**, as with area (OD-28), so the whole balance has one owner and the total equals the AR ledger. The filter on the older due list goes by the invoice's SR/DSR instead; it is unchanged.
+2. **Collections leave out reversed receipts**, as the collections register does, and do not take off refunds of sales returns. The field cash report follows the ledger: a reversal counts on its own date.
+3. **Goods returned damaged stay a cost** in gross profit, as in the Phase 3 register. Losses and damage found in the warehouse are only in Profit & Loss.
+4. **Purchases = the supplier's charge for the goods after discounts**, without extra costs such as transport. The report by supplier shows the number of purchases instead of a quantity, because units are mixed.
+5. **"Never sold" has no waiting time** (OD-30): goods received yesterday and not sold yet are listed; the "Last received" column shows it.
+6. **Movement summary:** kinds of movement with nothing in the period have no column. A reversal shows under Adjusted in / out, as in the movements ledger.
+7. **Gross profit has more filters than §4 planned** (channel, rep, area, category, brand), the same as the sales reports.
+
+**Tests (synthetic data only):**
+- `tests/integration/phase5-reports-balances.test.ts` (13): one worked story with discounts, damaged and normal returns, reversed invoice and collection, field cash, a supplier return and a landed cost. Every report against hand-worked figures; AR, AP, Inventory and SR Receivable against the ledger, **today and on past days**; every report × six roles; every report as Excel and PDF with its audit entry.
+- E2E R4: all 24 reports open on the production build and give Excel and PDF; the receivables total equals the due list page.
+- `accounting-period.test.ts`: two concurrency tests waited a fixed 100 ms for the first transaction and failed once on a busy machine. They now wait for the transaction itself; what they check is unchanged.
+
+**Results (22-12-2026):**
+- `tsc --noEmit` and `eslint .` clean; `next build` OK; `npm audit` 0 vulnerabilities.
+- vitest **829 / 829** (75 files); E2E **77 / 77**.
 - `db:verify` **49 / 49** on the E2E database; `db:check-migrations` 38 in order, existing unchanged.
