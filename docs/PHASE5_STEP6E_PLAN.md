@@ -1,10 +1,10 @@
 # Phase 5 Step 6e — Salary masking, salary reports, exports, payslip, audit-viewer masking: plan
 
-> **Status:** PLAN — written 22-12-2026, awaiting the owner's approval. Branch `phase-5` at `061204e` when written (CI on `061204e`: both jobs succeeded). **No code has been written for 6e.**
+> **Status:** PLAN — written 22-12-2026. Owner decisions OD-11 – OD-14 **OWNER APPROVED** as recommended (22-12-2026, §10, "Accept recommendations"). Implementation not yet authorized. Branch `phase-5` at `061204e` when written (CI on `061204e`: both jobs succeeded). **No code has been written for 6e.**
 >
 > **Steps 6a–6d are complete, approved and unchanged** (6d and its race fix approved 21 / 22-12-2026). This plan builds on their database objects and services and modifies none of their rules.
 >
-> **Parent plan:** `docs/PHASE5_STEP6_PLAN.md` (§4.6, §7.1, §8.3, §9, §10.2, §10.4, §14 row 6e). Tags: **[S·] [P·] [Q·] [C·]** = owner approved; **[RECOMMENDED]** = a technical way of carrying out an approved rule, adding no business rule; **[OWNER DECISION OD-·]** = open in §10. 6e numbering continues at OD-11.
+> **Parent plan:** `docs/PHASE5_STEP6_PLAN.md` (§4.6, §7.1, §8.3, §9, §10.2, §10.4, §14 row 6e). Tags: **[S·] [P·] [Q·] [C·]** = owner approved; **[RECOMMENDED]** = a technical way of carrying out an approved rule, adding no business rule; **[OWNER DECISION OD-·]** = §10 (approved 22-12-2026). 6e numbering continues at OD-11.
 
 ---
 
@@ -141,7 +141,7 @@ E2E for masking and reports is Step 6f.
 3. Reports SR1–SR6, export audit, API, `/salary/reports` + T8–T10.
 4. Payslip and sheet print + T11; full regression; docs (DATABASE.md §12 masking design and Q4, DEVELOPMENT.md); commit, push, CI; stop for owner review (S15).
 
-## 10. Owner decisions — OPEN
+## 10. Owner decisions — OWNER APPROVED (22-12-2026, as recommended)
 
 | # | Question | Recommendation |
 |---|---|---|
