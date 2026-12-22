@@ -654,6 +654,7 @@ Release checklist item (any future deployment): confirm Steps 6e and 6f are comp
 | 22-12-2026 | Owner approved OD-17 (a′) ("Approve OD-17 a prime"): `TRUSTED_PROXY_HOPS` (default 1), client address from the right of `X-Forwarded-For`, README proxy configuration, direct exposure not supported. Implemented the same day (*Step 6 security notes*, row *Client address*); no migration, no other behaviour change. Stopped for owner review. Step 7 not authorized |
 | 22-12-2026 | Owner approved the OD-17 (a′) implementation (`eb26e95`; "Approve OD-17 fix"; CI on `eb26e95`: both jobs succeeded). Step 6 and OD-17 are complete. Step 7 not authorized |
 | 22-12-2026 | Owner confirmed that Steps 6a and 6b (`5acb43f`) are approved; their rows said "Awaiting owner review" because no approval had been recorded. Owner asked for the Step 7 plan (docs only; implementation not authorized) |
+| 22-12-2026 | Step 7 plan written (docs/PHASE5_STEP7_PLAN.md): messaging M6 in sub-steps 7a–7c; one additive migration pair; owner decisions OD-18 (`nodemailer` 10.6.10) – OD-24. Implementation not yet authorized |
 
 ## Known environment notes
 - `prisma migrate dev` names a new migration from the clock. Until 18-12-2026 that sorts before the existing Phase 2 migrations; rename the folder as the *Migration naming rule* says (CI refuses it otherwise).
