@@ -1,6 +1,6 @@
 # Phase 5 Step 9 — `db:verify`, parameter-logging warning, dashboard, menus (M10): plan
 
-> **Status:** PLAN, 22-12-2026 ("Approve, plan Step 9"). No code written. Work starts only after the owner accepts the decisions in §7 and authorizes 9a.
+> **Status:** APPROVED 22-12-2026 — the owner accepted OD-32 – OD-34 as recommended and authorized 9a ("Accept OD, start 9a"). **9a implemented 22-12-2026 (`fd45e65`, `fafd1fd`, §10), awaiting owner review**; OD-35 open. 9b not started.
 >
 > **Parent plan:** `docs/PHASE5_PLAN.md` §6 (startup check), §7 (menus, widgets), §10 (new checks), §15 row 9; P5-Q20. Tags: **[P5-Q·]** = owner approved; **[RECOMMENDED]** = a technical way of carrying out an approved item; **[OWNER DECISION OD-·]** = §7.
 
@@ -13,7 +13,7 @@
 3. Dashboard: SR/DSR field cash, commission payable, target achievement (§5).
 4. `DELIVERED_PHASE = 5`: the menus Staff (Employees, Salary), Reports, SMS & Email appear (§6).
 
-**Out of scope:** the full final regression, upgrade test and security scan of Phase 5 (Step 10); Phase 6 items; any accounting rule, permission or role grant. **No migration is needed.** If one turns out to be, work stops and the owner is asked.
+**Out of scope:** the full final regression, upgrade test and security scan of Phase 5 (Step 10); Phase 6 items; any accounting rule, permission or role grant. **No migration is needed.** If one turns out to be, work stops and the owner is asked. *(9a: one is needed for the truncate protection: OD-35, §10.)*
 
 ---
 
@@ -44,7 +44,7 @@ All read-only, in the same snapshot as the others. Each gets a test that shows i
 | V5 | Posted write-offs and offsets: approved by a second person; journal Dr 6860 (write-off) or Dr 2300 of the rep (offset) / Cr 1250 of the rep | 2, 5 |
 | V6 | Assignments: at most one rep per customer at any time, never the Walk-in Customer; the rep on a posted invoice and on a field collection was the customer's rep when it was posted | 7 |
 | V7 | Messages: none sent to a customer who had opted out of that channel before (with OD-32); no value of a configured secret in any stored message or template | 8 |
-| V8 | Field cash and assignments are protected by the database: guards, commit checks and no-truncate triggers in place and enabled | — [RECOMMENDED], as for targets, salary and messaging |
+| V8 | Field cash and assignments are protected by the database: guards, commit checks and constraints in place and enabled (no-truncate: OD-35) | — [RECOMMENDED], as for targets, salary and messaging |
 
 Points to know:
 - **Permissions at the time** cannot be recomputed: roles change later and their old state is only in the audit log. V4 and V5 check people and approvals; that the person held the permission is enforced by the guard when the row is written. This is a deviation from the wording of §10 point 5.
@@ -141,3 +141,24 @@ After each: full vitest, E2E, build, `db:verify` on the E2E database, CI, then s
 | A check finds a real defect | Work on it stops and the owner is told; no data is changed |
 | `db:verify` becomes slow | Measured on the scale data (now 3.0 s for 49 checks) |
 | The dashboard becomes slow | The achievement function works rep by rep; measured on the scale data |
+
+---
+
+## 10. Implementation record — 9a (22-12-2026)
+
+**1. `db:verify`: 57 checks** (V1 – V8 of §3). `tests/integration/phase5-verify-field-cash.test.ts` (13) runs every path (posted, reversed directly and by request incl. O1, cancelled, deposited, written off, offset), then damages one row at a time with the triggers off and expects the document to be named. Some damage is refused even then, by constraints; V8 checks those constraints too.
+- The approval limit is the one in force when the reversal was made, as in the older checks. A request below the limit is **not** reported (§10 point 5 of the parent plan said it would be): the limit may have been raised while the request waited, and a second approval is never a weaker control.
+
+**2. Parameter-logging warning** (P5-Q20): `src/lib/parameter-logging.ts` (text), `src/server/parameter-logging.ts` (startup), called by `src/instrumentation.ts` (web server) and the worker, and `WARN` lines in `db:verify`. Seen in all three in the built application. Instructions: README and docs/DATABASE.md §11.
+
+**3. OD-32:** the worker looks at the customer's opt-out right before sending. The message becomes Failed, "Not sent: the customer has opted out of this channel", without a retry; audited like every final failure. *Queue again* already refused it.
+
+**4. Defect found and fixed — timestamps on a server not set to UTC.** docs/DATABASE.md promises UTC, but triggers stamp some times (posting, reversal, journal entry) with the database's clock in the **server's** time zone. On a PostgreSQL server set to Asia/Dhaka they would have been six hours ahead of the others. All test databases use UTC, so it never showed. Every connection of the application now asks for UTC itself. No migration; no stored time changes. A test sets a database to Asia/Dhaka and fails without the fix.
+
+**5. For the owner — OD-35 [OWNER DECISION], nothing changed.** The parent plan (§12, "Last" migration; §19) promised the `dms_no_truncate` trigger for every protected table. **Six tables of Step 3 and 3R still lack it:** `field_collections`, `sr_deposits`, `sr_write_offs`, `commission_offsets`, `sr_adjustment_reversals`, `customer_rep_assignments`. Tried on a scratch copy and rolled back: `TRUNCATE` empties `field_collections` or `sr_deposits`, although deleting a row is refused. No application code does this; it needs direct database access. The plan of Step 9 wrongly assumed the triggers were there.
+- (a) **One forward-only migration that adds this trigger to the six tables**, and V8 checks it. No data or rule changes. **[RECOMMENDED]**
+- (b) Leave it to Phase 6, with the separate database roles.
+
+**Results (22-12-2026):**
+- `tsc --noEmit` and `eslint .` clean; `next build` OK; `npm audit` 0.
+- vitest **869 / 869** (81 files); E2E **78 / 78**; scale test **53 / 53**; `db:verify` **57 / 57** on the E2E and scale databases (2.2 s on the latter).

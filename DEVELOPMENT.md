@@ -72,7 +72,7 @@ Project: Distribution Management System (wholesale + retail, Bangladesh, BDT)
 
 ### Operations
 - `scripts/backup.sh` (pg_dump with retention, archive verified), `scripts/restore.sh` (confirmation, single transaction, migrate, verify).
-- `scripts/verify-ledgers.ts` (`npm run db:verify`): 38 ledger integrity checks (8 from Phase 1–2, 9 from Phase 3, 10 from Phase 4 Step 10, 11 from Phase 5 Steps 3–5). Each failure names the records it found; the year-end close check shows the first one.
+- `scripts/verify-ledgers.ts` (`npm run db:verify`): 57 ledger integrity checks (8 from Phase 1–2, 9 from Phase 3, 10 from Phase 4, 30 from Phase 5) and the parameter-logging warnings. Each failure names the records it found; the year-end close check shows the first one.
 - In-app backup (Settings → Backup).
 - README with local setup, tests, backup/restore and go-live security notes.
 
@@ -567,7 +567,7 @@ Branch `phase-5` from `main` @ `712fded`; one draft PR; owner review after every
 | 8c | `8ba2eb7` | **Approved 22-12-2026.** 8 reports: SR/DSR balances, statement, deposits, write-offs, offsets, commission, targets, delivery log. Excel and PDF for registers, statements and salary reports; payslip PDF (docs/PHASE5_STEP8_PLAN.md §13). No migration. vitest **843 / 843** (77 files), E2E **78 / 78**, `db:verify` 49 / 49 |
 | 8d | `db64e44`, `b1c6882` | **Approved 22-12-2026.** Reports reconciled with the ledger and timed on two years of synthetic trading (`npm run test:scale`); endpoint walks for no session, no permission, SR self-service and inside Excel / PDF files; security scan (docs/PHASE5_STEP8_PLAN.md §14). Defect since Phase 2/3 fixed: postings at the same moment could end in a deadlock error; lock order corrected and the promised retry built. No migration; missing indexes put to the owner as OD-31. vitest **848 / 848** (79 files), scale **53 / 53**, E2E **78 / 78**, `db:verify` 49 / 49 |
 | OD-31 | `a023c38` | **Approved 22-12-2026.** Migration `20261222000300_phase5_document_indexes`: six indexes, nothing else (docs/PHASE5_STEP8_PLAN.md §15). vitest **848 / 848**, E2E **78 / 78**, `db:verify` 49 / 49, 39 migrations in order |
-| 9 | — | **Planned 22-12-2026; no code.** docs/PHASE5_STEP9_PLAN.md; OD-32 – OD-34 open |
+| 9a | `fd45e65`, `fafd1fd` | **Implemented 22-12-2026; awaiting owner review.** docs/PHASE5_STEP9_PLAN.md §10 (OD-32 – OD-34 accepted 22-12-2026). 8 new `db:verify` checks (field cash, assignments, opt-outs), parameter-logging warning at startup and in `db:verify` (P5-Q20), opt-out checked right before sending (OD-32). Defect fixed: database-stamped times were not UTC on a server with another time zone. No migration; OD-35 (truncate protection of six Step 3 tables) open. vitest **869 / 869** (81 files), E2E **78 / 78**, scale **53 / 53**, `db:verify` 57 / 57 |
 
 
 ### Release / deployment restriction (OD-5) — lifted 22-12-2026 on the approval of Step 6f (OD-14)
@@ -687,6 +687,7 @@ Release checklist item (any future deployment): confirm Steps 6e and 6f are comp
 | 22-12-2026 | Owner approved Step 8c and authorized 8d ("Approve 8c, start 8d"). Step 8d implemented the same day (row *8d*); OD-31 (indexes) open; stopped for owner review. Step 9 not started |
 | 22-12-2026 | Owner approved Step 8d and OD-31 (a) ("Approve 8d and OD-31"): one forward-only migration that only adds six indexes. Implemented the same day (row *OD-31*); stopped for owner review. Step 9 not authorized |
 | 22-12-2026 | Owner approved OD-31 and asked for the Step 9 plan ("Approve, plan Step 9"). Step 8 is complete. Plan written (docs/PHASE5_STEP9_PLAN.md) with OD-32 – OD-34 for the owner; no code until they are accepted |
+| 22-12-2026 | Owner accepted OD-32 – OD-34 and authorized Step 9a ("Accept OD, start 9a"). Implemented the same day (row *9a*); OD-35 raised; stopped for owner review. Step 9b not started |
 
 ## Known environment notes
 - `prisma migrate dev` names a new migration from the clock. Until 18-12-2026 that sorts before the existing Phase 2 migrations; rename the folder as the *Migration naming rule* says (CI refuses it otherwise).

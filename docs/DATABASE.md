@@ -12,7 +12,7 @@
 | Quantity | `NUMERIC(18,3)` | kg / litre units; `units.allowDecimal` blocks fractions for pcs |
 | VAT / commission rate | `NUMERIC(5,2)` / `NUMERIC(18,4)` | |
 | Business dates | `DATE` | invoice date has no time-zone ambiguity; "today" computed in Asia/Dhaka |
-| Audit timestamps | `TIMESTAMP(3)` stored UTC | displayed Asia/Dhaka |
+| Audit timestamps | `TIMESTAMP(3)` stored UTC (every connection of the application sets its time zone to UTC, whatever the server uses) | displayed Asia/Dhaka |
 | IDs | cuid text PK | human numbers (`INV-2627-000123`) are separate unique columns |
 
 ## 2. ERD (core financial & stock relationships)
@@ -340,7 +340,15 @@ The triggers above refuse every ordinary `INSERT`, `UPDATE`, `DELETE`, `TRUNCATE
 - The application connects as the role that **owns** the tables (README: the database is created `OWNER dms`). An owner can `ALTER TABLE … DISABLE TRIGGER`, drop or replace a trigger function, or drop a table. Anyone holding the application's database credentials, or a PostgreSQL superuser, can therefore still change posted data. Phase 6 (deployment) will separate a migration-owner role from a runtime role that has only data privileges.
 - Approval requests and audit entries need the application's write key (migration `…001100`). Without it, plain SQL can neither insert an approval request (pending or decided), nor decide, cancel, change or delete one, nor add an audit entry. With it — that is, for anyone who holds **both** the application server's environment (`DMS_DB_WRITE_KEY`) and the database login — the workflow rules still hold (pending first, a second entitled and active person decides, decided requests never change), but such a person can act in the name of any entitled user, as the application itself does after checking the session. The database checks who decides; it cannot check that that user really pressed the button. Keep the key only in the server's environment, never in the repository, and rotate it if it may have leaked (`.env.example`).
 - The owner role can also replace `dms_app_key_hash()` (registering a key of its own) with DDL, the same class of change as disabling a trigger above; Phase 6's separate roles close this too.
-- The key travels to PostgreSQL as a bound parameter, so it does not appear in `pg_stat_activity` or in statement logs; a server configured to log bind parameters (`log_parameter_max_length`, `auto_explain` with parameters) would record it, so do not enable that in production.
+- The key travels to PostgreSQL as a bound parameter, so it does not appear in `pg_stat_activity` or in statement logs; a server configured to log bind parameters (`log_parameter_max_length`, `auto_explain` with parameters) would record it, so do not enable that in production. The web server and the worker at their start, and `db:verify`, warn for each of `log_parameter_max_length` and `log_parameter_max_length_on_error` that is not `0` or cannot be read (P5-Q20). PostgreSQL's own default for the first is `-1`, so **set both once on every production server**, as the PostgreSQL superuser:
+
+  ```sql
+  ALTER SYSTEM SET log_parameter_max_length = 0;
+  ALTER SYSTEM SET log_parameter_max_length_on_error = 0;
+  SELECT pg_reload_conf();
+  ```
+
+  `auto_explain` has a setting of its own (`auto_explain.log_parameter_max_length`), which is not checked; set it to `0` too if that module is loaded.
 - Derived values that the application recomputes (for example `purchases.paymentStatus`) may be updated by plain SQL; they are never used as balances, which are always computed from the journal.
 
 So: protect the database credentials, take regular backups, and run `npm run db:verify` regularly.

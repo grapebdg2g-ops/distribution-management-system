@@ -452,6 +452,7 @@ A customer can be **opted out** of SMS, e-mail or both on the customer form (`cu
 
 ### 11.3 Delivery log, retry and templates
 - **Delivery log** (`/messaging`, `messaging:VIEW`): recipients are always masked; the text is on the message's own page. The CSV has no text and is audited.
+- **Opted out while waiting:** the worker checks again right before sending. The message is then not sent and shows as failed, "the customer has opted out of this channel".
 - **Queue again** (`messaging:CREATE`): only for a failed message; five more attempts. Refused if the customer has opted out since, or if it is an e-mail and no mail server is configured.
 - **Templates** (`/messaging/templates`, change with `messaging:EDIT`): one per event and channel; only the listed placeholders; changes are audited with the text before and after. A changed template affects messages queued afterwards.
 
