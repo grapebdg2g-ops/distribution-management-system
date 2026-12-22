@@ -1,6 +1,6 @@
 # Phase 5 Step 6f — E2E, full regression, security scan, dependency audit, Step 6 documentation: plan
 
-> **Status:** OWNER ACCEPTED (22-12-2026: "Accept and implement" — OD-15 and OD-16 as recommended). **Implemented 22-12-2026; awaiting owner review (S15).** Implementation record: §13. A new pre-existing finding needs an owner decision: OD-17 (§9).
+> **Status:** **OWNER APPROVED 22-12-2026** ("Approve 6f and OD-17a"; implementation `214ca19`, record §13). OD-17: owner chose (a); implementation paused because (a) cannot be built exactly as written (DEVELOPMENT.md decisions log, 22-12-2026).
 >
 > **Steps 6a–6e are complete and approved** (6e approved 22-12-2026). 6f adds no feature and no business rule; it closes Step 6.
 >
