@@ -29,6 +29,8 @@ interface SettingDef<T extends z.ZodTypeAny = z.ZodTypeAny> {
   adminOnly?: boolean;
   input: "boolean" | "text" | "number" | "select";
   options?: { value: string; label: string }[];
+  /** Shown read-only with this reason; the server refuses any change (Phase 5 Step 7, OD-22). */
+  unavailable?: string;
 }
 
 const def = <T extends z.ZodTypeAny>(d: SettingDef<T>) => d;
@@ -154,13 +156,20 @@ export const SETTINGS = {
   // ---------------- Notifications ----------------
   "notify.lowStock": def({ group: "NOTIFICATION", section: "In-app", label: "Notify on low stock", input: "boolean", schema: z.boolean(), default: true }),
   "notify.approvalPending": def({ group: "NOTIFICATION", section: "In-app", label: "Notify approvers of pending approvals", input: "boolean", schema: z.boolean(), default: true }),
-  "notify.smsInvoice": def({ group: "NOTIFICATION", section: "SMS / Email (Phase 5)", label: "Send invoice SMS to customers", input: "boolean", schema: z.boolean(), default: false }),
-  "notify.smsPayment": def({ group: "NOTIFICATION", section: "SMS / Email (Phase 5)", label: "Send payment confirmation SMS", input: "boolean", schema: z.boolean(), default: false }),
-  "notify.emailInvoice": def({ group: "NOTIFICATION", section: "SMS / Email (Phase 5)", label: "Email invoices to customers", input: "boolean", schema: z.boolean(), default: false }),
+  "notify.lowStockEmail": def({ group: "NOTIFICATION", section: "SMS / Email", label: "E-mail low-stock alerts to staff", help: "To active users who can view stock and have an e-mail address. Needs \"Notify on low stock\".", input: "boolean", schema: z.boolean(), default: false }),
+  "notify.lowStockSms": def({ group: "NOTIFICATION", section: "SMS / Email", label: "SMS low-stock alerts to staff", help: "Log-only: no SMS provider is approved, so SMS are recorded, not sent.", input: "boolean", schema: z.boolean(), default: false }),
+  "notify.smsPayment": def({ group: "NOTIFICATION", section: "SMS / Email", label: "Send payment confirmation SMS", help: "Log-only: no SMS provider is approved, so SMS are recorded, not sent. Customers who opted out are skipped.", input: "boolean", schema: z.boolean(), default: false }),
+  "notify.emailPayment": def({ group: "NOTIFICATION", section: "SMS / Email", label: "E-mail payment confirmations to customers", help: "Customers without an e-mail address or who opted out are skipped.", input: "boolean", schema: z.boolean(), default: false }),
   "notify.dueReminderDays": def({
-    group: "NOTIFICATION", section: "SMS / Email (Phase 5)", label: "Due reminder after (days)", input: "number",
+    group: "NOTIFICATION", section: "SMS / Email", label: "Due reminder after (days)", help: "Default overdue days in the due reminder filter.", input: "number",
     schema: z.coerce.number().int().min(0).max(365), default: 7,
   }),
+  "messaging.reminderRepeatDays": def({
+    group: "NOTIFICATION", section: "SMS / Email", label: "Days before a customer can be reminded again", help: "A due reminder to the same customer on the same channel is skipped within this many days.", input: "number",
+    schema: z.coerce.number().int().min(1).max(90), default: 7,
+  }),
+  "notify.smsInvoice": def({ group: "NOTIFICATION", section: "SMS / Email", label: "Send invoice SMS to customers", input: "boolean", schema: z.boolean(), default: false, unavailable: "Not available in Phase 5" }),
+  "notify.emailInvoice": def({ group: "NOTIFICATION", section: "SMS / Email", label: "Email invoices to customers", input: "boolean", schema: z.boolean(), default: false, unavailable: "Not available in Phase 5" }),
 } as const;
 
 export type SettingKey = keyof typeof SETTINGS;

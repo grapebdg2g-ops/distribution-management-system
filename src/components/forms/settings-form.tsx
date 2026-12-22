@@ -10,7 +10,7 @@ import { Alert } from "@/components/ui/alert";
 
 export interface SettingDefView {
   key: string; section: string; label: string; help?: string; input: "boolean" | "text" | "number" | "select";
-  options?: { value: string; label: string }[]; sensitive: boolean; adminOnly?: boolean;
+  options?: { value: string; label: string }[]; sensitive: boolean; adminOnly?: boolean; unavailable?: string;
 }
 
 export function SettingsForm({ defs, values, canEdit, canApprove, isAdmin = false }: { defs: SettingDefView[]; values: Record<string, unknown>; canEdit: boolean; canApprove: boolean; isAdmin?: boolean }) {
@@ -43,7 +43,7 @@ export function SettingsForm({ defs, values, canEdit, canApprove, isAdmin = fals
           <CardHeader title={section} />
           <CardBody className="grid gap-4 md:grid-cols-2">
             {defs.filter((d) => d.section === section).map((d) => {
-              const disabled = !canEdit || (d.sensitive && !canApprove) || (!!d.adminOnly && !isAdmin);
+              const disabled = !canEdit || (d.sensitive && !canApprove) || (!!d.adminOnly && !isAdmin) || !!d.unavailable;
               const id = `s-${d.key}`;
               const label = d.label;
               if (d.input === "boolean") {
@@ -52,6 +52,7 @@ export function SettingsForm({ defs, values, canEdit, canApprove, isAdmin = fals
                     <div>
                       <label htmlFor={id} className="flex items-center gap-1.5 text-sm font-medium text-zinc-800">{label}{d.sensitive && <Lock className="h-3.5 w-3.5 text-zinc-400" aria-label="Sensitive" />}</label>
                       {d.help && <p className="mt-0.5 text-xs text-zinc-500">{d.help}</p>}
+                      {d.unavailable && <p className="mt-0.5 text-xs font-medium text-zinc-500">{d.unavailable}</p>}
                       {fieldErrors[d.key] && <p className="text-xs text-red-600">{fieldErrors[d.key][0]}</p>}
                     </div>
                     <input id={id} type="checkbox" role="switch" className="mt-1 h-5 w-5 accent-brand-700" checked={!!v[d.key]} disabled={disabled} onChange={(e) => setV({ ...v, [d.key]: e.target.checked })} />

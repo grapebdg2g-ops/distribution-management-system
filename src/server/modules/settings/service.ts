@@ -79,6 +79,10 @@ export async function updateSettings(actor: AuthContext, values: Record<string, 
     if ("adminOnly" in def && def.adminOnly && !isAdminRole(actor)) {
       throw forbidden(`"${def.label}" can be changed only by an Admin or Super Admin`);
     }
+    if ("unavailable" in def && def.unavailable) {
+      fieldErrors[key] = [def.unavailable];
+      continue;
+    }
     const r = def.schema.safeParse(raw);
     if (!r.success) fieldErrors[key] = r.error.issues.map((i) => i.message);
     else parsed.push([key, r.data]);

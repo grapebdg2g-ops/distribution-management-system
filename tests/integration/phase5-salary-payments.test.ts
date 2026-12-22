@@ -721,6 +721,6 @@ describe("db:verify", () => {
   it("every check passes after the whole workflow", async () => {
     const results = await runChecks(url);
     expect(results.filter((r) => !r.ok)).toEqual([]);
-    expect(results.length).toBe(47);
+    expect(results.length).toBe(49); // + 2 Phase 5 Step 7 messaging checks
   });
 });

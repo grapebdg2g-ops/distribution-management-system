@@ -1,6 +1,6 @@
 # Phase 5 Step 7 — Messaging (M6): templates, opt-out, dedup, outbox, SMTP, SMS log-only driver, worker, three events: plan
 
-> **Status:** PLAN — written 22-12-2026 at the owner's request ("go ahead": Step 7 plan). **Implementation not yet authorized.** No code, migration, dependency or configuration change has been made for Step 7. Branch `phase-5` at `e2c39ef` when written.
+> **Status:** APPROVED 22-12-2026 — the owner accepted OD-18 – OD-24 as recommended and authorized implementation ("Accept and implement"). **7a implemented 22-12-2026, awaiting owner review (§13)**; 7b and 7c not started. Plan written at `e2c39ef`.
 >
 > **Parent plan:** `docs/PHASE5_PLAN.md` §4 M6, P5-Q15 – Q17, §15 row 7. Tags: **[P5-Q·]** = owner approved; **[RECOMMENDED]** = a technical way of carrying out an approved item, adding no business rule; **[OWNER DECISION OD-·]** = §10, needs the owner's answer.
 >
@@ -222,3 +222,65 @@ No other decision is needed: everything else carries out P5-Q15 – Q17 and M6.
   - Credentials only in environment variables.
 - **Databases:** the development database is not touched; scratch databases are created only for checks and dropped afterwards.
 - **Repository and PR:** the repository stays public; PR #4 stays Draft; no merge; no push to `main`. Step 8 is not started without the owner's approval.
+
+---
+
+## 13. Implementation record — 7a (22-12-2026)
+
+Owner decisions **OD-18 – OD-24 accepted as recommended** ("Accept and implement", 22-12-2026).
+
+**Delivered (§8 row 7a):**
+- **Dependency (OD-18):** `nodemailer` **10.6.10** (exact pin, MIT-0, no dependencies) and `@types/nodemailer` **8.0.2** (devDependency). `npm audit`: 0 vulnerabilities.
+- **Migrations** `20261222000100_phase5_messaging_enums` and `20261222000200_phase5_messaging` (docs/DATABASE.md §12). Schema diff empty; 38 migrations in order, existing ones unchanged.
+- **Outbox** `src/server/modules/messaging/outbox.ts`: `enqueueMessages(tx, drafts)` in the caller's transaction, inside a savepoint, so a refused message never fails the posting. It skips with a reason: template off, e-mail not configured (OD-19), no valid mobile, no e-mail address, already queued, could not queue.
+- **Drivers** `drivers.ts`:
+  - SMS **log-only** (one line with the mobile masked, no text; provider reference `LOG_ONLY`);
+  - SMTP e-mail through nodemailer (no transport is created without `SMTP_HOST`);
+  - `defaultDrivers()` refuses any `SMS_DRIVER` but `log`.
+- **Configuration** `config.ts`: `SMS_DRIVER`, `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_FROM`; errors name the variable, never the value; the status shown is only configured / not configured / invalid.
+- **Worker** `worker.ts` + `src/worker/main.ts`, `npm run worker` (`tsx --conditions=react-server`):
+  - stale `SENDING` reclaimed after 10 minutes;
+  - claim of 20 with `FOR UPDATE SKIP LOCKED`;
+  - back-off 1, 2, 4, 8, 16 minutes; `FAILED` after 5;
+  - audits only `MESSAGE_FAILED` (event, channel, attempts, sanitised reason — no recipient or text) and `WORKER_START` / `WORKER_STOP` (OD-23);
+  - SIGTERM finishes the round, then stops.
+- **Helpers** `src/lib/messaging.ts`: placeholders per event, validation, rendering, sample values, SMS length (GSM-7 / Unicode), masking, Bangladesh mobile and e-mail checks, error sanitising, back-off, status label "Logged only — no SMS provider" (OD-20).
+- **Settings:**
+  - new `notify.lowStockEmail`, `notify.lowStockSms`, `notify.emailPayment`, `messaging.reminderRepeatDays` (all off / 7 by default);
+  - `notify.smsInvoice` and `notify.emailInvoice` shown read-only "Not available in Phase 5", and the server refuses a change (OD-22);
+  - section renamed "SMS / Email".
+- **`db:verify` 47 → 49.**
+- **Docs:** README "Messaging worker", `.env.example` (`SMS_DRIVER="log"`, SMTP block; the unused Phase 1 placeholders `SMS_PROVIDER`, `SMS_API_URL`, `SMS_API_KEY`, `SMS_SENDER_ID` removed, because no provider is approved and they did nothing), docs/DATABASE.md §12.
+
+**Technical choices made while building (no business rule added; reported for review):**
+1. The sanitised reason is stored in the existing Phase 1 column `sms_logs.error` (the plan called it `lastError`); no second column.
+2. A column `attemptLimit` (5) carries OD-21's "attempts kept": a manual re-queue raises the limit by 5, and the guard allows nothing else.
+3. Reminder batch numbers `MSG-000001` use a database sequence, not the financial-year document numbering: a batch is not an accounting document, so a closed or locked year must not block a reminder. A rolled-back batch can leave a gap in these numbers.
+4. All writes to `sms_logs`, `message_batches` and `message_templates` need the application's attested transaction (the write key), like approvals and audit rows. Templates cannot be inserted or deleted outside a migration.
+5. Test wipe (`tests/helpers.ts` `freshDb`): it truncates every table, which would also empty `message_templates` through its foreign key to `users`. The wipe now copies the six templates and puts them back in the same transaction, without the editor. Test databases only.
+6. 7a wires no event yet: nothing in the application calls `enqueueMessages` until 7b, so the worker has nothing to send in normal use.
+
+**Tests (no real SMS or e-mail; e-mail through nodemailer's in-memory JSON transport):**
+- `tests/unit/messaging.test.ts` (11): placeholders, rendering, segments, masking, recipients, sanitising (secret, host, IP, URL, address, token, stack line removed), back-off, labels, configuration.
+- `tests/integration/phase5-messaging-outbox.test.ts` (15):
+  - queued in the transaction, and none after a rollback; dedup; e-mail not configured / configured; invalid recipients; template off;
+  - a refused message does not fail the posting;
+  - guards on all three tables (unattested write, delete, truncate, change of text or recipient, invalid state change, wrong recipient kind);
+  - log-only SMS (masked log line, no text); `SMS_DRIVER` refused;
+  - SMTP send, and no transport without `SMTP_HOST`;
+  - retry timing then `FAILED` with a sanitised reason and one audit row free of credentials, recipient and text; manual re-queue only with attempts kept and +5;
+  - three parallel claims never overlap;
+  - stale reclaim, and fail when no attempt is left;
+  - settings OD-22;
+  - `db:verify` passes, and reports a disabled guard.
+- Counts of `db:verify` checks in four existing tests updated from 47 to 49.
+
+**Results (22-12-2026):**
+- `tsc --noEmit` and `eslint .` clean; `next build` OK.
+- vitest **777 / 777** (70 files); E2E **66 / 66**.
+- `db:verify` **49 / 49** on the test and E2E databases; `db:check-migrations` 38 in order, existing unchanged.
+- Fresh scratch database: 38 migrations, schema diff empty.
+- **Upgrade** of a copy of the Step 6 E2E database (36 migrations, real Step 1–6 data): 36 → 38, schema diff empty, `migrate status` up to date, seed twice, `db:verify` 49 / 49. Journal entries, lines, customers, audit rows and salary sheets unchanged; six templates present; no customer opted out.
+- **Pre-check:** a copy with one row in `sms_logs` is refused with `DMS_MESSAGING_MIGRATION`, and the migration is not recorded as applied.
+- Worker run against the scratch database: started, audited `WORKER_START` / `WORKER_STOP`, stopped cleanly on SIGTERM; `SMS_DRIVER=twilio` refused at start-up.
+- Scratch databases dropped; the development database was not touched.

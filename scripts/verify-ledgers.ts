@@ -787,6 +787,41 @@ export const CHECKS: Check[] = [
                                AND c."isSystem" AND NOT c."isGroup" AND c."isActive")`,
     describe: (r) => `${r.problem} is missing or disabled`,
   },
+  {
+    name: "Messages: sent ones have a time and reference, failed ones a reason, attempts within the limit; each reminder batch's count equals its messages",
+    sql: `SELECT 'message ' || m."id" || ' (' || m."status"::text || ')' AS problem FROM "sms_logs" m
+           WHERE (m."status" = 'SENT' AND (m."sentAt" IS NULL OR m."providerRef" IS NULL OR m."attempts" < 1))
+              OR (m."status" <> 'SENT' AND m."sentAt" IS NOT NULL)
+              OR (m."status" = 'FAILED' AND (m."error" IS NULL OR m."attempts" < 1))
+              OR ((m."status" = 'SENDING') <> (m."claimedAt" IS NOT NULL))
+              OR m."attempts" > m."attemptLimit" OR m."attemptLimit" < 5
+              OR m."templateCode" IS DISTINCT FROM m."event"::text OR m."dedupKey" NOT LIKE m."event"::text || ':%'
+              OR NOT ((m."event" = 'LOW_STOCK' AND m."userId" IS NOT NULL AND m."customerId" IS NULL AND m."batchId" IS NULL)
+                   OR (m."event" = 'PAYMENT_RECEIVED' AND m."customerId" IS NOT NULL AND m."userId" IS NULL AND m."batchId" IS NULL)
+                   OR (m."event" = 'DUE_REMINDER' AND m."customerId" IS NOT NULL AND m."userId" IS NULL AND m."batchId" IS NOT NULL))
+          UNION ALL
+          SELECT 'reminder batch ' || b."batchNo" || ': ' || b."queuedCount" || ' queued, ' || COUNT(m."id") || ' messages'
+            FROM "message_batches" b LEFT JOIN "sms_logs" m ON m."batchId" = b."id"
+           GROUP BY b."id" HAVING COUNT(m."id") <> b."queuedCount"`,
+    describe: (r) => String(r.problem),
+  },
+  {
+    name: "Messaging is protected by the database: guards, no-truncate and the unique message key in place; one template per event and channel",
+    sql: `WITH need(tbl, name) AS (VALUES
+              ('sms_logs', 'sms_logs_guard'), ('sms_logs', 'dms_no_truncate'),
+              ('message_batches', 'message_batches_guard'), ('message_batches', 'dms_no_truncate'),
+              ('message_templates', 'message_templates_guard'), ('message_templates', 'dms_no_truncate'))
+          SELECT 'trigger ' || n.name || ' on ' || n.tbl || ' is missing or disabled' AS problem FROM need n
+           WHERE NOT EXISTS (SELECT 1 FROM pg_trigger g WHERE g.tgrelid = to_regclass('"' || n.tbl || '"') AND g.tgname = n.name AND g.tgenabled <> 'D')
+          UNION ALL
+          SELECT 'unique index sms_logs_dedupKey_key is missing'
+           WHERE NOT EXISTS (SELECT 1 FROM pg_index i WHERE i.indexrelid = to_regclass('"sms_logs_dedupKey_key"') AND i.indisunique)
+          UNION ALL
+          SELECT 'template ' || e.event || ' / ' || c.channel || ' is missing'
+            FROM unnest(enum_range(NULL::"MessageEvent")) e(event) CROSS JOIN unnest(enum_range(NULL::"Channel")) c(channel)
+           WHERE NOT EXISTS (SELECT 1 FROM "message_templates" t WHERE t."event" = e.event AND t."channel" = c.channel)`,
+    describe: (r) => String(r.problem),
+  },
 ];
 
 export type CheckResult = { name: string; ok: boolean; problems: string[] };

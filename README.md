@@ -28,7 +28,7 @@ Currency is BDT (৳), dates are DD-MM-YYYY, and the time zone is Asia/Dhaka.
    cp .env.example .env
    ```
    Edit `.env`: set `DATABASE_URL` and `TEST_DATABASE_URL`, then choose `SEED_ADMIN_PASSWORD` (at least 10 characters), `SEED_COMPANY_NAME` and `SEED_FY_START`, and set `DMS_DB_WRITE_KEY` to a new random value (`openssl rand -hex 32`). The database accepts approval requests and audit entries only from the application's transactions, which carry this key; without it the application cannot save anything that is audited.
-   **Never commit `.env`.** The SMS and SMTP gateway credentials also live only in `.env`; they are used from Phase 5.
+   **Never commit `.env`.** The SMTP credentials also live only in `.env` (SMS is log-only: no SMS provider is approved).
 
 3. **Install, migrate and seed:**
    ```bash
@@ -116,11 +116,22 @@ npm run db:verify
 ```
 This rebuilds every control figure from the immutable journal and stock ledgers: balanced entries, trial balance, party sub-ledgers, reversals, inventory quantity and value. It exits with code 1 if anything disagrees. Run it after a restore and periodically, for example after the nightly backup.
 
+## Messaging worker
+
+```bash
+npm run worker
+```
+Run it as a second, always-on process next to `npm start` (for example a second systemd service or PM2 app), with the **same** `.env`: it uses `DATABASE_URL` and `DMS_DB_WRITE_KEY`, because the database accepts message updates and audit rows only from the application. Postings queue their messages in the same transaction; the worker sends them afterwards, retries after 1, 2, 4, 8 and 16 minutes and marks a message failed after five attempts. If the worker is stopped, messages wait; no posting fails. Stop it with SIGTERM: it finishes the current round first. A worker stopped in the middle of a send can, after a restart, send that one message a second time.
+
+- **SMS** is log-only (`SMS_DRIVER="log"`): no SMS provider is approved, so SMS are written to the delivery log and the worker's output (mobile masked, no text) and are never sent. Any other `SMS_DRIVER` stops the worker.
+- **E-mail** goes through SMTP when `SMTP_HOST`, `SMTP_FROM` (and, if the server needs them, `SMTP_USER` / `SMTP_PASSWORD`) are set. Without `SMTP_HOST`, e-mail is "not configured" and none is queued. The worker never prints or stores these values; a failed send keeps only a short reason.
+
 ## Useful scripts
 
 | Command | What it does |
 |---|---|
 | `npm run dev` / `build` / `start` | Development server, production build, production server |
+| `npm run worker` | Messaging worker (sends queued SMS — log-only — and e-mail); run next to `npm start` |
 | `npm run typecheck` / `lint` | TypeScript and ESLint (including the rule that only the posting engine writes ledgers) |
 | `npm run test` / `test:unit` / `test:integration` / `test:e2e` | Automated tests |
 | `npm run db:migrate` | Apply pending migrations (`prisma migrate deploy`) |

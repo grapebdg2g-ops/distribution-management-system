@@ -430,7 +430,7 @@ describe("db:verify (36 → 38)", () => {
     const url = process.env.DATABASE_URL!;
     const ok = await runChecks(url);
     expect(ok.filter((r) => !r.ok)).toEqual([]);
-    expect(ok.length).toBe(47); // + 9 Phase 5 Step 6 staff / salary checks
+    expect(ok.length).toBe(49); // + 9 Phase 5 Step 6 staff / salary checks + 2 Phase 5 Step 7 messaging checks
     await prisma.$executeRawUnsafe(`ALTER TABLE "sales_targets" DISABLE TRIGGER "sales_targets_guard"`);
     try {
       const failed = (await runChecks(url)).filter((r) => !r.ok);

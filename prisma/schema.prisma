@@ -255,8 +255,16 @@ enum Channel {
 
 enum MessageStatus {
   QUEUED
+  SENDING // claimed by the worker (Phase 5 Step 7)
   SENT
   FAILED
+}
+
+/// Phase 5 messaging events (P5-Q16)
+enum MessageEvent {
+  LOW_STOCK
+  PAYMENT_RECEIVED
+  DUE_REMINDER
 }
 
 enum PermissionAction {
@@ -394,6 +402,9 @@ model User {
   salesTargetsUpdated SalesTarget[]           @relation("SalesTargetUpdatedBy")
   employeesCreated    Employee[]              @relation("EmployeeCreatedBy")
   employeesUpdated    Employee[]              @relation("EmployeeUpdatedBy")
+  messagesReceived    MessageLog[]            @relation("MessageRecipientUser")
+  messageBatches      MessageBatch[]
+  templatesUpdated    MessageTemplate[]
 
   @@map("users")
 }
@@ -810,6 +821,8 @@ model Customer {
   openingBalance     Decimal      @default(0) @db.Decimal(18, 2) // informational; posted via journal
   openingBalanceDate DateTime?    @db.Date
   isWalkIn           Boolean      @default(false) // the single "Walk-in Customer"
+  smsOptOut          Boolean      @default(false) // Phase 5 Step 7: no SMS to this customer
+  emailOptOut        Boolean      @default(false) // Phase 5 Step 7: no e-mail to this customer
   status             RecordStatus @default(ACTIVE)
   createdAt          DateTime     @default(now())
   updatedAt          DateTime     @updatedAt
@@ -824,6 +837,7 @@ model Customer {
   assignments      CustomerRepAssignment[]
   journalLines     JournalLine[]
   voucherLines     VoucherLine[]
+  messages         MessageLog[]
 
   @@index([name])
   @@index([areaId])
@@ -1879,40 +1893,79 @@ model Commission {
 
 // ============================ COMMUNICATION ==================================
 
+/// One template per event and channel (seeded by migration 20261222000200; code = event). Guarded: only
+/// subject, body and isActive change, by the application, with the editor recorded.
 model MessageTemplate {
-  id        String   @id @default(cuid())
-  code      String // INVOICE_CREATED, PAYMENT_RECEIVED, DUE_REMINDER ...
-  channel   Channel
-  subject   String? // email only
-  body      String // {{customer_name}}, {{amount}} placeholders
-  isActive  Boolean  @default(true)
-  updatedAt DateTime @updatedAt
+  id          String       @id @default(cuid())
+  code        String // = event
+  event       MessageEvent
+  channel     Channel
+  subject     String? // e-mail only
+  body        String // {{placeholders}} of the event (src/lib/messaging.ts)
+  isActive    Boolean      @default(true)
+  updatedById String?
+  updatedBy   User?        @relation(fields: [updatedById], references: [id], onDelete: Restrict)
+  updatedAt   DateTime     @updatedAt
 
   @@unique([code, channel])
   @@map("message_templates")
 }
 
-/// sms_logs + email history in one table, split by channel
+/// Outbox and delivery log (SMS and e-mail, split by channel). Queued in the business transaction, sent by the
+/// worker (`npm run worker`). Guarded: never deleted; recipient, text, event and key never change.
 model MessageLog {
-  id           String        @id @default(cuid())
-  channel      Channel
-  recipient    String
-  subject      String?
-  body         String
-  templateCode String?
-  entity       String?
-  entityId     String?
-  status       MessageStatus @default(QUEUED)
-  providerRef  String?
-  error        String?
-  attempts     Int           @default(0)
-  createdById  String?
-  createdAt    DateTime      @default(now())
-  sentAt       DateTime?
+  id            String        @id @default(cuid())
+  event         MessageEvent
+  channel       Channel
+  recipient     String // as sent
+  subject       String? // e-mail only
+  body          String // rendered text, as sent
+  templateCode  String? // = event
+  entity        String?
+  entityId      String?
+  dedupKey      String        @unique // event:document or batch:recipient:channel
+  customerId    String?
+  customer      Customer?     @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  userId        String? // low-stock recipient (staff)
+  user          User?         @relation("MessageRecipientUser", fields: [userId], references: [id], onDelete: Restrict)
+  batchId       String?
+  batch         MessageBatch? @relation(fields: [batchId], references: [id], onDelete: Restrict)
+  status        MessageStatus @default(QUEUED)
+  providerRef   String? // LOG_ONLY for the SMS log-only driver
+  error         String? // sanitised, ≤ 300 characters
+  attempts      Int           @default(0)
+  attemptLimit  Int           @default(5)
+  nextAttemptAt DateTime      @default(now())
+  claimedAt     DateTime?
+  createdById   String?
+  createdAt     DateTime      @default(now())
+  sentAt        DateTime?
 
   @@index([channel, createdAt])
   @@index([status])
+  @@index([status, nextAttemptAt])
+  @@index([customerId, event, channel])
+  @@index([batchId])
   @@map("sms_logs")
+}
+
+/// A manual due-reminder batch (MSG-000001 …): what was queued and what was skipped. Written once, never changed.
+model MessageBatch {
+  id           String    @id @default(cuid())
+  batchNo      String    @unique
+  channels     Channel[]
+  filters      Json
+  queuedCount  Int
+  skippedCount Int
+  skipped      Json
+  createdById  String
+  createdBy    User      @relation(fields: [createdById], references: [id], onDelete: Restrict)
+  createdAt    DateTime  @default(now())
+
+  messages MessageLog[]
+
+  @@index([createdAt])
+  @@map("message_batches")
 }
 
 model Notification {

@@ -601,9 +601,9 @@ describe("payments, payment reversals and sheet reversals (S5-pay, S6, S8, S9, S
     expect((await prisma.salarySheet.findUniqueOrThrow({ where: { id: sheet.id } })).status).toBe("REVERSED");
   });
 
-  it("db:verify passes on all of this and its count is fixed at 47", async () => {
+  it("db:verify passes on all of this and its count is fixed at 49", async () => {
     const results = await runChecks(process.env.DATABASE_URL!);
-    expect(results.length).toBe(47);
+    expect(results.length).toBe(49); // + 2 Phase 5 Step 7 messaging checks
     const failed = results.filter((r) => !r.ok);
     expect(failed, JSON.stringify(failed, null, 2)).toEqual([]);
   });
