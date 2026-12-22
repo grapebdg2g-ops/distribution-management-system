@@ -456,9 +456,9 @@ A customer can be **opted out** of SMS, e-mail or both on the customer form (`cu
 - **Templates** (`/messaging/templates`, change with `messaging:EDIT`): one per event and channel; only the listed placeholders; changes are audited with the text before and after. A changed template affects messages queued afterwards.
 
 ## 12. Reports (Phase 5 Step 8, being built)
-Plan: docs/PHASE5_STEP8_PLAN.md (P5-Q11, Q13, OD-25 – OD-30). Built so far (8a, 8b): the catalogue; sales, collections, receivables, gross profit, stock, purchases and supplier dues.
+Plan: docs/PHASE5_STEP8_PLAN.md (P5-Q11, Q13, OD-25 – OD-30). Built so far (8a – 8c): the catalogue with 32 reports; Excel and PDF for the older registers, statements and salary reports; payslip PDF.
 
-- **`/reports`** lists only what the user may open: `reports:VIEW` and the view permission of the report's module (sales, collections and gross profit: `sales`; field cash: also `sr`; receivables: `customers`; stock: `stock`; purchases: `purchases`; supplier dues: `suppliers`). Not for SR self-service accounts.
+- **`/reports`** lists only what the user may open: `reports:VIEW` and the view permission of the report's module (sales, collections and gross profit: `sales`; field cash: also `sr`; receivables: `customers`; stock: `stock`; purchases: `purchases`; supplier dues: `suppliers`; SR/DSR, commission and targets: `sr`; delivery log: `messaging`). Not for SR self-service accounts.
 - **Excel, PDF, CSV** need `reports:EXPORT`; **Print** needs `reports:PRINT`. All show the screen's figures, with company, filters, user and time.
 - **Limits:** 24 months; 10,000 rows for Excel and CSV; 2,000 for PDF and print. Above a limit the file is refused, never cut.
 - **Every export file is in the audit log** (`EXPORT`): report, format, filters and row count, never the data. This covers the CSV exports of the other menus too.
@@ -467,3 +467,6 @@ Plan: docs/PHASE5_STEP8_PLAN.md (P5-Q11, Q13, OD-25 – OD-30). Built so far (8a
 - **Receivables and supplier dues** show any past day as it was: a later payment, return or reversal is not yet counted. The due list in the Customers menu works the same way. SR/DSR and area are the customer's today.
 - **Gross profit** = net sales − cost of goods sold + cost of returned goods put back in stock.
 - **Slow stock:** in stock and not sold in the last N days (default 90). **Never sold:** in stock with no posted sale. **Reorder list:** active products at or below their minimum.
+- **SR/DSR:** balances and statement come from the ledger. Lists of deposits, write-offs and offsets show reversed documents but do not count them. Commission statements show every status unless one is chosen.
+- **Older reports:** sales registers (`sales:EXPORT`, gross profit also `reports:EXPORT`), financial statements (`reports:EXPORT`) and salary reports (`salary:EXPORT`) give Excel, PDF and CSV from their own pages, with the same limits and audit.
+- **Payslip PDF:** button on the payslip page; `salary:VIEW`, posted sheets only.

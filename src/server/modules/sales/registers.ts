@@ -2,7 +2,10 @@ import "server-only";
 import { settlementText } from "@/lib/sales-calc";
 import { prisma, Prisma } from "../../db";
 import { D, dec, moneyStr } from "@/lib/money";
+import { formatDate } from "@/lib/dates";
 import { EXPORT_LIMITS } from "../../reports/export-audit";
+import { columnsOf, rowOf, type Cells } from "../../reports/from-cells";
+import type { ReportTable } from "../../reports/types";
 
 /**
  * Basic sales registers (plan §1.9). Read-only views over posted documents; every figure comes from
@@ -149,6 +152,28 @@ export async function registerCsv(tab: RegisterTab, f: RegisterFilter, fmt: (iso
   return { count: d.rows.length, rows: [["Date", "Invoice", "Customer", "Net sales", "Cost of sale", "Returns", "Cost returned to stock", "Gross profit", "Margin %"],
     ...d.rows.map((r) => [fmt(iso(r.date)), r.invoiceNo, r.customer, r.netSales, r.cogs, r.returns, r.returnedCost, r.profit, r.margin ?? ""]),
     ["", "Total", "", d.totals.netSales, d.totals.cogs, d.totals.returns, d.totals.returnedCost, d.totals.profit, d.totals.margin ?? ""]] };
+}
+
+/** Column types of each register's CSV, for the Excel and PDF table made from the same rows. */
+const TYPES: Record<RegisterTab, string> = { sales: "tttttmmmmmmmmt", collections: "tttttttmt", returns: "ttttttmmmmmt", profit: "tttmmmmmp" };
+const NOTES: Record<RegisterTab, string[]> = {
+  sales: ["A reversed invoice is listed but not counted in the total."],
+  collections: ["A reversed receipt is listed but not counted in the total."],
+  returns: [],
+  profit: ["Net sales are line totals less the invoice discount, without VAT, delivery charge and round-off. Cost of sale comes from the stock ledger.", "Returns of an invoice are taken off that invoice, whatever their date. Goods returned damaged do not give their cost back."],
+};
+
+export async function registerTable(tab: RegisterTab, f: RegisterFilter, rows: Cells): Promise<ReportTable> {
+  const [rep, customer] = await Promise.all([
+    f.salesRepId ? prisma.salesRepresentative.findUnique({ where: { id: f.salesRepId }, select: { employee: { select: { name: true } } } }) : null,
+    f.customerId ? prisma.customer.findUnique({ where: { id: f.customerId }, select: { name: true } }) : null,
+  ]);
+  const filters: [string, string][] = [["Period", `${formatDate(f.from)} to ${formatDate(f.to)}`]];
+  if (f.channel && (tab === "sales" || tab === "profit")) filters.push(["Channel", f.channel === "WHOLESALE" ? "Wholesale" : "Retail"]);
+  if (f.salesRepId) filters.push(["SR / DSR", rep?.employee.name ?? "Unknown"]);
+  if (f.customerId) filters.push(["Customer", customer?.name ?? "Unknown"]);
+  if (f.search) filters.push(["Search", f.search]);
+  return { title: `${REGISTER_TABS[tab]} register`, filters, columns: columnsOf(rows[0], TYPES[tab]), rows: rows.slice(1, -1).map(rowOf), totals: rowOf(rows.at(-1)!), notes: NOTES[tab], fileName: `${tab}-register-${f.from}-to-${f.to}` };
 }
 
 export { settlementText };

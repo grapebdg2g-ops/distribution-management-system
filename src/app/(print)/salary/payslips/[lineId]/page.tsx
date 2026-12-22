@@ -12,7 +12,7 @@ export const metadata = { title: "Payslip" };
 
 const n = (v: string) => formatBDT(v, { symbol: false });
 
-/** Payslip (Phase 5 Step 6e; S14: salary:VIEW, browser print; OD-12: posted sheets with pay only). A4, print CSS only. */
+/** Payslip (Phase 5 Step 6e; S14: salary:VIEW, browser print or PDF; OD-12: posted sheets with pay only). A4, print CSS only. */
 export default async function PayslipPage({ params }: { params: Promise<{ lineId: string }> }) {
   const { allowed } = await pageAccess("salary");
   if (!allowed) return <AccessDenied />;
@@ -24,7 +24,7 @@ export default async function PayslipPage({ params }: { params: Promise<{ lineId
   return (
     <div className="mx-auto max-w-3xl p-6 text-sm text-black print:p-0">
       <style>{"@page { size: A4; margin: 15mm; } @media print { body { background: #fff; } }"}</style>
-      <PrintControls />
+      <PrintControls><a href={`/api/v1/salary/payslips/${p.lineId}?format=pdf`} className="rounded-md border border-zinc-300 px-3 py-1.5 text-sm text-zinc-700 hover:bg-zinc-50">Download PDF</a></PrintControls>
       <div data-testid="payslip">
         <header className="mb-4 border-b border-zinc-300 pb-3 text-center">
           <div className="text-lg font-bold">{company.name}</div>

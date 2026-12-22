@@ -1,14 +1,14 @@
 import { Fragment } from "react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { Download } from "lucide-react";
 import { pageAccess } from "@/server/auth/current";
 import { can } from "@/server/auth/session";
 import { AppError } from "@/server/errors";
 import { prisma } from "@/server/db";
-import { assertReportAccess, defaults, isReport, REPORTS, runReport, type ReportKey } from "@/server/modules/accounting/reports";
+import { assertReportAccess, defaults, isReport, REPORTS, runReport, statementSize, type ReportKey } from "@/server/modules/accounting/reports";
 import type { balanceSheet, cashFlow, cashPosition, generalLedger, profitLoss, supplierStatement, trialBalance } from "@/server/modules/accounting/statements";
 import { AccessDenied, PageHeader } from "@/components/ui/page";
+import { ExportLinks } from "@/components/ui/export-links";
 import { Card, CardHeader } from "@/components/ui/card";
 import { Table, THead, TBody, Th, Td, EmptyRow } from "@/components/ui/table";
 import { Alert } from "@/components/ui/alert";
@@ -57,15 +57,14 @@ export default async function StatementPage({ params, searchParams }: { params: 
     if (e instanceof AppError && (e.code === "VALIDATION_ERROR" || e.code === "NOT_FOUND")) problem = e.message; else throw e;
   }
   const qs = new URLSearchParams(Object.entries({ ...p, asOf: AS_OF.has(report) ? d.asOf : undefined, from: AS_OF.has(report) ? undefined : d.from, to: AS_OF.has(report) ? undefined : d.to }).filter(([, v]) => v) as [string, string][]);
-  qs.set("format", "csv");
 
   return (
     <>
       <PageHeader title={REPORTS[report]}
         description={<span><Link href="/accounting/statements" className="text-brand-700 hover:underline print:hidden">← Statements</Link><span className="hidden print:inline">{AS_OF.has(report) ? `As at ${formatDate(d.asOf)}` : `${formatDate(d.from)} to ${formatDate(d.to)}`}</span></span>}
-        actions={<div className="flex gap-2 print:hidden">
+        actions={<div className="flex flex-wrap gap-2 print:hidden">
           <PrintButton />
-          {can(auth, "reports", "EXPORT") && data !== null && <a href={`/api/v1/accounting/reports/${report}?${qs}`} className="inline-flex h-10 items-center gap-2 rounded-lg px-4 text-sm font-medium text-zinc-700 ring-1 ring-zinc-200 hover:bg-zinc-50"><Download className="h-4 w-4" />Export CSV</a>}
+          {can(auth, "reports", "EXPORT") && data !== null && <ExportLinks href={`/api/v1/accounting/reports/${report}?${qs}`} rows={statementSize(data)} />}
         </div>} />
       <Card className="mb-4 print:hidden">
         <div className="flex flex-wrap items-center gap-3 p-3">

@@ -2,12 +2,12 @@ import "server-only";
 import { prisma } from "../db";
 import { AppError } from "../errors";
 import { audit } from "../audit";
+import { EXPORT_LIMITS } from "@/lib/export-limits";
 import type { AuthContext } from "../auth/session";
 
 export type Meta = { ip?: string | null; requestId?: string | null };
 
-/** OD-29 (22-12-2026): an export above its limit is refused with a message, never cut silently. */
-export const EXPORT_LIMITS = { csv: 10_000, xlsx: 10_000, pdf: 2_000, print: 2_000 } as const;
+export { EXPORT_LIMITS };
 export type ExportFormat = keyof typeof EXPORT_LIMITS;
 
 export function assertExportSize(rows: number, format: ExportFormat) {

@@ -6,13 +6,16 @@ import { parseInput } from "../../validate";
 import type { AuthContext } from "../../auth/session";
 import { SALARY_REPORT_MAX_MONTHS, salaryReportQuerySchema, type SalaryReportQuery } from "@/lib/validation/salary";
 import { monthLabel } from "@/lib/salary-calc";
-import { monthsBetween, monthStartEnd } from "@/lib/target-calc";
+import { monthsBetween, monthStartEnd, shiftMonth } from "@/lib/target-calc";
 import { D, dec, moneyStr, type Dec } from "@/lib/money";
 import { dbDateToISO, formatDate, isValidISODate, isoToDbDate, monthStartISO, todayISO } from "@/lib/dates";
 import { lineSettlement, paidByLine } from "./payments";
 import { userNames } from "./structures";
 import { SALARY_REPORT_ENTITY } from "./masking";
 import type { Meta } from "./shared";
+import { assertExportSize, EXPORT_LIMITS } from "../../reports/export-audit";
+import { columnsOf, rowOf, type Cells } from "../../reports/from-cells";
+import { displayValue, type ReportTable } from "../../reports/types";
 
 /**
  * Phase 5 Step 6e (docs/PHASE5_STEP6E_PLAN.md §5; parent plan §9.1; S12, C5): salary reports. One query per report
@@ -45,12 +48,6 @@ export function monthRange(q: { from?: string; to?: string }) {
   const months = monthsBetween(from, to);
   if (months.length > SALARY_REPORT_MAX_MONTHS) throw bad("to", `Choose at most ${SALARY_REPORT_MAX_MONTHS} months`);
   return { from, to, months, start: `${from}-01`, end: monthStartEnd(to).end };
-}
-
-function shiftMonth(month: string, by: number) {
-  const [y, m] = month.split("-").map(Number);
-  const t = y * 12 + (m - 1) + by;
-  return `${Math.floor(t / 12)}-${String((t % 12) + 1).padStart(2, "0")}`;
 }
 
 /** A date range (YYYY-MM-DD): default this month to today; at most 24 months. */
@@ -241,7 +238,7 @@ const NON_PAYROLL_LABEL: Record<string, string> = { EXPENSE: "Expenses", VOUCHER
  * non-payroll by source (e.g. the Phase 4 "Employee Salaries" expense category) and the year-end close. The three add
  * up to the 6100 ledger movement, worked out separately as a check, so double recording is visible.
  */
-export async function payroll6100Report(q: SalaryReportQuery) {
+export async function payroll6100Report(q: SalaryReportQuery, documentLimit = 2000) {
   const range = monthRange(q);
   const groups = await prisma.$queryRaw<{ month: string; source: string; orig: string | null; payroll: boolean; net: string }[]>`
     SELECT to_char(l."date", 'YYYY-MM') AS month, e."source"::text AS source, o."source"::text AS orig, dms_is_salary_entry(e."id") AS payroll,
@@ -287,13 +284,14 @@ export async function payroll6100Report(q: SalaryReportQuery) {
      WHERE l."date" BETWEEN ${range.start}::date AND ${range.end}::date AND e."source" <> 'YEAR_END_CLOSE' AND NOT dms_is_salary_entry(e."id")
      GROUP BY e."id", e."entryNo", e."date", e."source", o."source", e."narration"
      ORDER BY e."date", e."entryNo"
-     LIMIT 2000`;
+     LIMIT ${documentLimit + 1}`;
   const sum = (k: "payroll" | "nonPayrollTotal" | "yearEnd" | "total" | "ledger") => moneyStr(months.reduce((a, m) => a.plus(dec(m[k])), new D(0)));
   return {
     from: range.from, to: range.to, months,
     totals: { payroll: sum("payroll"), nonPayroll: sum("nonPayrollTotal"), yearEnd: sum("yearEnd"), total: sum("total"), ledger: sum("ledger") },
     matches: months.every((m) => m.matches),
-    documents: documents.map((x) => ({ id: x.id, entryNo: x.entryNo, date: iso(x.date), source: x.source, label: labelOf(x), narration: x.narration, amount: moneyStr(x.net) })),
+    documentsTruncated: documents.length > documentLimit,
+    documents: documents.slice(0, documentLimit).map((x) => ({ id: x.id, entryNo: x.entryNo, date: iso(x.date), source: x.source, label: labelOf(x), narration: x.narration, amount: moneyStr(x.net) })),
   };
 }
 
@@ -310,29 +308,44 @@ export async function runSalaryReport(report: SalaryReportKey, raw: unknown) {
   }
 }
 
-type Cell = string | number | null | undefined;
 const f = (d: string) => formatDate(d);
 
-/** The report as CSV rows; audited EXPORT with the filters and row count (parent §9.2). No exported data is stored. */
-export async function exportSalaryReportCsv(actor: AuthContext, report: SalaryReportKey, raw: unknown, meta: Meta): Promise<{ fileName: string; rows: Cell[][] }> {
+/** Rows a file of this report has, for the size limit (OD-29). */
+export const salaryReportSize = (r: Awaited<ReturnType<typeof runSalaryReport>>) =>
+  "documents" in r ? Math.max(r.months.length, r.documentsTruncated ? EXPORT_LIMITS.csv + 1 : r.documents.length) : r.rows.length;
+
+/**
+ * The report as a file: CSV rows and, made from the same rows, the table for Excel and PDF. Refused above the limits of OD-29;
+ * audited EXPORT with the filters and row count (parent §9.2). No exported data is stored.
+ */
+export async function exportSalaryReport(actor: AuthContext, report: SalaryReportKey, raw: unknown, format: "csv" | "xlsx" | "pdf", meta: Meta): Promise<{ fileName: string; rows: Cells; table: ReportTable }> {
   const q = parseInput(salaryReportQuerySchema, raw ?? {});
-  let rows: Cell[][];
+  let rows: Cells;
   let name: string;
   let count: number;
+  let shape: Pick<ReportTable, "columns" | "rows" | "totals" | "strong" | "more" | "notes">;
+  let about: [string, string][];
+  const range = (r: { from: string; to: string }): [string, string] => ["Months", `${monthLabel(`${r.from}-01`)} to ${monthLabel(`${r.to}-01`)}`];
   switch (report) {
     case "payable": {
       const r = await payableReport(q);
       rows = [[SALARY_REPORTS.payable, `As at ${f(r.asOf)}`], [], ["Employee code", "Employee", "Month", "Sheet", "Net", "Paid", "Reversed", "Unpaid"],
         ...r.rows.map((x) => [x.employee.code, x.employee.name, x.monthLabel, x.sheetNo, x.net, x.paid, x.reversed, x.unpaid]),
         ["", "Total", "", "", "", "", "", r.total], ...(r.ledger !== null ? [["", "2410 Salaries Payable (Payroll) balance", "", "", "", "", "", r.ledger]] : [])];
-      name = `salary-payable-${r.asOf}`; count = r.rows.length; break;
+      name = `salary-payable-${r.asOf}`; count = r.rows.length;
+      about = [["As at", f(r.asOf)], ...(r.from && r.to ? [range({ from: r.from, to: r.to })] : [])];
+      shape = { columns: columnsOf(rows[2], "ttttmmmm"), rows: rows.slice(3, 3 + count).map(rowOf), totals: rowOf(rows[3 + count]), notes: r.ledger !== null ? [`2410 Salaries Payable (Payroll) balance: ${displayValue(r.ledger, "money")}`] : [] };
+      break;
     }
     case "payments": {
       const r = await paymentsReport(q);
       rows = [[SALARY_REPORTS.payments, `${f(r.from)} to ${f(r.to)}`], [], ["Date", "Type", "Number", "Payment", "Employee code", "Employee", "Month", "Sheet", "Account", "Amount", "Reference", "By", "Reversal", "Reason"],
         ...r.rows.map((x) => [f(x.date), x.kind === "PAYMENT" ? "Payment" : "Reversal", x.number, x.paymentNo, x.employee.code, x.employee.name, x.monthLabel, x.sheetNo, x.account, x.amount, x.reference, x.by, x.reversalNo, x.reason]),
         [], ["", "Paid", "", "", "", "", "", "", "", r.paid], ["", "Reversed", "", "", "", "", "", "", "", r.reversed], ["", "Net", "", "", "", "", "", "", "", r.net]];
-      name = `salary-payments-${r.from}-to-${r.to}`; count = r.rows.length; break;
+      name = `salary-payments-${r.from}-to-${r.to}`; count = r.rows.length;
+      about = [["Period", `${f(r.from)} to ${f(r.to)}`]];
+      shape = { columns: columnsOf(rows[2], "tttttttttmtttt"), ...withTotals(rows.slice(3)), totals: null, notes: [] };
+      break;
     }
     case "employee-history": {
       const r = await employeeHistoryReport(q);
@@ -341,7 +354,13 @@ export async function exportSalaryReportCsv(actor: AuthContext, report: SalaryRe
         ...r.rows.map((x) => [x.monthLabel, x.sheetNo, x.status, x.gross, x.allowances, x.deductions, x.net, x.paid, x.reversed, x.unpaid]),
         ["Total (posted)", "", "", r.totals.gross, r.totals.allowances, r.totals.deductions, r.totals.net, r.totals.paid, "", r.totals.unpaid], [],
         ["Structure from", "Gross", "Components"], ...r.structures.map((s) => [f(s.effectiveFrom), s.gross, s.components.map((c) => `${c.name} (${c.type === "ALLOWANCE" ? "+" : "−"}${c.amount})`).join("; ")])];
-      name = `salary-history-${r.employee.code}-${r.from}-to-${r.to}`; count = r.rows.length; break;
+      name = `salary-history-${r.employee.code}-${r.from}-to-${r.to}`; count = r.rows.length;
+      about = [["Employee", `${r.employee.name} (${r.employee.code})`], range(r)];
+      shape = {
+        columns: columnsOf(rows[2], "tttmmmmmmm"), rows: rows.slice(3, 3 + count).map(rowOf), totals: rowOf(rows[3 + count]), notes: ["A reversed sheet is listed but not counted in the total."],
+        more: [{ title: "Salary structures", columns: columnsOf(rows[5 + count], "tmt"), rows: rows.slice(6 + count).map(rowOf) }],
+      };
+      break;
     }
     case "components": {
       const r = await componentsReport(q);
@@ -349,21 +368,43 @@ export async function exportSalaryReportCsv(actor: AuthContext, report: SalaryRe
         ["Month", "Sheet", "Employee code", "Employee", "Component", "Type", "Recurring", "Amount", "Corrects sheet", "Note"],
         ...r.rows.map((x) => [x.monthLabel, x.sheetNo, x.employee.code, x.employee.name, x.name, x.type === "ALLOWANCE" ? "Allowance" : "Deduction", x.recurring ? "Recurring" : "One-time", x.amount, x.adjusts?.sheetNo ?? "", x.note]),
         [], ["", "", "", "", "Total allowances", "", "", r.allowances], ["", "", "", "", "Total deductions", "", "", r.deductions]];
-      name = `salary-components-${r.from}-to-${r.to}`; count = r.rows.length; break;
+      name = `salary-components-${r.from}-to-${r.to}`; count = r.rows.length;
+      about = [range(r)];
+      shape = { columns: columnsOf(rows[2], "tttttttmtt"), ...withTotals(rows.slice(3)), totals: null, notes: [] };
+      break;
     }
     case "payroll-6100": {
-      const r = await payroll6100Report(q);
+      const r = await payroll6100Report(q, EXPORT_LIMITS.csv);
+      assertExportSize(salaryReportSize(r), format);
       rows = [[SALARY_REPORTS["payroll-6100"], `${monthLabel(`${r.from}-01`)} to ${monthLabel(`${r.to}-01`)}`], [],
         ["Month", "Payroll (salary sheets)", "Non-payroll", "Non-payroll detail", "Year-end close", "Total", "6100 ledger", "Matches"],
         ...r.months.map((m) => [m.monthLabel, m.payroll, m.nonPayrollTotal, m.nonPayroll.map((x) => `${x.label}: ${x.amount}`).join("; "), m.yearEnd, m.total, m.ledger, m.matches ? "Yes" : "No"]),
         ["Total", r.totals.payroll, r.totals.nonPayroll, "", r.totals.yearEnd, r.totals.total, r.totals.ledger, r.matches ? "Yes" : "No"], [],
         ["Non-payroll documents"], ["Date", "Entry", "Source", "Narration", "Amount"], ...r.documents.map((x) => [f(x.date), x.entryNo, x.label, x.narration, x.amount])];
-      name = `salary-6100-${r.from}-to-${r.to}`; count = r.months.length; break;
+      name = `salary-6100-${r.from}-to-${r.to}`; count = r.months.length;
+      about = [range(r)];
+      shape = {
+        columns: columnsOf(rows[2], "tmmtmmmt"), rows: rows.slice(3, 3 + count).map(rowOf), totals: rowOf(rows[3 + count]), notes: [],
+        more: [{ title: "Non-payroll documents", columns: columnsOf(rows[6 + count], "ttttm"), rows: rows.slice(7 + count).map(rowOf) }],
+      };
+      break;
     }
   }
+  assertExportSize(count, format);
   const filters = Object.fromEntries(Object.entries(q).filter(([k, v]) => k !== "format" && v !== undefined && v !== ""));
-  await audit(prisma, { userId: actor.user.id, action: "EXPORT", entity: SALARY_REPORT_ENTITY, entityId: report, after: { format: "CSV", report, filters, rowCount: count }, ...meta });
-  return { fileName: `${name}.csv`, rows };
+  await audit(prisma, { userId: actor.user.id, action: "EXPORT", entity: SALARY_REPORT_ENTITY, entityId: report, after: { format: format.toUpperCase(), report, filters, rowCount: count }, ...meta });
+  const chosen: [string, string][] = [];
+  if (q.employeeId && report !== "employee-history" && report !== "payroll-6100") chosen.push(["Employee", (await prisma.employee.findUnique({ where: { id: q.employeeId }, select: { name: true } }))?.name ?? "Unknown"]);
+  if (q.moneyAccountId && report === "payments") chosen.push(["Account", (await prisma.moneyAccount.findUnique({ where: { id: q.moneyAccountId }, select: { name: true } }))?.name ?? "Unknown"]);
+  if (q.type && report === "components") chosen.push(["Type", q.type === "ALLOWANCE" ? "Allowances" : "Deductions"]);
+  return { fileName: `${name}.csv`, rows, table: { title: SALARY_REPORTS[report], filters: [...about, ...chosen], fileName: name, ...shape } };
+}
+
+/** Rows followed by a blank line and their totals: the totals bold. */
+function withTotals(cells: Cells) {
+  const end = cells.findIndex((r) => !r.length);
+  const rows = [...cells.slice(0, end), ...cells.slice(end + 1)].map(rowOf);
+  return { rows, strong: rows.map((_, i) => i).slice(end) };
 }
 
 // ───────────────────────────── Payslip (S14, OD-12) ─────────────────────────────
@@ -399,3 +440,11 @@ export async function getPayslip(lineId: string) {
     paid: s.paid, reversed: s.reversed, unpaid: s.unpaid, asOf: todayISO(),
   };
 }
+
+/** The payslip as a PDF (S14: the same permission and content as the page); audited like every file, without amounts. */
+export async function exportPayslip(actor: AuthContext, lineId: string, meta: Meta) {
+  const slip = await getPayslip(lineId);
+  await audit(prisma, { userId: actor.user.id, action: "EXPORT", entity: SALARY_REPORT_ENTITY, entityId: "payslip", after: { format: "PDF", report: "payslip", filters: { lineId, sheetNo: slip.sheet.sheetNo }, rowCount: 1 }, ...meta });
+  return slip;
+}
+export type Payslip = Awaited<ReturnType<typeof getPayslip>>;

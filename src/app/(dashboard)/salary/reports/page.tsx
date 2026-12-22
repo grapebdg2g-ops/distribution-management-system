@@ -1,19 +1,20 @@
 import Link from "next/link";
-import { Download } from "lucide-react";
 import { pageAccess } from "@/server/auth/current";
 import { can } from "@/server/auth/session";
 import { AppError } from "@/server/errors";
 import { prisma } from "@/server/db";
-import { isSalaryReport, runSalaryReport, SALARY_REPORTS, type SalaryReportKey, type componentsReport, type employeeHistoryReport, type payableReport, type paymentsReport, type payroll6100Report } from "@/server/modules/salary/reports";
+import { isSalaryReport, runSalaryReport, SALARY_REPORTS, salaryReportSize, type SalaryReportKey, type componentsReport, type employeeHistoryReport, type payableReport, type paymentsReport, type payroll6100Report } from "@/server/modules/salary/reports";
 import { AccessDenied, PageHeader } from "@/components/ui/page";
+import { ExportLinks } from "@/components/ui/export-links";
 import { Card, CardHeader } from "@/components/ui/card";
 import { Table, THead, TBody, Th, Td, EmptyRow } from "@/components/ui/table";
 import { Alert } from "@/components/ui/alert";
 import { AsOfDate, DateRange, FilterSelect } from "@/components/ui/filters";
 import { cn } from "@/lib/cn";
 import { formatBDT } from "@/lib/money";
-import { formatDate, todayISO } from "@/lib/dates";
+import { formatDate } from "@/lib/dates";
 import { monthLabel } from "@/lib/salary-calc";
+import { monthOptions } from "@/lib/month-options";
 import { PrintButton } from "../../purchases/purchase-actions";
 import { SalaryTabs, SheetStatusBadge } from "../tabs";
 
@@ -39,21 +40,14 @@ export default async function SalaryReportsPage({ searchParams }: { searchParams
   try { data = await runSalaryReport(report, p); } catch (e) {
     if (e instanceof AppError && e.code === "VALIDATION_ERROR") problem = e.message; else throw e;
   }
-  const thisMonth = todayISO().slice(0, 7);
-  const monthOpts = Array.from({ length: 36 }, (_, i) => {
-    const [y, m] = thisMonth.split("-").map(Number);
-    const t = y * 12 + (m - 1) - i;
-    const v = `${Math.floor(t / 12)}-${String((t % 12) + 1).padStart(2, "0")}`;
-    return { value: v, label: monthLabel(`${v}-01`) };
-  });
+  const monthOpts = monthOptions();
   const qs = new URLSearchParams(Object.entries(p).filter(([, v]) => v) as [string, string][]);
-  qs.set("format", "csv");
   return (
     <>
       <PageHeader title="Salary reports" description="Worked out from salary sheets, payments, reversals and the ledger at the time of asking. At most 24 months per report."
-        actions={<div className="flex gap-2 print:hidden">
+        actions={<div className="flex flex-wrap gap-2 print:hidden">
           <PrintButton />
-          {can(auth, "salary", "EXPORT") && data !== null && <a href={`/api/v1/salary/reports/${report}?${qs}`} className="inline-flex h-10 items-center gap-2 rounded-lg px-4 text-sm font-medium text-zinc-700 ring-1 ring-zinc-200 hover:bg-zinc-50"><Download className="h-4 w-4" />Export CSV</a>}
+          {can(auth, "salary", "EXPORT") && data !== null && <ExportLinks href={`/api/v1/salary/reports/${report}?${qs}`} rows={salaryReportSize(data as Awaited<ReturnType<typeof runSalaryReport>>)} />}
         </div>} />
       <SalaryTabs active="reports" />
       <div className="mb-3 flex flex-wrap gap-2 print:hidden">
@@ -239,6 +233,7 @@ function Payroll({ r }: { r: Awaited<ReturnType<typeof payroll6100Report>> }) {
           <THead><tr><Th>Date</Th><Th>Entry</Th><Th>Source</Th><Th>Narration</Th><Th align="right">Amount (৳)</Th></tr></THead>
           <TBody>
             {r.documents.length === 0 && <EmptyRow colSpan={5}>None in this period.</EmptyRow>}
+            {r.documentsTruncated && <EmptyRow colSpan={5}>Only the first 2,000 documents are shown. Choose fewer months.</EmptyRow>}
             {r.documents.map((x) => <tr key={x.id}><Td>{formatDate(x.date)}</Td><Td className="font-mono text-xs">{x.entryNo}</Td><Td>{x.label}</Td><Td className="max-w-md">{x.narration}</Td><Td align="right">{n(x.amount)}</Td></tr>)}
           </TBody>
         </Table>

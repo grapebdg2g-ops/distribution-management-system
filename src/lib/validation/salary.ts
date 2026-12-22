@@ -103,6 +103,6 @@ export const salaryReportQuerySchema = z.object({
   employeeId: z.string().max(40).optional(),
   moneyAccountId: z.string().max(40).optional(),
   type: z.enum(["ALLOWANCE", "DEDUCTION"]).optional(),
-  format: z.enum(["json", "csv"]).default("json"),
+  format: z.enum(["json", "csv", "xlsx", "pdf"]).default("json"),
 });
 export type SalaryReportQuery = z.infer<typeof salaryReportQuerySchema>;

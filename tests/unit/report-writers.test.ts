@@ -116,6 +116,6 @@ describe("PDF", () => {
 });
 
 it("displayValue groups digits without floats", () => {
-  expect([displayValue("1234567.5", "money"), displayValue("9007199254740993.27", "money"), displayValue("-3.100", "qty"), displayValue("10.000", "qty"), displayValue("12.34", "percent"), displayValue(null, "money")])
-    .toEqual(["1,234,567.50", "9,007,199,254,740,993.27", "-3.1", "10", "12.3", ""]);
+  expect([displayValue("1234567.5", "money"), displayValue("9007199254740993.27", "money"), displayValue("-3.100", "qty"), displayValue("10.000", "qty"), displayValue("12.3", "percent"), displayValue("99.95", "percent"), displayValue(null, "money")])
+    .toEqual(["1,234,567.50", "9,007,199,254,740,993.27", "-3.1", "10", "12.3", "99.95", ""]);
 });

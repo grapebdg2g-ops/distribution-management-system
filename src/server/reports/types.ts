@@ -7,6 +7,8 @@ import { formatNumber } from "@/lib/money";
 export type ColumnType = "text" | "qty" | "money" | "cost" | "percent";
 export interface ReportColumn { key: string; label: string; type: ColumnType }
 export type ReportRow = Record<string, string | null>;
+/** A further table of the same report, printed under the first one in every file (e.g. the salary structures of an employee). */
+export interface ReportSection { title: string; columns: ReportColumn[]; rows: ReportRow[] }
 export interface ReportTable {
   title: string;
   /** Filters in words, for the header of every output. */
@@ -14,6 +16,9 @@ export interface ReportTable {
   columns: ReportColumn[];
   rows: ReportRow[];
   totals: ReportRow | null;
+  /** Indexes of rows printed bold in files: headings and subtotals of a statement. */
+  strong?: number[];
+  more?: ReportSection[];
   /** Explanations shown under the report and in every output. */
   notes: string[];
   /** Base of the download's file name. */
@@ -29,6 +34,6 @@ export function displayValue(v: string | null | undefined, type: ColumnType): st
   if (type === "text" || !/^-?\d+(\.\d+)?$/.test(v)) return v;
   if (type === "money") return formatNumber(v, 2);
   if (type === "cost") return formatNumber(v, 4).replace(/0{1,2}$/, ""); // unit cost: 2 to 4 decimals
-  if (type === "percent") return formatNumber(v, 1);
+  if (type === "percent") return formatNumber(v, /\.\d{2,}$/.test(v) ? 2 : 1); // as many decimals as the report works with
   return formatNumber(v, 3).replace(/\.?0+$/, "");
 }

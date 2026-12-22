@@ -81,6 +81,12 @@ export async function listMessages(actor: AuthContext, q: LogFilters & { page: n
   return { rows: rows.map(view), total };
 }
 
+/** The filtered log for the reports menu; the caller has checked messaging:VIEW. Refused above `max` rows, never cut. */
+export async function messagesForReport(f: LogFilters, max: number) {
+  const rows = await prisma.messageLog.findMany({ where: where(f), select: LIST, orderBy: NEWEST, take: max + 1 });
+  return { rows: rows.slice(0, max).map(view), tooMany: rows.length > max };
+}
+
 /** One message with its text. The provider's reference is not shown: it may name the mail server. */
 export async function getMessage(actor: AuthContext, id: string) {
   assertView(actor);

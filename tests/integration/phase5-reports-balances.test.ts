@@ -245,16 +245,16 @@ describe("rights and files of every report", () => {
         const def: ReportDef = REPORT_DEFS[key];
         const ok = !["DATA_ENTRY_OPERATOR", "SALES_REPRESENTATIVE"].includes(role) && def.needs.every((m) => can(u.auth, m, "VIEW"));
         if (ok) expected[role] = (expected[role] ?? 0) + 1;
-        for (const format of ["json", "csv"]) expect((await reportGet(req(`/api/v1/reports/${key}?format=${format}`, { token: u.token }), ctx({ report: key }))).status, `${role} ${key} ${format}`).toBe(ok ? 200 : 403);
+        for (const format of ["json", "csv"]) expect((await reportGet(req(`/api/v1/reports/${key}?${key === "sr-statement" ? `repId=${kamal.id}&` : ""}format=${format}`, { token: u.token }), ctx({ report: key }))).status, `${role} ${key} ${format}`).toBe(ok ? 200 : 403);
       }
     }
-    // Sales Manager: no purchases and no supplier dues.
-    expect(expected).toEqual({ ADMIN: 24, ACCOUNTANT: 24, MANAGER: 24, SALES_MANAGER: 21 });
+    // Accountant: no delivery log (no messaging right). Sales Manager: no purchases and no supplier dues.
+    expect(expected).toEqual({ ADMIN: 32, ACCOUNTANT: 31, MANAGER: 32, SALES_MANAGER: 29 });
   });
   it("every report makes an Excel and a PDF file and one audit entry each", async () => {
     for (const key of REPORT_KEYS) {
       for (const [format, magic] of [["xlsx", "PK"], ["pdf", "%PDF-"]]) {
-        const r = await reportGet(req(`/api/v1/reports/${key}?format=${format}`, { token: who.token }), ctx({ report: key }));
+        const r = await reportGet(req(`/api/v1/reports/${key}?${key === "sr-statement" ? `repId=${kamal.id}&` : ""}format=${format}`, { token: who.token }), ctx({ report: key }));
         expect(r.status, `${key} ${format}`).toBe(200);
         expect(Buffer.from(await r.arrayBuffer()).toString("latin1").startsWith(magic), `${key} ${format}`).toBe(true);
         expect(await prisma.auditLog.count({ where: { action: "EXPORT", entityId: key, userId: who.auth.user.id, after: { path: ["format"], equals: format.toUpperCase() } } }), `${key} ${format}`).toBe(1);

@@ -3,16 +3,17 @@ import { prisma } from "../../db";
 import { forbidden, notFound } from "../../errors";
 import { can, type AuthContext } from "../../auth/session";
 import { SELF_SERVICE_DENIED } from "../sr/scope";
-import { getCompany } from "../settings/service";
 import type { Module } from "@/lib/permissions";
-import { formatDateTime } from "@/lib/dates";
 import { auditExport, type Meta } from "../../reports/export-audit";
-import type { ReportStamp, ReportTable } from "../../reports/types";
-import type { FilterKey, ReportQuery } from "./filters";
+import { reportStamp } from "../../reports/stamp";
+import type { ReportTable } from "../../reports/types";
+import { EVENT_LABELS } from "@/lib/messaging";
+import { DELIVERY_NAMES, STATUS_NAMES, type FilterKey, type ReportQuery } from "./filters";
 import { profitReport, salesReport, type SalesGroup } from "./sales";
 import { collectionsReport, fieldCashReport } from "./collections";
 import { receivablesReport, supplierDuesReport, type ReceivableGroup } from "./balances";
 import { purchasesReport } from "./purchases";
+import { adjustmentsReport, commissionReport, depositsReport, deliveryLogReport, repBalancesReport, repStatementReport, targetsReport } from "./sr";
 import { reorderList, slowStock, stockMovementSummary, stockSummary } from "./stock";
 
 /**
@@ -59,6 +60,14 @@ export const REPORT_DEFS = {
   "purchases-by-supplier": def("Purchases", ["purchases"], ["period", "supplier", "category"], "Purchases by supplier", "Purchases, returns and net from each supplier.", (t, q) => purchasesReport("supplier", t, q)),
   "purchases-by-product": def("Purchases", ["purchases"], ["period", "supplier", "category"], "Purchases by product", "Quantity, purchases and returns of each product.", (t, q) => purchasesReport("product", t, q)),
   "supplier-dues": def("Suppliers", ["suppliers"], ["asOf"], "Supplier dues and ageing", "What we owe each supplier, by age of purchase.", supplierDuesReport),
+  "sr-balances": def("SR / DSR", ["sr"], ["asOf", "rep"], "SR / DSR balances", "Cash each SR or DSR holds and commission we owe them.", repBalancesReport),
+  "sr-statement": def("SR / DSR", ["sr"], ["period", "rep"], "SR / DSR statement", "Every entry on one SR or DSR's cash account.", repStatementReport),
+  "sr-deposits": def("SR / DSR", ["sr"], ["period", "rep", "account"], "SR / DSR deposits", "Field cash paid in, by deposit.", depositsReport),
+  "sr-write-offs": def("SR / DSR", ["sr"], ["period", "rep"], "Shortage write-offs", "Approved write-offs of missing cash.", (t, q) => adjustmentsReport("writeOff", t, q)),
+  "commission-offsets": def("SR / DSR", ["sr"], ["period", "rep"], "Commission offsets", "Commission used to settle held cash.", (t, q) => adjustmentsReport("offset", t, q)),
+  "commission-statements": def("SR / DSR", ["sr"], ["months", "rep", "commissionStatus"], "Commission statements", "Commission of each SR or DSR by month.", commissionReport),
+  "target-achievement": def("SR / DSR", ["sr"], ["months", "rep", "area"], "Target achievement", "Sales and collections against target by month.", targetsReport),
+  "delivery-log": def("Messaging", ["messaging"], ["period", "event", "medium", "messageStatus"], "Message delivery log", "SMS and e-mails queued, sent or failed.", deliveryLogReport),
 } satisfies Record<string, ReportDef>;
 export type ReportKey = keyof typeof REPORT_DEFS;
 export const REPORT_KEYS = Object.keys(REPORT_DEFS) as ReportKey[];
@@ -88,6 +97,10 @@ async function describeFilters(def: ReportDef, q: ReportQuery): Promise<[string,
   if (def.filters.includes("brand") && q.brandId) out.push(["Brand", (await prisma.brand.findUnique({ where: { id: q.brandId }, select: { name: true } }))?.name ?? "Unknown"]);
   if (def.filters.includes("account") && q.accountId) out.push(["Account", (await prisma.moneyAccount.findUnique({ where: { id: q.accountId }, select: { name: true } }))?.name ?? "Unknown"]);
   if (def.filters.includes("supplier") && q.supplierId) out.push(["Supplier", (await prisma.supplier.findUnique({ where: { id: q.supplierId }, select: { companyName: true } }))?.companyName ?? "Unknown"]);
+  if (def.filters.includes("commissionStatus") && q.status) out.push(["Status", STATUS_NAMES[q.status]]);
+  if (def.filters.includes("event") && q.event) out.push(["Event", EVENT_LABELS[q.event]]);
+  if (def.filters.includes("medium") && q.medium) out.push(["Sent by", q.medium === "SMS" ? "SMS" : "E-mail"]);
+  if (def.filters.includes("messageStatus") && q.delivery) out.push(["Status", DELIVERY_NAMES[q.delivery]]);
   return out;
 }
 
@@ -96,10 +109,6 @@ export async function runReport(auth: AuthContext, key: string, q: ReportQuery, 
   const def: ReportDef = REPORT_DEFS[key];
   const [t, chosen] = await Promise.all([def.run(q), describeFilters(def, q)]);
   return { ...t, filters: [...t.filters, ...chosen] };
-}
-
-export async function reportStamp(auth: AuthContext): Promise<ReportStamp> {
-  return { company: (await getCompany()).name, by: auth.user.fullName, at: formatDateTime(new Date()) };
 }
 
 /** The report for a download: size limit (OD-29), then the audit entry. */

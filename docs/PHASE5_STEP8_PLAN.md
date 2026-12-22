@@ -1,6 +1,6 @@
 # Phase 5 Step 8 — Reports menu, XLSX, server-side PDF (M5): library audit and plan
 
-> **Status:** APPROVED 22-12-2026 — the owner accepted OD-25 – OD-30 as recommended and authorized 8a ("Accept OD, start 8a"). **8a (`0977f87`, §11) approved 22-12-2026** ("Approve 8a, start 8b"); **8b implemented 22-12-2026 (`308a831`, §12), awaiting owner review**; 8c – 8d not started. Plan written at `4e48aff`.
+> **Status:** APPROVED 22-12-2026 — the owner accepted OD-25 – OD-30 as recommended and authorized 8a ("Accept OD, start 8a"). **8a (`0977f87`, §11) approved 22-12-2026** ("Approve 8a, start 8b"); **8b (`308a831`, §12) approved 22-12-2026** ("Approve 8b, start 8c"); **8c implemented 22-12-2026 (*(this commit)*, §13), awaiting owner review**; 8d not started. Plan written at `4e48aff`.
 >
 > **Parent plan:** `docs/PHASE5_PLAN.md` §4 M5, P5-Q11, P5-Q13, §15 row 8. Tags: **[P5-Q·]** = owner approved; **[RECOMMENDED]** = a technical way of carrying out an approved item; **[OWNER DECISION OD-·]** = §9.
 
@@ -254,4 +254,37 @@ No migration, no new dependency, no change to an accounting rule.
 **Results (22-12-2026):**
 - `tsc --noEmit` and `eslint .` clean; `next build` OK; `npm audit` 0 vulnerabilities.
 - vitest **829 / 829** (75 files); E2E **77 / 77**.
+- `db:verify` **49 / 49** on the E2E database; `db:check-migrations` 38 in order, existing unchanged.
+
+---
+
+## 13. Implementation record — 8c (22-12-2026)
+
+No migration, no new dependency, no change to an accounting rule.
+
+**Delivered (§6 row 8c):**
+- **8 more reports** through the 8a service (32 in all): SR/DSR balances; SR/DSR statement; deposits; shortage write-offs; commission offsets; commission statements; target achievement; message delivery log. All but the last need `sr:VIEW`; the delivery log needs `messaging:VIEW`.
+- **Excel and PDF for the older reports**, next to their CSV: 4 sales registers, 11 financial statements and registers, 5 salary reports. The two files are made from the CSV's own rows (`src/server/reports/from-cells.ts`), so the three cannot differ. CSV layout, permissions and salary masking are unchanged.
+- **Payslip PDF** (`GET /api/v1/salary/payslips/{lineId}?format=pdf`, button on the payslip page): same permission (`salary:VIEW`) and content as the page; audited without amounts; not stored.
+- The writers can print a second table under the first (salary structures; non-payroll documents of 6100) and bold subtotals.
+
+**Interpretations made while building (reported for review):**
+1. **OD-29 now also covers the CSV of statements and salary reports**: more than 10,000 rows is refused (they had no limit). Their screens and date ranges are unchanged, so statements still take up to five years.
+2. **The list of non-payroll documents in the 6100 report was cut at 2,000 without a word.** The screen now says so, and a file has all of them or is refused.
+3. **Deposits, write-offs and offsets:** a reversed document is listed but not counted, as in the registers. The balances, the statement and the field cash report follow the ledger, where the reversal counts on its own date.
+4. **Requests that wait for approval or were refused** are not in the write-off and offset reports.
+5. **The total of commission statements covers every status shown**, drafts included; the status filter gives posted ones alone. Default: the last twelve months.
+6. **Area in target achievement is the SR/DSR's own area**, as on the target page, not the customers' area.
+7. **The payslip PDF needs only `salary:VIEW`**, because that right already allows printing the same page (S14).
+8. **The audit entry of a statement export** now also has format and row count, as M5 asks.
+
+**Tests (synthetic data only):**
+- `tests/integration/phase5-reports-sr.test.ts` (9): a worked story with reversed deposit and write-off, offset, posted and draft commission, target; balances against ledgers 1250 and 2300 on three days; delivery log masked, Dhaka day edge, 2,001 and 10,001 rows refused; the registers and all eleven statements: Excel figures equal the CSV's, figures present in the PDF, rights and audit.
+- `tests/integration/phase5-reports-salary-files.test.ts` (5): the same for the five salary reports; payslip PDF content, rights, audit; masked ledger in Excel names no employee.
+- `phase5-reports-balances.test.ts`: every report × six roles now covers 32 reports.
+- E2E R4 (all 32 reports) and new R5 (downloads from the older pages, payslip PDF).
+
+**Results (22-12-2026):**
+- `tsc --noEmit` and `eslint .` clean; `next build` OK; `npm audit` 0 vulnerabilities.
+- vitest **843 / 843** (77 files); E2E **78 / 78**.
 - `db:verify` **49 / 49** on the E2E database; `db:check-migrations` 38 in order, existing unchanged.

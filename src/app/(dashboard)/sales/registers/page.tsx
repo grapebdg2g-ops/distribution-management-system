@@ -1,5 +1,4 @@
 import Link from "next/link";
-import { Download } from "lucide-react";
 import { pageAccess } from "@/server/auth/current";
 import { can } from "@/server/auth/session";
 import { collectionsRegister, grossProfitRegister, REGISTER_TABS, returnsRegister, salesRegister, settlementText, type RegisterTab } from "@/server/modules/sales/registers";
@@ -7,6 +6,7 @@ import { allReps } from "@/server/modules/sr/service";
 import { getCompany } from "@/server/modules/settings/service";
 import { registerQuery } from "@/server/http/register-query";
 import { AccessDenied, PageHeader } from "@/components/ui/page";
+import { ExportLinks } from "@/components/ui/export-links";
 import { Card } from "@/components/ui/card";
 import { Alert } from "@/components/ui/alert";
 import { Table, THead, TBody, Th, Td, EmptyRow } from "@/components/ui/table";
@@ -17,7 +17,6 @@ import { PrintButton } from "../../purchases/purchase-actions";
 
 export const metadata = { title: "Sales registers" };
 
-const btn = "inline-flex h-10 items-center gap-2 rounded-lg border border-zinc-300 bg-white px-4 text-sm font-medium text-zinc-700 hover:bg-zinc-50 print:hidden";
 const m = (v: string) => formatBDT(v, { symbol: false });
 const d = (x: Date) => formatDate(x.toISOString().slice(0, 10));
 
@@ -34,6 +33,7 @@ export default async function RegistersPage({ searchParams }: { searchParams: Pr
   const tab: RegisterTab = q.tab === "profit" && !profitAllowed ? "sales" : q.tab;
   const [company, reps] = await Promise.all([getCompany(), allReps()]);
   const qs = (extra: Record<string, string>) => new URLSearchParams(Object.entries({ ...params, ...extra }).filter(([, v]) => v) as [string, string][]).toString();
+  const data = tab === "sales" ? { tab, ...(await salesRegister(f)) } : tab === "collections" ? { tab, ...(await collectionsRegister(f)) } : tab === "returns" ? { tab, ...(await returnsRegister(f)) } : { tab, ...(await grossProfitRegister(f)) };
   const exportAllowed = can(auth, "sales", "EXPORT") && (tab !== "profit" || can(auth, "reports", "EXPORT"));
 
   return (
@@ -42,9 +42,9 @@ export default async function RegistersPage({ searchParams }: { searchParams: Pr
         <p className="text-lg font-semibold">{company.name}</p>
         <p className="text-sm">{REGISTER_TABS[tab]} register · {formatDate(from)} to {formatDate(to)}</p>
       </div>
-      <PageHeader title="Sales registers" description="Posted documents for a period. Use Print to print or save as PDF."
-        actions={<div className="flex gap-2 print:hidden">
-          {exportAllowed && <a href={`/api/v1/sales/registers/export?${qs({ tab, from, to })}`} className={btn}><Download className="h-4 w-4" />Export CSV</a>}
+      <PageHeader title="Sales registers" description="Posted documents for a period. Download as Excel, PDF or CSV, or print."
+        actions={<div className="flex flex-wrap gap-2 print:hidden">
+          {exportAllowed && <ExportLinks href={`/api/v1/sales/registers/export?${qs({ tab, from, to })}`} rows={data.rows.length} />}
           <PrintButton />
         </div>} />
       <nav className="mb-3 flex flex-wrap gap-1 print:hidden" aria-label="Registers">
@@ -61,20 +61,18 @@ export default async function RegistersPage({ searchParams }: { searchParams: Pr
           {tab !== "collections" && tab !== "returns" && <FilterSelect name="channel" label="Channel" options={[{ value: "WHOLESALE", label: "Wholesale" }, { value: "RETAIL", label: "Retail" }]} />}
           <FilterSelect name="salesRepId" label="SR / DSR" options={reps.map((r) => ({ value: r.id, label: r.name }))} />
         </div>
-        {tab === "sales" && <SalesTable f={f} />}
-        {tab === "collections" && <CollectionsTable f={f} />}
-        {tab === "returns" && <ReturnsTable f={f} />}
-        {tab === "profit" && <ProfitTable f={f} />}
+        {data.tab === "sales" && <SalesTable data={data} />}
+        {data.tab === "collections" && <CollectionsTable data={data} />}
+        {data.tab === "returns" && <ReturnsTable data={data} />}
+        {data.tab === "profit" && <ProfitTable data={data} />}
       </Card>
     </>
   );
 }
 
-type F = Parameters<typeof salesRegister>[0];
 const Truncated = ({ on }: { on: boolean }) => (on ? <Alert tone="warning" className="m-3">Only the first 5,000 rows are shown. Narrow the dates.</Alert> : null);
 
-async function SalesTable({ f }: { f: F }) {
-  const { rows, totals, truncated } = await salesRegister(f);
+function SalesTable({ data: { rows, totals, truncated } }: { data: Awaited<ReturnType<typeof salesRegister>> }) {
   return (<>
     <Truncated on={truncated} />
     <Table>
@@ -96,8 +94,7 @@ async function SalesTable({ f }: { f: F }) {
   </>);
 }
 
-async function CollectionsTable({ f }: { f: F }) {
-  const { rows, totals, truncated } = await collectionsRegister(f);
+function CollectionsTable({ data: { rows, totals, truncated } }: { data: Awaited<ReturnType<typeof collectionsRegister>> }) {
   return (<>
     <Truncated on={truncated} />
     <Table>
@@ -116,8 +113,7 @@ async function CollectionsTable({ f }: { f: F }) {
   </>);
 }
 
-async function ReturnsTable({ f }: { f: F }) {
-  const { rows, totals, truncated } = await returnsRegister(f);
+function ReturnsTable({ data: { rows, totals, truncated } }: { data: Awaited<ReturnType<typeof returnsRegister>> }) {
   return (<>
     <Truncated on={truncated} />
     <Table>
@@ -138,8 +134,7 @@ async function ReturnsTable({ f }: { f: F }) {
   </>);
 }
 
-async function ProfitTable({ f }: { f: F }) {
-  const { rows, totals, truncated } = await grossProfitRegister(f);
+function ProfitTable({ data: { rows, totals, truncated } }: { data: Awaited<ReturnType<typeof grossProfitRegister>> }) {
   return (<>
     <Truncated on={truncated} />
     <p className="px-3 pt-3 text-xs text-zinc-500">Net sales are line totals less the invoice discount (VAT, delivery charge and round-off excluded). Cost of sale comes from the stock ledger. Returns reduce sales at the credited value; goods returned to stock give back their cost, damaged returns do not.</p>

@@ -43,6 +43,13 @@ export function monthsBetween(from: string, to: string): string[] {
   return out;
 }
 
+/** The month `by` months after ("YYYY-MM"). */
+export function shiftMonth(month: string, by: number): string {
+  const [y, m] = month.split("-").map(Number);
+  const t = y * 12 + (m - 1) + by;
+  return `${Math.floor(t / 12)}-${String((t % 12) + 1).padStart(2, "0")}`;
+}
+
 /** Every signed amount behind achievement, dated, between `from` and `to` (ISO dates, inclusive). */
 export function achievementLines(f: { invoices: InvoiceFact[]; allocations: AllocationFact[]; returns: ReturnFact[] }, from: string, to: string): AchievementLine[] {
   const inRange = (d: string | null): d is string => !!d && d >= from && d <= to;

@@ -46,15 +46,22 @@ test.describe.serial("Phase 5 Step 8: reports", () => {
     await expect(page.getByRole("link", { name: "Excel" })).toHaveCount(0);
   });
 
-  test("R4: 8b reports on real documents: every one opens, its Excel and PDF download, and money agrees with the older pages", async ({ page }) => {
+  test("R4: 8b and 8c reports on real documents: every one opens, its Excel and PDF download, and money agrees with the older pages", async ({ page }) => {
     await signIn(page, ADMIN);
     await page.goto("/reports");
     const links = await page.locator('a[href^="/reports/"]').evaluateAll((a) => a.map((x) => x.getAttribute("href")!));
-    expect(links).toHaveLength(24);
+    expect(links).toHaveLength(32);
     for (const href of links) {
       await page.goto(href);
+      let q = "";
+      if (href === "/reports/sr-statement") {
+        await expect(page.getByRole("status").filter({ hasText: "Choose an SR / DSR" })).toBeVisible();
+        await page.getByLabel("SR / DSR").selectOption({ index: 1 });
+        await expect(page.getByRole("cell", { name: "Held at start" })).toBeVisible();
+        q = `${new URL(page.url()).search.slice(1)}&`;
+      }
       await expect(page.locator("main table"), href).toBeVisible();
-      for (const format of ["xlsx", "pdf"]) expect((await page.request.get(`/api/v1${href}?format=${format}`)).status(), `${href} ${format}`).toBe(200);
+      for (const format of ["xlsx", "pdf"]) expect((await page.request.get(`/api/v1${href}?${q}format=${format}`)).status(), `${href} ${format}`).toBe(200);
     }
     const total = async () => (await page.getByTestId("report-total").getByRole("cell").last().innerText()).trim();
     await page.goto("/reports/receivables-by-area");
@@ -68,6 +75,28 @@ test.describe.serial("Phase 5 Step 8: reports", () => {
     await page.goto("/reports/slow-stock");
     await page.getByLabel("No sale in the last").selectOption("30");
     await expect(page.getByText("No sale in the last: 30 days")).toBeVisible();
+  });
+
+  test("R5: registers, statements, salary reports and the payslip download as Excel and PDF from their own pages", async ({ page }) => {
+    await signIn(page, ADMIN);
+    for (const path of ["/sales/registers", "/sales/registers?tab=profit", "/accounting/statements/balance-sheet", "/accounting/statements/voucher-register", "/salary/reports?report=payable", "/salary/reports?report=payroll-6100"]) {
+      await page.goto(path);
+      for (const [name, ext] of [["Excel", "xlsx"], ["PDF", "pdf"], ["Export CSV", "csv"]]) {
+        const [d] = await Promise.all([page.waitForEvent("download"), page.getByRole("link", { name, exact: true }).click()]);
+        expect(d.suggestedFilename(), `${path} ${name}`).toMatch(new RegExp(`\\.${ext}$`));
+        expect(await d.failure()).toBeNull();
+      }
+    }
+    await page.goto("/reports/commission-statements");
+    await page.getByLabel("Status").selectOption("POSTED");
+    await expect(page.getByText("Status: Posted")).toBeVisible();
+    await page.goto("/salary");
+    await page.locator('main table a[href^="/salary/"]').first().click();
+    const slip = page.locator('a[href^="/salary/payslips/"]').first();
+    await expect(slip).toBeVisible();
+    await page.goto((await slip.getAttribute("href"))!);
+    const [pdf] = await Promise.all([page.waitForEvent("download"), page.getByRole("link", { name: "Download PDF" }).click()]);
+    expect(pdf.suggestedFilename()).toMatch(/^payslip-.*\.pdf$/);
   });
 
   test("R3: Data Entry and the SR are refused; the menu item stays hidden", async ({ page }) => {

@@ -45,7 +45,7 @@ export async function repBalances() {
 export type RepStatementLine = { date: string; entryNo: string; source: string; narration: string; debit: string; credit: string; balance: string };
 
 /** Statement of one rep on 1250 or 2300 between two dates, with the opening balance (self-service: own rep only). */
-export async function repStatement(repId: string, key: RepAccountKey, range: { from?: string; to?: string }, scope: RepScope = null) {
+export async function repStatement(repId: string, key: RepAccountKey, range: { from?: string; to?: string }, scope: RepScope = null, limit = 2000) {
   if (scope && scope.repId !== repId) throw notFound("SR / DSR");
   const rep = await prisma.salesRepresentative.findUnique({ where: { id: repId }, select: { id: true } });
   if (!rep) throw notFound("SR / DSR");
@@ -60,7 +60,7 @@ export async function repStatement(repId: string, key: RepAccountKey, range: { f
     SELECT l."date", e."entryNo", e."source"::text AS source, e."narration", l."debit"::text AS debit, l."credit"::text AS credit
     FROM "journal_entry_lines" l JOIN "chart_of_accounts" c ON c."id" = l."accountId" JOIN "journal_entries" e ON e."id" = l."journalEntryId"
     WHERE l."salesRepId" = ${repId} AND c."systemKey" = ${key} AND l."date" BETWEEN ${from}::date AND ${to}::date
-    ORDER BY l."date", e."createdAt", e."entryNo" LIMIT 2000`;
+    ORDER BY l."date", e."createdAt", e."entryNo" LIMIT ${limit}`;
   let bal: Dec = dec(open.bal).times(sign);
   const opening = moneyStr(bal);
   const lines: RepStatementLine[] = rows.map((r) => {
@@ -68,7 +68,7 @@ export async function repStatement(repId: string, key: RepAccountKey, range: { f
     return { date: dbDateToISO(r.date), entryNo: r.entryNo, source: r.source, narration: r.narration, debit: moneyStr(dec(r.debit)), credit: moneyStr(dec(r.credit)), balance: moneyStr(bal) };
   });
   const totals = rows.reduce((t, r) => ({ debit: t.debit.plus(dec(r.debit)), credit: t.credit.plus(dec(r.credit)) }), { debit: new D(0), credit: new D(0) });
-  return { opening, closing: moneyStr(bal), debit: moneyStr(totals.debit), credit: moneyStr(totals.credit), lines, truncated: rows.length >= 2000 };
+  return { opening, closing: moneyStr(bal), debit: moneyStr(totals.debit), credit: moneyStr(totals.credit), lines, truncated: rows.length >= limit };
 }
 
 /**

@@ -7,6 +7,7 @@ export function reportCsvRows(t: ReportTable, s: ReportStamp): (string | null)[]
     t.columns.map((c) => c.label),
     ...t.rows.map((r) => t.columns.map((c) => r[c.key] ?? "")),
     ...(t.totals ? [t.columns.map((c) => t.totals![c.key] ?? "")] : []),
+    ...(t.more ?? []).flatMap((m) => [[], [m.title], m.columns.map((c) => c.label), ...m.rows.map((r) => m.columns.map((c) => r[c.key] ?? ""))]),
     ...(t.notes.length ? [[], ...t.notes.map((n) => [n])] : []),
   ];
 }

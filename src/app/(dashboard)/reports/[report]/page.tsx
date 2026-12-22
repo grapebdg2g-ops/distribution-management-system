@@ -1,13 +1,16 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { Download, Printer } from "lucide-react";
+import { Printer } from "lucide-react";
 import { pageAccess } from "@/server/auth/current";
 import { AppError } from "@/server/errors";
-import { reportQuery } from "@/server/modules/reports/filters";
+import { DELIVERY_NAMES, reportQuery, STATUS_NAMES } from "@/server/modules/reports/filters";
 import { filterOptions, isReportKey, REPORT_DEFS, reportAllowed, runReport, type ReportDef } from "@/server/modules/reports/service";
-import { EXPORT_LIMITS } from "@/server/reports/export-audit";
+import { EXPORT_LIMITS } from "@/lib/export-limits";
 import { displayValue, isNumeric, type ReportTable } from "@/server/reports/types";
+import { EVENT_LABELS } from "@/lib/messaging";
+import { monthOptions } from "@/lib/month-options";
 import { AccessDenied, PageHeader } from "@/components/ui/page";
+import { ExportLinks } from "@/components/ui/export-links";
 import { Card } from "@/components/ui/card";
 import { Alert } from "@/components/ui/alert";
 import { Table, THead, TBody, Th, Td, EmptyRow } from "@/components/ui/table";
@@ -16,6 +19,7 @@ import { AsOfDate, DateRange, FilterSelect } from "@/components/ui/filters";
 
 const PAGE_SIZE = 100;
 const btn = "inline-flex h-10 items-center gap-2 rounded-lg border border-zinc-300 bg-white px-4 text-sm font-medium text-zinc-700 hover:bg-zinc-50";
+const named = (x: Record<string, string>) => Object.entries(x).map(([value, label]) => ({ value, label }));
 type Props = { params: Promise<{ report: string }>; searchParams: Promise<Record<string, string | undefined>> };
 
 export async function generateMetadata({ params }: Props) {
@@ -33,6 +37,7 @@ export default async function ReportPage({ params, searchParams }: Props) {
   const def: ReportDef = REPORT_DEFS[report];
   const sp = await searchParams;
   const opts = await filterOptions(def.filters);
+  const months = monthOptions(60);
   let t: ReportTable | null = null;
   let problem = "";
   const parsed = reportQuery.safeParse(sp);
@@ -47,22 +52,27 @@ export default async function ReportPage({ params, searchParams }: Props) {
     <>
       <PageHeader title={def.title} description={<><Link href="/reports" className="text-brand-700 hover:underline">Reports</Link> · {def.about}</>}
         actions={<>
-          {canExport && (["xlsx", "pdf", "csv"] as const).filter((f) => total <= EXPORT_LIMITS[f]).map((f) => <a key={f} href={`/api/v1/reports/${report}?${qs}${qs ? "&" : ""}format=${f}`} className={btn}><Download className="h-4 w-4" />{{ xlsx: "Excel", pdf: "PDF", csv: "CSV" }[f]}</a>)}
+          {canExport && <ExportLinks href={`/api/v1/reports/${report}?${qs}`} rows={total} csvLabel="CSV" note={false} />}
           {t && total <= EXPORT_LIMITS.print && reportAllowed(auth, report, "PRINT") && <Link href={`/reports/${report}/print?${qs}`} className={btn}><Printer className="h-4 w-4" />Print</Link>}
         </>} />
       <Card>
         <div className="flex flex-wrap items-center gap-2 border-b border-zinc-100 p-3">
           {def.filters.includes("period") && <DateRange />}
+          {def.filters.includes("months") && <><FilterSelect name="from" label="From month" none="From month" options={months} /><FilterSelect name="to" label="To month" none="To month" options={months} /></>}
           {def.filters.includes("asOf") && <AsOfDate />}
           {def.filters.includes("days") && <FilterSelect name="days" label="No sale in the last" none="No sale in 90 days" options={["30", "60", "120", "180", "365"].map((d) => ({ value: d, label: `No sale in ${d} days` }))} />}
           {def.filters.includes("compare") && <FilterSelect name="compare" label="Compare with" none="No comparison" options={[{ value: "previous", label: "Previous period" }, { value: "year", label: "Same period last year" }]} />}
           {def.filters.includes("channel") && <FilterSelect name="channel" label="Channel" options={[{ value: "WHOLESALE", label: "Wholesale" }, { value: "RETAIL", label: "Retail" }]} />}
-          {def.filters.includes("rep") && <FilterSelect name="repId" label="SR / DSR" options={opts.reps} />}
+          {def.filters.includes("rep") && <FilterSelect name="repId" label="SR / DSR" none={report === "sr-statement" ? "Choose an SR / DSR" : undefined} options={opts.reps} />}
           {def.filters.includes("area") && <FilterSelect name="areaId" label="Area" options={opts.areas} />}
           {def.filters.includes("category") && <FilterSelect name="categoryId" label="Category" options={opts.categories} />}
           {def.filters.includes("brand") && <FilterSelect name="brandId" label="Brand" options={opts.brands} />}
           {def.filters.includes("account") && <FilterSelect name="accountId" label="Account" options={opts.accounts} />}
           {def.filters.includes("supplier") && <FilterSelect name="supplierId" label="Supplier" options={opts.suppliers} />}
+          {def.filters.includes("commissionStatus") && <FilterSelect name="status" label="Status" options={named(STATUS_NAMES)} />}
+          {def.filters.includes("event") && <FilterSelect name="event" label="Event" options={named(EVENT_LABELS)} />}
+          {def.filters.includes("medium") && <FilterSelect name="medium" label="Sent by" options={[{ value: "SMS", label: "SMS" }, { value: "EMAIL", label: "E-mail" }]} />}
+          {def.filters.includes("messageStatus") && <FilterSelect name="delivery" label="Status" options={named(DELIVERY_NAMES)} />}
         </div>
         {problem && <Alert tone="info" className="m-3">{problem}</Alert>}
         {t && total > EXPORT_LIMITS.pdf && <Alert tone="info" className="m-3">PDF and print take at most {EXPORT_LIMITS.pdf.toLocaleString("en-US")} rows, Excel and CSV {EXPORT_LIMITS.csv.toLocaleString("en-US")}. Narrow the filters to get the missing buttons back.</Alert>}
