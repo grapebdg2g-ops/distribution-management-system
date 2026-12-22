@@ -4,6 +4,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { z, ZodError, type ZodType } from "zod";
 import { prisma } from "../db";
 import { AppError } from "../errors";
+import { clientIp, trustedProxyHops } from "./client-ip";
 import { CSRF_HEADER, SESSION_COOKIE, can, safeEqual, validateSession, type AuthContext } from "../auth/session";
 import type { Action, Module } from "@/lib/permissions";
 import { SELF_SERVICE_DENIED, SELF_SERVICE_OPEN_MODULES } from "../modules/sr/scope";
@@ -43,8 +44,8 @@ interface Options<B, Q> {
 const UNSAFE = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 
 export function requestMeta(req: NextRequest): RequestMeta {
-  const fwd = req.headers.get("x-forwarded-for");
-  const ip = (fwd?.split(",")[0] ?? req.headers.get("x-real-ip") ?? "local").trim();
+  // OD-17 (a′): from the right of X-Forwarded-For, past the trusted proxies (src/server/http/client-ip.ts).
+  const ip = clientIp(req.headers.get("x-forwarded-for"), trustedProxyHops());
   return { ip, userAgent: req.headers.get("user-agent"), requestId: randomUUID() };
 }
 

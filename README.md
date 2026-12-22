@@ -133,6 +133,7 @@ This rebuilds every control figure from the immutable journal and stock ledgers:
 
 - Serve over **HTTPS** only, behind a reverse proxy (Nginx or Caddy). The session and CSRF cookies are marked `Secure` when `NODE_ENV=production`, so plain HTTP logins will not work.
 - Set `APP_URL` to the public URL. State-changing requests from any other origin are rejected.
+- **Client address (OD-17).** The app takes the client address from the right of `X-Forwarded-For`, past `TRUSTED_PROXY_HOPS` proxies (default 1). Every proxy must **append** the address it received the request from — Nginx: `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;` (or `$remote_addr` on the only proxy); Caddy's `reverse_proxy` sets it by default (it replaces a value from an untrusted client). Set `TRUSTED_PROXY_HOPS` to the number of such proxies. **Do not expose the app directly** (without a proxy): Next.js keeps a client-sent `X-Forwarded-For`, so the login rate limit, login history and audit entries would record a forged address.
 - Use a strong, unique database password and do not expose PostgreSQL to the internet.
 - Keep `DMS_DB_WRITE_KEY` only in the server's environment, separate from anyone who has database access; rotate it if it may have leaked.
 - Keep `.env`, `storage/` and `backups/` out of version control and readable only by the app user.

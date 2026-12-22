@@ -1,6 +1,6 @@
 # Phase 5 Step 6f — E2E, full regression, security scan, dependency audit, Step 6 documentation: plan
 
-> **Status:** **OWNER APPROVED 22-12-2026** ("Approve 6f and OD-17a"; implementation `214ca19`, record §13). OD-17: owner chose (a); implementation paused because (a) cannot be built exactly as written (DEVELOPMENT.md decisions log, 22-12-2026).
+> **Status:** **OWNER APPROVED 22-12-2026** ("Approve 6f and OD-17a"; implementation `214ca19`, record §13). OD-17: owner chose (a); it could not be built exactly as written (no socket address under `next start`), so the owner approved the corrected (a′): implemented 22-12-2026, awaiting review (§14).
 >
 > **Steps 6a–6e are complete and approved** (6e approved 22-12-2026). 6f adds no feature and no business rule; it closes Step 6.
 >
@@ -170,3 +170,14 @@ No other decision was needed for 6f: everything else carries out approved items.
 | §6 Security scan | DEVELOPMENT.md *Step 6 security notes*. New finding OD-17 (pre-existing) |
 | §8 Docs | DEVELOPMENT.md (row 6f, security notes, decisions log); docs/WORKFLOWS.md §10; docs/PHASE5_PLAN.md M7 as-built; docs/DATABASE.md §12 (one sentence; no schema change); PR #4 Step 6 row (OD-16) |
 | Regression | Unit + integration **741 / 741** (66 files; 740 + the endpoint walk); E2E **66 / 66** (54 + 12); typecheck, lint and build clean; `db:verify` **47 / 47** on the test and E2E databases and both scratch databases; migrations **36** in order, existing unchanged; `npm audit` 0; secret scan clean |
+
+---
+
+## 14. OD-17 (a′) implementation (22-12-2026)
+
+| Item | Result |
+|---|---|
+| Why (a′) | (a) said "without the setting the socket address is used". Under `next start` a route handler never sees the socket, and Next.js 16.5.1 fills `X-Forwarded-For` only when the request has none (`??=` in `base-server.js`), keeping a client-sent value. So the app cannot know the real peer without a proxy. |
+| Change | `src/server/http/client-ip.ts`: `trustedProxyHops()` reads `TRUSTED_PROXY_HOPS` (1–10, default 1; anything else throws) and `clientIp()` takes the entry that many places from the right (leftmost if fewer; `local` if none; at most 64 characters). `requestMeta()` uses it; `X-Real-IP` no longer read. `.env.example` and README (*Security notes for going live*: Nginx `$proxy_add_x_forwarded_for` / `$remote_addr`, Caddy default, no direct exposure). |
+| Tests | `tests/unit/client-ip.test.ts` (6), `tests/integration/auth-client-ip.test.ts` (4, through the login route). Local server: `X-Forwarded-For: 203.0.113.8, 10.0.0.1` counted under `10.0.0.1` (was `203.0.113.8`); a single client-sent value without a proxy is still used (the documented limit) |
+| Regression | Unit + integration **751 / 751** (68 files); E2E **66 / 66**; typecheck, lint and build clean; no migration |
