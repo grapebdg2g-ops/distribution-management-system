@@ -1,6 +1,6 @@
 # Phase 6 — Hardening, attachments and going live: plan
 
-> **Status:** OD-41 – OD-49 accepted as recommended (23-12-2026). **Steps 1 (§13), 2 (§14) and 2a (§15) approved 23-12-2026; OD-50 accepted as (a). Step 3 (§16) approved 23-12-2026. Step 4 (§17) approved 23-12-2026. Step 5 (§18) approved 23-12-2026. Step 6 (§19) approved 23-12-2026. Step 7 (§20) approved 23-12-2026.** All steps are approved; merge and production deployment need the owner's separate approval. Branch `phase-6` from `main` @ `fad05b8`.
+> **Status:** OD-41 – OD-49 accepted as recommended (23-12-2026). **Steps 1 (§13), 2 (§14) and 2a (§15) approved 23-12-2026; OD-50 accepted as (a). Step 3 (§16) approved 23-12-2026. Step 4 (§17) approved 23-12-2026. Step 5 (§18) approved 23-12-2026. Step 6 (§19) approved 23-12-2026. Step 7 (§20) approved 23-12-2026.** Merged into `main` as `8f6b098` (23-12-2026). Going live: docs/PRODUCTION_PLAN.md; it needs the owner's separate approval. Branch `phase-6` from `main` @ `fad05b8`.
 >
 > Tags: **[RECOMMENDED]** = a technical way of carrying out an approved item; **[OD-·]** = needs the owner's decision.
 
