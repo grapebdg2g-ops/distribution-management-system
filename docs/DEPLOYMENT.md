@@ -244,7 +244,7 @@ Read the notes for the version in the README first (*Updating an existing instal
 
 **The way back**, if something in it fails: `sudo -u dmsadmin git checkout THAT_VERSION`, `sudo -u dmsadmin npm ci`, `sudo -u dmsadmin npm run db:generate`, restore the backup made a moment ago (§8), `sudo -u dmsadmin npm run build`, start the services. A migration that stopped has changed nothing of its own, but earlier ones of the same update may have been applied; the restore puts all of it back.
 
-**From the version before Phase 6** (`main` at `fad05b8`): the database needs its second role, and the backup of that version holds no uploaded files, so copy the upload folder too. Follow README, *From Phase 5 to Phase 6*, then §5 and §6 here.
+**From the version before Phase 6** (`main` at `fad05b8`): the database needs its second role, and the backup of that version holds no uploaded files, so copy the upload folder too. Follow README, *From Phase 5 to Phase 6*, then §5 and §6 here. For the way back to that version, first put the owner's connection into `DATABASE_URL` again: it knows only one role, and its `restore.sh` stops with "must be owner of schema public" otherwise.
 
 **The system:** `sudo apt-get update && sudo apt-get upgrade` once a month, Node.js by §1, then `sudo systemctl restart dms-web dms-worker`. Ubuntu installs its security updates by itself. Stay on PostgreSQL 16 unless you plan a move.
 

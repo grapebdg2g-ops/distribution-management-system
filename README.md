@@ -82,6 +82,8 @@ npm run db:verify
 3. Move the present value of `DATABASE_URL` to `DATABASE_OWNER_URL` in `.env.owner`. In `.env`, set `DATABASE_URL` to the same database with the role `dms_app`.
 4. Run the five commands above and `npm run build`, then start the server and the worker.
 
+**Back to Phase 5**, if you must: check out the old version, put the owner's connection into `DATABASE_URL` again, `npm ci`, `npx prisma generate`, and restore the backup of step 1 with the old `scripts/restore.sh`. Then `npm run build`.
+
 If step 2 or 3 is forgotten, `db:migrate` applies the migrations and then stops with a message that says so. No data is changed by this update.
 
 If it stops with `DMS_ATTACHMENTS_NOT_EMPTY`, the until now unused table `attachments` holds rows that this application did not write. Nothing was changed; find out where they come from first.
