@@ -248,6 +248,8 @@ describe("database guards (direct SQL)", () => {
         lines: [{ account: { key: "CAPITAL" }, debit: "20" }, { account: { key: "COMMISSION_PAYABLE" }, credit: "20", salesRepId: kamal.id }] });
       await tx.journalEntry.update({ where: { id: p.journalEntryId }, data: { status: "REVERSED" } });
       await tx.$executeRaw`INSERT INTO "commission_payment_reversals" ("id","reversalNo","date","paymentId","reason","createdById","journalEntryId") VALUES ('w3','W-3',${TODAY}::date,${small.id},'forged reversal',${second.user.id},${e.id})`;
+      // Ask this document's own guard first: since Phase 6 Step 2a the general mirror check would answer before it.
+      await tx.$executeRaw`SET CONSTRAINTS "commission_payment_reversals_journal" IMMEDIATE`;
     }))).toMatch(/is Dr the payment's money account/);
 
     // A request approved for the big payment cannot be used for another one.

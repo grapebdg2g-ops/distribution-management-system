@@ -27,7 +27,7 @@ describe("verify-ledgers script", () => {
   it("passes on books written by the posting engine", async () => {
     const results = await runChecks(url);
     expect(results.filter((r) => !r.ok)).toEqual([]);
-    expect(results.length).toBe(60); // + 1 Phase 6 linked reversals check // + 3 Phase 5 R1 checks (write-off / offset reversals) + 6 Phase 5 Step 4 commission checks + 2 Phase 5 Step 5 target checks + 9 Phase 5 Step 6 staff / salary checks + 2 Phase 5 Step 7 messaging checks + 8 Phase 5 Step 9 field-cash, assignment and opt-out checks + 1 Step 10a commission payment reversal check + 1 Phase 6 database role check
+    expect(results.length).toBe(61); // + 2 Phase 6 reversal checks // + 3 Phase 5 R1 checks (write-off / offset reversals) + 6 Phase 5 Step 4 commission checks + 2 Phase 5 Step 5 target checks + 9 Phase 5 Step 6 staff / salary checks + 2 Phase 5 Step 7 messaging checks + 8 Phase 5 Step 9 field-cash, assignment and opt-out checks + 1 Step 10a commission payment reversal check + 1 Phase 6 database role check
   });
 
   it("detects a journal line tampered with outside the engine", async () => {

@@ -1090,6 +1090,23 @@ export const CHECKS: Check[] = [
            WHERE NOT EXISTS (SELECT 1 FROM pg_trigger g WHERE g.tgrelid = to_regclass('"' || n.tbl || '"') AND g.tgname = n.name AND g.tgenabled <> 'D')`,
     describe: (r) => String(r.problem),
   },
+  {
+    // Phase 6 Step 2a (OD-50): written out here, so it does not rest on the function the guard uses.
+    name: "Every reversal entry is the exact opposite of the entry it reverses (accounts, parties, amounts); guard in place",
+    sql: `WITH l AS (SELECT r."id" rid, x."accountId" a, x."customerId" c, x."supplierId" s, x."salesRepId" p, x."employeeId" e, x."debit" dr, x."credit" cr, 1 n
+                       FROM "journal_entries" r JOIN "journal_entry_lines" x ON x."journalEntryId" = r."id" WHERE r."reversalOfId" IS NOT NULL
+                     UNION ALL
+                     SELECT r."id", x."accountId", x."customerId", x."supplierId", x."salesRepId", x."employeeId", x."credit", x."debit", -1
+                       FROM "journal_entries" r JOIN "journal_entry_lines" x ON x."journalEntryId" = r."reversalOfId"),
+               bad AS (SELECT DISTINCT rid FROM (SELECT rid FROM l GROUP BY rid, a, c, s, p, e, dr, cr HAVING SUM(n) <> 0) z)
+          SELECT r."entryNo" || ': not the exact opposite of ' || o."entryNo" AS problem
+            FROM bad JOIN "journal_entries" r ON r."id" = bad.rid JOIN "journal_entries" o ON o."id" = r."reversalOfId"
+          UNION ALL
+          SELECT 'trigger jes_reversal_mirror on journal_entries is missing or disabled'
+           WHERE NOT EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid = 'journal_entries'::regclass AND tgname = 'jes_reversal_mirror' AND tgenabled <> 'D')
+          ORDER BY 1`,
+    describe: (r) => String(r.problem),
+  },
 ];
 
 const names = (t: string[]) => `ARRAY[${t.map((x) => `'${x}'`).join(", ")}]`;

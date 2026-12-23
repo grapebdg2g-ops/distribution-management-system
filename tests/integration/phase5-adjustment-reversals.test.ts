@@ -292,6 +292,22 @@ describe("database guards (direct SQL) and the closed raw-reversal gap (§18.3 p
   });
 });
 
+describe("Phase 6 Step 2a (OD-50): the mirror rule holds for Phase 5 documents too", () => {
+  it("refuses a deposit reversal that takes the money from another account", async () => {
+    await fieldCash("1");
+    const d = await createDeposit(requester.auth, { date: TODAY, repId: kamal.id, moneyAccountId: cashId, amount: "40" }, meta);
+    const dep = await prisma.srDeposit.findUniqueOrThrow({ where: { id: d.id } });
+    const forged = (money: "CASH" | "CAPITAL") => withTx(async (tx) => {
+      const e = await postJournal(tx, { date: TODAY, source: "REVERSAL", sourceId: dep.journalEntryId, narration: "raw", userId: third.user.id, reversalOfId: dep.journalEntryId,
+        lines: [{ account: { key: "SR_RECEIVABLE" }, debit: "40", salesRepId: kamal.id }, { account: { key: money }, credit: "40" }] });
+      await tx.journalEntry.update({ where: { id: dep.journalEntryId }, data: { status: "REVERSED" } });
+      await tx.srDeposit.update({ where: { id: d.id }, data: { status: "REVERSED", reversedById: third.user.id, reversedAt: new Date(), reversalReason: "raw reversal", reversalEntryId: e.id } });
+    });
+    await expect(forged("CAPITAL")).rejects.toThrow(/DMS_REVERSAL_NOT_MIRROR/);
+    await forged("CASH"); // control: the same statements with the right account are accepted
+  });
+});
+
 describe("db:verify (R1 checks)", () => {
   it("passes on reversals written by the services and names a forged state", async () => {
     await setThreshold("50");
