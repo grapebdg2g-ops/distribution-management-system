@@ -97,7 +97,7 @@ qldms/
 │  └─ seed/                       roles, permissions, chart of accounts, settings,
 │                                 default warehouse, walk-in customer, super-admin
 ├─ docs/                          these design documents
-├─ scripts/                       backup.sh, restore.sh, verify-ledgers.ts
+├─ scripts/                       backup.sh, restore.sh, restore-drill.sh, verify-ledgers.ts
 ├─ public/
 ├─ src/
 │  ├─ app/
@@ -224,5 +224,5 @@ Rules:
 | Financial integrity | DB transactions; `SELECT … FOR UPDATE` on inventory & sequences; idempotency keys; immutability triggers on posted ledgers; balanced-entry trigger; closed-FY lock. |
 | Audit | `audit_logs` for create/update/post/reverse/approve/settings/permission changes with before/after JSON, user, IP, request id. Audit table is insert-only (trigger). |
 | Secrets | `.env` only (`DATABASE_URL`, `SESSION_SECRET`, `SMS_*`, `SMTP_*`). `.env.example` committed without values. Never logged. |
-| Backups | Nightly archive of the database (`pg_dump -Fc`) and the uploaded files, with checksums, with retention (7 daily / 4 weekly / 12 monthly), copied off-server, encrypted; monthly restore drill script; documented RPO 24 h / RTO 2 h (tighter with WAL archiving if required). |
+| Backups | Nightly archive of the database (`pg_dump -Fc`) and the uploaded files, with checksums, encrypted with a public key; 14 on the server, copies kept 12 months away from it (OD-49); a restore compares key figures; restore rehearsed every three months (`scripts/restore-drill.sh`). RPO 24 h (docs/DEPLOYMENT.md). |
 | Transport | HTTPS only (reverse proxy: Nginx/Caddy) in production. |

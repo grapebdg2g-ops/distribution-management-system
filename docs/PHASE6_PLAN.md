@@ -1,6 +1,6 @@
 # Phase 6 — Hardening, attachments and going live: plan
 
-> **Status:** OD-41 – OD-49 accepted as recommended (23-12-2026). **Steps 1 (§13), 2 (§14) and 2a (§15) approved 23-12-2026; OD-50 accepted as (a). Step 3 (§16) approved 23-12-2026. Step 4 (§17) approved 23-12-2026. Step 5 is done and awaits the owner's review (§18).** Branch `phase-6` from `main` @ `fad05b8`.
+> **Status:** OD-41 – OD-49 accepted as recommended (23-12-2026). **Steps 1 (§13), 2 (§14) and 2a (§15) approved 23-12-2026; OD-50 accepted as (a). Step 3 (§16) approved 23-12-2026. Step 4 (§17) approved 23-12-2026. Step 5 (§18) approved 23-12-2026. Step 6 is done and awaits the owner's review (§19).** Branch `phase-6` from `main` @ `fad05b8`.
 >
 > Tags: **[RECOMMENDED]** = a technical way of carrying out an approved item; **[OD-·]** = needs the owner's decision.
 
@@ -398,5 +398,59 @@ The slowest screen is the text search over all 1,000,000 audit entries. **No ind
 | New: `tests/integration/phase6-performance.test.ts` | 1 / 1 |
 | Scale test | **53 / 53** (on the version before the fix, which concerns the audit page only) |
 | vitest | **985 / 985** (93 files) |
+| E2E | **101 / 101** |
+| `tsc`, `eslint`, build, migration order, `npm audit` | Clean; 0 vulnerabilities |
+
+## 19. Implementation record — Step 6 (23-12-2026)
+
+No migration, no new permission, no changed business rule. **No production system was touched.**
+
+**Backup**
+
+- With a public key of `age` in `BACKUP_RECIPIENT`, every backup (nightly and from the screen) is encrypted. The server cannot open it. A secret key put there by mistake is refused.
+- `scripts/backup.sh` sends every encrypted backup that is missing at `BACKUP_COPY_TO` (through `rclone`), compares all of them with the originals, and then removes copies older than 365 days. After a failed or differing comparison nothing is removed. A copy is never overwritten. Unencrypted backups are never sent.
+- Every archive carries 17 key figures from the same moment as its database: totals of the journal and of each kind of account, stock, numbers of documents. `restore.sh` compares them after the ledger checks.
+- Settings → Backup warns when there is no backup or the last one is older than 26 hours, when a night failed, when a stored file is missing, and when the copy is not up to date. It notes when no key or no place is set.
+
+**Guide.** docs/DEPLOYMENT.md with ready files in `deploy/`: two services that start again by themselves, the nightly timer (02:30 in Dhaka), Caddy; checks before the first real entry; restore; rehearsal every three months (`scripts/restore-drill.sh`); updates and the way back.
+
+**Rehearsal** on empty Ubuntu 24.04 machines (containers with their own systemd), with the commands taken out of the guide by a program:
+
+| What | Result |
+|---|---|
+| Installation by §1 – §5 | Works; `db:verify` 62 / 62; HTTPS with the application's own headers; HTTP leads to HTTPS |
+| Both services killed; machine restarted | Back by themselves |
+| `dms` reads the owner's password | Refused |
+| Place for copies not reachable | Backup made, error on record, copy sent by the next run |
+| No key, wrong key, damaged file | Refused, nothing changed |
+| Rehearsal next to the running application | 5 s; removed again |
+| Write key lost (§8) | New one registered; 62 / 62 |
+| **Server lost:** empty machine, only the copy from the other place, the key and `.env` | **Running again after 129 s of computer time**; 62 / 62 and all 17 figures equal; the restore itself took 5 s |
+| Update from `main` @ `fad05b8` by the README | 58 / 58 before, 62 / 62 after; a forgotten second role is refused with a message |
+
+The books were small (43 journal entries, 3 files). A person needs longer than the computer: plan two hours.
+
+**Found and fixed on the way**
+
+| Defect | Correction |
+|---|---|
+| README: a new installation and an update did not say `npm run db:generate`; without it the seed fails | Added in README, the guide and docs/WORKFLOWS.md |
+| The seed demanded `SEED_ADMIN_PASSWORD` in every update, so the first password had to stay in `.env` for ever | Needed only while there is no Super Admin |
+
+**Not tried here:** a certificate from the internet (Caddy's own was used), real cloud storage (an SFTP server was used), the firewall, a mounted disk as the place for copies, and a restore of large books. The first four belong to the checks before going live (guide §11).
+
+**Interpretations**
+
+1. "14 days on the server" is the newest 14 backups, as `BACKUP_KEEP` always was. Backups made by hand count among them.
+2. "12 months" is 365 days for every nightly copy, about 365 files.
+3. The warning is on the backup screen only, as approved. Nobody gets a message.
+4. Without a key the application still makes unencrypted backups, with a note on the screen; it does not refuse.
+
+**Tests**
+
+| Check | Result |
+|---|---|
+| New: encryption, copy, retention, warnings (`backup.test.ts`); figures, encrypted restore, seed without password (`restore-script.test.ts`) | 5 new tests, two extended |
+| vitest | **990 / 990** (93 files) |
 | E2E | **101 / 101** |
 | `tsc`, `eslint`, build, migration order, `npm audit` | Clean; 0 vulnerabilities |

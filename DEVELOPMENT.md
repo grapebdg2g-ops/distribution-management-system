@@ -3,7 +3,7 @@
 Project: Distribution Management System (wholesale + retail, Bangladesh, BDT)
 
 ## Current status
-**Stage:** Phase 4 (Accounting) **completed and merged into `main`** (merge commit `712fded`, 17-12-2026; both CI jobs passed). **Phase 5 (Business operations) completed and merged into `main`** (merge commit `fad05b8`, 23-12-2026; both CI jobs passed); plan: docs/PHASE5_PLAN.md. **Phase 6 (hardening, attachments, going live): authorized 23-12-2026, branch `phase-6`, draft PR #5, owner review after every step. Steps 1 (database roles) and 2 (linked reversals) approved; Step 2a (mirror rule) approved; Step 3 (browser protection) approved; Step 4 (attachments and their backup) approved; Step 5 (performance) awaits review; docs/PHASE6_PLAN.md.** Nothing is deployed to production.
+**Stage:** Phase 4 (Accounting) **completed and merged into `main`** (merge commit `712fded`, 17-12-2026; both CI jobs passed). **Phase 5 (Business operations) completed and merged into `main`** (merge commit `fad05b8`, 23-12-2026; both CI jobs passed); plan: docs/PHASE5_PLAN.md. **Phase 6 (hardening, attachments, going live): authorized 23-12-2026, branch `phase-6`, draft PR #5, owner review after every step. Steps 1 (database roles) and 2 (linked reversals) approved; Step 2a (mirror rule) approved; Step 3 (browser protection) approved; Step 4 (attachments and their backup) approved; Step 5 (performance) approved; Step 6 (backup, restore drill, deployment guide) awaits review; docs/PHASE6_PLAN.md.** Nothing is deployed to production.
 
 ## Phases
 | Phase | Scope | Status |
@@ -623,7 +623,8 @@ Release checklist item (any future deployment): confirm Steps 6e and 6f are comp
 | 2a | `e1d7d29` | **Approved 23-12-2026.** OD-50 (a): a reversal is the exact opposite of its original, migration `20261225000000` (docs/PHASE6_PLAN.md §15) |
 | 3 | `ce683d3` | **Approved 23-12-2026.** Content-Security-Policy, HSTS, Next.js 16.5.3; no migration (docs/PHASE6_PLAN.md §16) |
 | 4 | `cc03053` | **Approved 23-12-2026.** Attachments on five kinds of documents, backup and restore with files; migration `20261226000000_phase6_attachments`; `db:verify` 62 checks. Defect fixed: `backup.sh` ignored `BACKUP_DIR` and `BACKUP_KEEP` from `.env`. vitest 984 / 984, E2E 101 / 101 (docs/PHASE6_PLAN.md §17) |
-| 5 | `af90a3e` | **Done; awaiting owner review.** 20 users at once (`npm run test:load`): OD-47 targets met after one fix, the audit log's filter lists are worked out by the database; no migration, no index. vitest 985 / 985, E2E 101 / 101, scale 53 / 53 (docs/PHASE6_PLAN.md §18) |
+| 5 | `af90a3e` | **Approved 23-12-2026.** 20 users at once (`npm run test:load`): OD-47 targets met after one fix, the audit log's filter lists are worked out by the database; no migration, no index. vitest 985 / 985, E2E 101 / 101, scale 53 / 53 (docs/PHASE6_PLAN.md §18) |
+| 6 | `97ddd93` | **Done; awaiting owner review.** Encrypted backups with a copy away from the server, restore with comparison of key figures, warning after 26 hours, docs/DEPLOYMENT.md and `deploy/`, rehearsed on empty machines; no migration. Defects fixed: `db:generate` missing from the README; the seed demanded the first password in every update. vitest 990 / 990, E2E 101 / 101 (docs/PHASE6_PLAN.md §19) |
 
 ## Decisions log
 | Date | Decision |
@@ -722,6 +723,7 @@ Release checklist item (any future deployment): confirm Steps 6e and 6f are comp
 | 23-12-2026 | Owner approved Phase 6 Step 2a and authorized Step 3 ("Approve, start Step 3"). Built: Content-Security-Policy, HSTS (one day to begin with), Next.js 16.5.3; no migration; awaiting review |
 | 23-12-2026 | Owner approved Phase 6 Step 3 and authorized Step 4 ("Approve, start Step 4"). Built: attachments and their backup; interpretations in docs/PHASE6_PLAN.md §17; awaiting review |
 | 23-12-2026 | Owner approved Phase 6 Step 4 and authorized Step 5 ("Approve, start Step 5"). Targets of OD-47 measured and met; no index needed; awaiting review |
+| 23-12-2026 | Owner approved Phase 6 Step 5 and authorized Step 6 ("Approve, start Step 6"). Built and rehearsed on empty machines; no production system touched; interpretations in docs/PHASE6_PLAN.md §19; awaiting review |
 
 ## Known environment notes
 - `prisma migrate dev` names a new migration from the clock. Until 18-12-2026 that sorts before the existing Phase 2 migrations; rename the folder as the *Migration naming rule* says (CI refuses it otherwise).
