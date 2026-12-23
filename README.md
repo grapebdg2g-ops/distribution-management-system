@@ -82,7 +82,7 @@ npm run db:verify
 
 If step 2 or 3 is forgotten, `db:migrate` applies the migrations and then stops with a message that says so. No data is changed by this update.
 
-If `db:migrate` stops with `DMS_UNLINKED_REVERSAL`, the books hold a reversal that does not agree with its document. Nothing was changed. Do not repair it by hand; see docs/PHASE6_PLAN.md §14.
+If `db:migrate` stops with `DMS_UNLINKED_REVERSAL` or `DMS_REVERSAL_NOT_MIRROR`, the books hold a reversal that does not agree with its document or its original entry. The migration that stopped changed nothing. Do not repair it by hand; see docs/PHASE6_PLAN.md §14 and §15.
 
 **From Phase 4 to Phase 5** (tested on a filled Phase 4 database, docs/PHASE5_STEP10_PLAN.md §10):
 

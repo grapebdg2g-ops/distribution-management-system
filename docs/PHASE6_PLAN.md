@@ -1,6 +1,6 @@
 # Phase 6 — Hardening, attachments and going live: plan
 
-> **Status:** OD-41 – OD-49 accepted as recommended (23-12-2026). **Step 1 approved 23-12-2026 (§13). Step 2 is built and awaits the owner's review (§14), with one new decision, OD-50.** Branch `phase-6` from `main` @ `fad05b8`.
+> **Status:** OD-41 – OD-49 accepted as recommended (23-12-2026). **Steps 1 (§13) and 2 (§14) approved 23-12-2026; OD-50 accepted as (a). Step 2a is built and awaits the owner's review (§15).** Branch `phase-6` from `main` @ `fad05b8`.
 >
 > Tags: **[RECOMMENDED]** = a technical way of carrying out an approved item; **[OD-·]** = needs the owner's decision.
 
@@ -129,6 +129,7 @@ Still to do:
 |---|---|---|
 | 1 | Database roles | 1 |
 | 2 | Unlinked reversals | 1 |
+| 2a | Reversal is the exact opposite of its original (OD-50) | 1 |
 | 3 | CSP, HSTS, Next.js patch | — |
 | 4 | Attachments and their backup | 1 |
 | 5 | Performance | — (an index only if approved) |
@@ -233,7 +234,7 @@ For every reversal: the original is marked reversed, the date is not before the 
 - The rule belongs to the books, so the year-end close runs the new check too (59 there; 60 in `db:verify`).
 - Three older tests reversed an entry that had no document. They now use a real one, with the same assertions.
 
-**Found, not changed: OD-50.** The reversal of a voucher, expense or income is linked, but nothing compares its *lines* with the original. With plain SQL, a ৳100 income could be reversed by an entry of ৳7 or to another account; `db:verify` did not notice it. The other Phase 2 – 4 entries have no such comparison either. The application always writes the exact opposite.
+**Found, not changed in this step: OD-50** (accepted as (a) on 23-12-2026, "Approve, start Step 2a"; built in §15). The reversal of a voucher, expense or income is linked, but nothing compares its *lines* with the original. With plain SQL, a ৳100 income could be reversed by an entry of ৳7 or to another account; `db:verify` did not notice it. The other Phase 2 – 4 entries have no such comparison either. The application always writes the exact opposite.
 
 | # | Question | Options | Recommendation |
 |---|---|---|---|
@@ -249,4 +250,31 @@ For every reversal: the original is marked reversed, the date is not before the 
 | Scale test | **53 / 53**. This run was about 1.4 times slower than the one of Step 1 throughout, also for reports that the change does not touch: the test machine, not the change. The new check costs about 0.1 ms per reversal and nothing for other entries; all 576 reversals of the large data set are checked in 0.06 s |
 | Update of a filled copy | Every row identical; `db:verify` 60 / 60 |
 | Update of a copy with an unlinked reversal | Stops, names the entry; rows and functions unchanged |
+| `tsc`, `eslint`, build, migration order, `npm audit` | Clean; 0 vulnerabilities |
+
+---
+
+## 15. Implementation record — Step 2a (23-12-2026)
+
+Migration `20261225000000_phase6_mirror_reversals` (46 in all); one more check in `db:verify` (61; the year-end close runs 60 of them). The application needed no change: it has always written reversals this way.
+
+**The rule:** for every reversal entry, of every phase, the database compares the lines at commit. Account, customer, supplier, SR/DSR, employee and amount must be those of the original, with debit and credit exchanged; no line more, none less. The order and the memo do not matter.
+
+**Worth knowing**
+- Lines cannot be added to a reversal later: the existing balance guard ties them to the total of the entry (tested).
+- The message names the entry only, no amounts or parties, because salary entries are reversed too.
+- `db:verify` does its own comparison and does not use the guard's function, so an error in one shows in the other.
+- On existing data that breaks the rule the migration stops as in OD-43, with `DMS_REVERSAL_NOT_MIRROR` and the entry's number. Recovery as in §14, with this migration's name.
+- One Phase 5 test had to ask its own guard first (`SET CONSTRAINTS … IMMEDIATE`), because the new rule would otherwise answer before it. Its assertion is unchanged.
+
+**Tests**
+
+| Check | Result |
+|---|---|
+| New: `tests/integration/phase6-mirror-reversals.test.ts` (12) and one in `phase5-adjustment-reversals.test.ts` (SR/DSR deposit) | All pass. Each attack reverses the document correctly in every other respect; a control with the right lines is accepted |
+| vitest | **962 / 962** (90 files) |
+| E2E | **92 / 92** |
+| Scale test | **53 / 53**; reports and postings as fast as in the run of Step 2 on the same machine; `db:verify` 3.2 s |
+| Update of a filled copy | Every row identical; `db:verify` 61 / 61 |
+| Update of a copy with a wrong reversal (another amount) | Stops, names the entry; rows and functions unchanged |
 | `tsc`, `eslint`, build, migration order, `npm audit` | Clean; 0 vulnerabilities |

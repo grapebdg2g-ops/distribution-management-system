@@ -3,7 +3,7 @@
 Project: Distribution Management System (wholesale + retail, Bangladesh, BDT)
 
 ## Current status
-**Stage:** Phase 4 (Accounting) **completed and merged into `main`** (merge commit `712fded`, 17-12-2026; both CI jobs passed). **Phase 5 (Business operations) completed and merged into `main`** (merge commit `fad05b8`, 23-12-2026; both CI jobs passed); plan: docs/PHASE5_PLAN.md. **Phase 6 (hardening, attachments, going live): authorized 23-12-2026, branch `phase-6`, draft PR #5, owner review after every step. Step 1 (database roles) approved; Step 2 (linked reversals) awaits review; docs/PHASE6_PLAN.md.** Nothing is deployed to production.
+**Stage:** Phase 4 (Accounting) **completed and merged into `main`** (merge commit `712fded`, 17-12-2026; both CI jobs passed). **Phase 5 (Business operations) completed and merged into `main`** (merge commit `fad05b8`, 23-12-2026; both CI jobs passed); plan: docs/PHASE5_PLAN.md. **Phase 6 (hardening, attachments, going live): authorized 23-12-2026, branch `phase-6`, draft PR #5, owner review after every step. Steps 1 (database roles) and 2 (linked reversals) approved; Step 2a (mirror rule) awaits review; docs/PHASE6_PLAN.md.** Nothing is deployed to production.
 
 ## Phases
 | Phase | Scope | Status |
@@ -72,7 +72,7 @@ Project: Distribution Management System (wholesale + retail, Bangladesh, BDT)
 
 ### Operations
 - `scripts/backup.sh` (pg_dump with retention, archive verified), `scripts/restore.sh` (confirmation, single transaction, migrate, verify).
-- `scripts/verify-ledgers.ts` (`npm run db:verify`): 60 integrity checks (8 from Phase 1–2, 9 from Phase 3, 10 from Phase 4, 31 from Phase 5, 2 from Phase 6; the one on database roles is not part of the year-end close) and the parameter-logging warnings. Each failure names the records it found; the year-end close check shows the first one.
+- `scripts/verify-ledgers.ts` (`npm run db:verify`): 61 integrity checks (8 from Phase 1–2, 9 from Phase 3, 10 from Phase 4, 31 from Phase 5, 3 from Phase 6; the one on database roles is not part of the year-end close) and the parameter-logging warnings. Each failure names the records it found; the year-end close check shows the first one.
 - In-app backup (Settings → Backup).
 - README with local setup, tests, backup/restore and go-live security notes.
 
@@ -619,7 +619,8 @@ Release checklist item (any future deployment): confirm Steps 6e and 6f are comp
 | Step | Commit | Status |
 |---|---|---|
 | 1 | `bf7e170` | **Approved 23-12-2026.** Separate database roles, fixed search path (docs/PHASE6_PLAN.md §13, docs/DATABASE.md §13); test for CI corrected in `a91d496` |
-| 2 | `2c5a395` | **Done; awaiting owner review.** No unlinked reversals, migration `20261224000000` (docs/PHASE6_PLAN.md §14, docs/DATABASE.md §14). New decision OD-50 |
+| 2 | `2c5a395` | **Approved 23-12-2026.** No unlinked reversals, migration `20261224000000` (docs/PHASE6_PLAN.md §14, docs/DATABASE.md §14) |
+| 2a | `e1d7d29` | **Done; awaiting owner review.** OD-50 (a): a reversal is the exact opposite of its original, migration `20261225000000` (docs/PHASE6_PLAN.md §15) |
 
 ## Decisions log
 | Date | Decision |
@@ -714,6 +715,7 @@ Release checklist item (any future deployment): confirm Steps 6e and 6f are comp
 | 23-12-2026 | Phase 6 plan written at the owner's request ("Plan Phase 6"): docs/PHASE6_PLAN.md, decisions OD-41 – OD-49. No code |
 | 23-12-2026 | Owner accepted OD-41 – OD-49 as recommended and authorized Phase 6 Step 1 ("Accept OD, start Step 1"). Built: two database roles, fixed search path (migration `20261223000000`); awaiting review |
 | 23-12-2026 | Owner approved Phase 6 Step 1 and authorized Step 2 ("Approve, start Step 2"). Built: migration `20261224000000_phase6_linked_reversals`; awaiting review, with OD-50 (lines of a reversal) |
+| 23-12-2026 | Owner approved Phase 6 Step 2 and accepted OD-50 (a) ("Approve, start Step 2a"). Built: migration `20261225000000_phase6_mirror_reversals`; awaiting review |
 
 ## Known environment notes
 - `prisma migrate dev` names a new migration from the clock. Until 18-12-2026 that sorts before the existing Phase 2 migrations; rename the folder as the *Migration naming rule* says (CI refuses it otherwise).

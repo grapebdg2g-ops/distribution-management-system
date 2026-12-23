@@ -423,3 +423,5 @@ Migration `20261224000000_phase6_linked_reversals`. Rule by document type: docs/
 | `purchases_reversed_entry`, `purchase_payments_reversed_entry`, `sales_reversed_entry`, `sales_payments_reversed_entry` (at commit) | A document marked reversed needs its reversed entry |
 
 A new document type whose entry can be reversed must be added to `dms_reversal_problem`; until then its reversals are refused.
+
+**Mirror rule (Step 2a, OD-50).** Migration `20261225000000_phase6_mirror_reversals`: `jes_reversal_mirror` (at commit) refuses any reversal entry whose lines are not the exact opposite of the original's; `dms_is_mirror(reversal, original)` compares them. It applies to every document type, present and future.
