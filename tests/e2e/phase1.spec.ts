@@ -146,9 +146,9 @@ test.describe.serial("Phase 1 foundation", () => {
     await page.goto("/settings/backup");
     await page.getByRole("button", { name: "Back up now" }).click();
     // Wait for the outcome either way, so a failure reports the server's message instead of a timeout.
-    const outcome = page.getByRole("alert").or(page.getByText(/Backup dms-\d{8}-\d{6}\.dump created/)).first();
+    const outcome = page.getByRole("alert").or(page.getByText(/Backup dms-\d{8}-\d{6}\.tar created/)).first();
     await expect(outcome).toBeVisible({ timeout: 90_000 });
-    await expect(outcome).toHaveText(/Backup dms-\d{8}-\d{6}\.dump created/);
+    await expect(outcome).toHaveText(/Backup dms-\d{8}-\d{6}\.tar created/);
   });
 
   test("logout ends the session", async ({ page }) => {

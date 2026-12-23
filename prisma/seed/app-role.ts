@@ -6,7 +6,7 @@ import type { RawQuery } from "./write-key";
 
 /** The only tables the application deletes from: drafts, master data never used, role rights and short-lived rows. */
 export const DELETE_TABLES = [
-  "brands", "chart_of_accounts", "commission_statement_events", "commission_statement_lines", "customer_product_prices",
+  "attachments", "brands", "chart_of_accounts", "commission_statement_events", "commission_statement_lines", "customer_product_prices",
   "employee_salary_structure_components", "idempotency_keys", "products", "product_categories", "purchases", "purchase_costs",
   "purchase_items", "purchase_returns", "rate_limits", "roles", "role_permissions", "salary_sheet_lines",
   "salary_sheet_line_components", "sales", "sale_items", "sales_orders", "sales_order_items", "sales_returns",

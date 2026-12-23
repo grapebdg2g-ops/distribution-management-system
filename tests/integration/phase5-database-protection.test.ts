@@ -11,7 +11,7 @@ import { freshDb } from "../helpers";
 /** No record of money, stock, approval or message: master data, configuration, drafts, or technical rows. */
 const PLAIN: Record<string, string> = {
   _prisma_migrations: "written by Prisma",
-  attachments: "unused until Phase 6 (P5-Q12)", commissions: "unused Phase 1 table; commission_statements replaced it", rep_customer_assignments: "unused Phase 1 table; customer_rep_assignments replaced it",
+  commissions: "unused Phase 1 table; commission_statements replaced it", rep_customer_assignments: "unused Phase 1 table; customer_rep_assignments replaced it",
   brands: "master data", units: "master data", product_categories: "master data", products: "master data", customer_product_prices: "master data", warehouses: "master data", company: "master data",
   users: "master data", permissions: "configuration", role_permissions: "configuration", system_settings: "configuration", document_sequences: "configuration",
   sales_orders: "an order posts nothing", sales_order_items: "an order posts nothing",

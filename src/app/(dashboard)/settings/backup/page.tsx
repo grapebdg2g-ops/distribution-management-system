@@ -22,14 +22,15 @@ export default async function BackupPage() {
   const backups = await listBackups();
   return (
     <>
-      <PageHeader title="Database backup" description="Compressed PostgreSQL backups (pg_dump custom format). Keep copies off this computer." />
+      <PageHeader title="Database backup" description="Each backup holds the database and the uploaded files (attachments, logo) in one archive. Keep copies off this computer." />
       <BackupManager initial={backups} />
       <Card className="mt-4">
         <CardHeader title="Backup & restore procedure" />
         <CardBody className="space-y-2 text-sm text-zinc-700">
           <p><strong>Automatic nightly backups:</strong> schedule <code className="rounded bg-zinc-100 px-1">scripts/backup.sh</code> (cron / Windows Task Scheduler). It keeps 14 daily backups by default.</p>
+          <p><strong>Older backups</strong> ending in <code className="rounded bg-zinc-100 px-1">.dump</code> hold the database only and can still be restored.</p>
           <p><strong>Off-site copy:</strong> copy the <code className="rounded bg-zinc-100 px-1">backups/</code> folder to an external drive or cloud storage daily.</p>
-          <p><strong>Restore:</strong> restoring replaces all current data, so it is deliberately not available from the browser. Stop the app, then run <code className="rounded bg-zinc-100 px-1">scripts/restore.sh backups/&lt;file&gt;.dump</code> (see README → Backup &amp; Restore).</p>
+          <p><strong>Restore:</strong> restoring replaces all current data, so it is deliberately not available from the browser. Stop the app, then run <code className="rounded bg-zinc-100 px-1">scripts/restore.sh backups/&lt;file&gt;.tar</code> (see README → Backup &amp; Restore).</p>
           <p><strong>Test restores monthly</strong> into a separate database to make sure backups are usable.</p>
         </CardBody>
       </Card>

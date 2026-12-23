@@ -21,7 +21,8 @@ export default defineConfig({
       ...devices["Desktop Chrome"],
       viewport: { width: 1440, height: 900 },
       // Optional: use a pre-installed Chromium instead of `npx playwright install`.
-      ...(process.env.PW_CHROMIUM_PATH ? { launchOptions: { executablePath: process.env.PW_CHROMIUM_PATH } } : {}),
+      // A UTF-8 locale, as on every office computer: without one Chromium names a Bengali download "download".
+      launchOptions: { env: { ...process.env, LC_ALL: "C.UTF-8" } as Record<string, string>, ...(process.env.PW_CHROMIUM_PATH ? { executablePath: process.env.PW_CHROMIUM_PATH } : {}) },
     },
   }],
   webServer: {

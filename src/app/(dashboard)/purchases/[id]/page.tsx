@@ -9,6 +9,7 @@ import { AppError } from "@/server/errors";
 import { AccessDenied, PageHeader } from "@/components/ui/page";
 import { Card, CardBody, CardHeader } from "@/components/ui/card";
 import { Table, THead, TBody, Th, Td, EmptyRow } from "@/components/ui/table";
+import { AttachmentsCard } from "@/app/(dashboard)/attachments-card";
 import { Alert } from "@/components/ui/alert";
 import { formatBDT, formatNumber } from "@/lib/money";
 import { formatDate, formatDateTime } from "@/lib/dates";
@@ -134,6 +135,7 @@ export default async function PurchasePage({ params }: { params: Promise<{ id: s
           </CardBody>
         </Card>
       </div>
+      <AttachmentsCard auth={auth} entity="PURCHASE" entityId={id} status={p.status} />
     </>
   );
 }

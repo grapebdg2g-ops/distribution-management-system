@@ -7,8 +7,10 @@
  * Uses DATABASE_URL (or the first CLI argument as a connection string).
  */
 import "dotenv/config";
+import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { Client } from "pg";
+import { sha256OfFile } from "../src/server/files/backup-archive";
 import { APPEND_ONLY_TABLES, DELETE_TABLES, READ_ONLY_TABLES } from "../prisma/seed/app-role";
 import { PARAMETER_LOG_SQL, parameterLoggingWarnings, type ParameterLogValues } from "../src/lib/parameter-logging";
 
@@ -1109,11 +1111,20 @@ export const CHECKS: Check[] = [
   },
 ];
 
+async function attachmentFiles(db: Client): Promise<string[]> {
+  const root = path.resolve(/*turbopackIgnore: true*/ process.env.UPLOAD_DIR ?? "./storage/uploads"), found: string[] = [];
+  for (const a of (await db.query(`SELECT "id", "entity", "entityId", "storagePath", "sha256" FROM "attachments" ORDER BY "createdAt", "id"`)).rows) {
+    const sum = await sha256OfFile(path.join(/*turbopackIgnore: true*/ root, a.storagePath)).catch(() => null);
+    if (sum !== a.sha256) found.push(`attachment ${a.id} (${a.entity} ${a.entityId}): its file is ${sum ? "changed" : "missing"}; restore it from a backup`);
+  }
+  return found;
+}
+
 const names = (t: string[]) => `ARRAY[${t.map((x) => `'${x}'`).join(", ")}]`;
 
 /**
  * Checks of the installation rather than of the books: part of db:verify, not of the year-end close (OD-42).
- * They look at the role that runs them, so db:verify must use the application's DATABASE_URL.
+ * They look at the role that runs them, so db:verify must use the application's DATABASE_URL, and at this server's UPLOAD_DIR.
  */
 export const INSTALLATION_CHECKS: Check[] = [
   {
@@ -1135,6 +1146,18 @@ export const INSTALLATION_CHECKS: Check[] = [
               AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.classid = 'pg_proc'::regclass AND d.objid = p.oid AND d.deptype = 'e')
           ORDER BY 1`,
     describe: (r) => String(r.problem),
+  },
+  {
+    name: "Every attachment belongs to a document, and its file is present and unchanged",
+    sql: `SELECT a."id", a."entity", a."entityId" FROM "attachments" a
+           WHERE NOT EXISTS (SELECT 1 FROM "purchases" d WHERE a."entity" = 'PURCHASE' AND d."id" = a."entityId")
+             AND NOT EXISTS (SELECT 1 FROM "purchase_payments" d WHERE a."entity" = 'SUPPLIER_PAYMENT' AND d."id" = a."entityId")
+             AND NOT EXISTS (SELECT 1 FROM "expenses" d WHERE a."entity" = 'EXPENSE' AND d."id" = a."entityId")
+             AND NOT EXISTS (SELECT 1 FROM "incomes" d WHERE a."entity" = 'INCOME' AND d."id" = a."entityId")
+             AND NOT EXISTS (SELECT 1 FROM "transactions" d WHERE a."entity" = 'VOUCHER' AND d."id" = a."entityId")
+           ORDER BY 1`,
+    describe: (r) => `attachment ${r.id}: its document (${r.entity} ${r.entityId}) does not exist`,
+    also: attachmentFiles,
   },
 ];
 

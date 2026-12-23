@@ -431,7 +431,7 @@ describe("db:verify (36 → 38)", () => {
     const url = process.env.DATABASE_URL!;
     const ok = await runChecks(url);
     expect(ok.filter((r) => !r.ok)).toEqual([]);
-    expect(ok.length).toBe(61); // + 2 Phase 6 reversal checks // + 9 Phase 5 Step 6 staff / salary checks + 2 Phase 5 Step 7 messaging checks + 8 Phase 5 Step 9 field-cash, assignment and opt-out checks + 1 Step 10a commission payment reversal check + 1 Phase 6 database role check
+    expect(ok.length).toBe(62); // + 1 Phase 6 attachment check + 2 Phase 6 reversal checks // + 9 Phase 5 Step 6 staff / salary checks + 2 Phase 5 Step 7 messaging checks + 8 Phase 5 Step 9 field-cash, assignment and opt-out checks + 1 Step 10a commission payment reversal check + 1 Phase 6 database role check
     await ownerDb.$executeRawUnsafe(`ALTER TABLE "sales_targets" DISABLE TRIGGER "sales_targets_guard"`);
     try {
       const failed = (await runChecks(url)).filter((r) => !r.ok);

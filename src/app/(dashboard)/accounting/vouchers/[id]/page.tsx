@@ -11,6 +11,7 @@ import { AccessDenied, PageHeader } from "@/components/ui/page";
 import { Card, CardHeader } from "@/components/ui/card";
 import { Table, THead, TBody, Th, Td } from "@/components/ui/table";
 import { Badge } from "@/components/ui/badge";
+import { AttachmentsCard } from "@/app/(dashboard)/attachments-card";
 import { Alert } from "@/components/ui/alert";
 import { dec, formatBDT, moneyStr } from "@/lib/money";
 import { formatDate, formatDateTime } from "@/lib/dates";
@@ -103,6 +104,7 @@ export default async function VoucherPage({ params }: { params: Promise<{ id: st
           </Table>
         </Card>
       )}
+      <AttachmentsCard auth={auth} entity="VOUCHER" entityId={id} status={v.status} />
     </>
   );
 }

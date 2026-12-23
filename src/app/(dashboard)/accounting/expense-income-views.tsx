@@ -13,6 +13,7 @@ import { Table, THead, TBody, Th, Td, EmptyRow } from "@/components/ui/table";
 import { Pagination } from "@/components/ui/pagination";
 import { DateRange, FilterSelect, SearchBox } from "@/components/ui/filters";
 import { Badge } from "@/components/ui/badge";
+import { AttachmentsCard } from "@/app/(dashboard)/attachments-card";
 import { Alert } from "@/components/ui/alert";
 import { formatBDT } from "@/lib/money";
 import { formatDate } from "@/lib/dates";
@@ -105,6 +106,7 @@ export async function ExpenseIncomeDetailPage({ kind, id }: { kind: ExpenseIncom
           </>}
         </dl>
       </Card>
+      <AttachmentsCard auth={auth} entity={kind} entityId={d.id} status={d.status} />
     </>
   );
 }
