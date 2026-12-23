@@ -230,7 +230,7 @@ No permission or business rule was added or changed. The one migration is that o
 1. The application's database role owns the tables, so it can switch a trigger off (Phase 6: separate roles).
 2. Whoever holds both the database login and `DMS_DB_WRITE_KEY` can act as an entitled user (Phase 6).
 3. No CSP and no HSTS header yet (Phase 6, at the HTTPS proxy).
-4. The database accepts an unlinked reversal journal for Phase 2 – 3 documents; no application route does this (Phase 6).
+4. The database accepts an unlinked reversal journal for Phase 2 – 3 documents; no application route does this (Phase 6). **Closed in Phase 6 Step 2.**
 5. PostgreSQL must be set not to log query parameters; until then the server, the worker and `db:verify` warn.
 6. The client address is right only behind a reverse proxy set up as in the README.
 7. Accepted earlier: a day with one salary payment shows its amount as the total (Q4); refunds by journal voucher do not count in commission or targets (docs/PHASE5_PLAN.md §20).

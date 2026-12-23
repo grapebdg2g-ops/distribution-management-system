@@ -1,6 +1,6 @@
 # Phase 6 — Hardening, attachments and going live: plan
 
-> **Status:** OD-41 – OD-49 **accepted as recommended, 23-12-2026 ("Accept OD, start Step 1")**. **Step 1 is built and awaits the owner's review (§13).** Branch `phase-6` from `main` @ `fad05b8`.
+> **Status:** OD-41 – OD-49 accepted as recommended (23-12-2026). **Step 1 approved 23-12-2026 (§13). Step 2 is built and awaits the owner's review (§14), with one new decision, OD-50.** Branch `phase-6` from `main` @ `fad05b8`.
 >
 > Tags: **[RECOMMENDED]** = a technical way of carrying out an approved item; **[OD-·]** = needs the owner's decision.
 
@@ -206,4 +206,47 @@ One draft PR for the phase; CI green and the owner's review after every step. Ea
 | Scale test | **53 / 53**; no slower: posting an invoice with payment takes about 0.08 s |
 | Update of a filled copy from the state of `main` | Every row identical; one-role settings reported; `db:verify` 59 / 59 with two roles |
 | Backup with the application's role, restore with the owner | Every row identical; an older backup that holds rights is restored too; a restore with the application's role is refused and changes nothing |
+| `tsc`, `eslint`, build, migration order, `npm audit` | Clean; 0 vulnerabilities |
+
+---
+
+## 14. Implementation record — Step 2 (23-12-2026)
+
+Migration `20261224000000_phase6_linked_reversals` (45 in all); one more check in `db:verify` (60). The application needed no change.
+
+**The rule, checked by the database at commit**
+
+| Original entry | Its reversal is accepted only when |
+|---|---|
+| Purchase, supplier payment, sale, customer collection | The document that holds the entry is marked reversed |
+| Voucher, expense, income | The document is marked reversed and names this reversal entry |
+| Opening balance (customer, supplier, cash / bank) | The opening figure shown on the customer or supplier is cleared. The entry is its own document |
+| Opening stock, both returns, stock adjustment, year-end close | Never. The application does not reverse them either |
+| Phase 5 documents | Their own checks, unchanged |
+
+For every reversal: the original is marked reversed, the date is not before the original's, and only an entry of type `REVERSAL` may name an original.
+
+**Worth knowing**
+- **Expense and income had the gap too.** §2 had left them open; a test on the state of Step 1 settled it.
+- **The other direction is closed as well:** an entry, purchase, supplier payment, sale or collection cannot be marked reversed without the reversal entry. Before, plain SQL could do that for an entry and for a collection. Without this half, "in the same transaction" could be avoided by doing the two parts one after the other.
+- **OD-43:** on an unlinked reversal the migration stops, names the entry and leaves rows and functions as they were. After the cause is settled with the owner: `npx prisma migrate resolve --rolled-back 20261224000000_phase6_linked_reversals`, then `npm run db:migrate`.
+- The rule belongs to the books, so the year-end close runs the new check too (59 there; 60 in `db:verify`).
+- Three older tests reversed an entry that had no document. They now use a real one, with the same assertions.
+
+**Found, not changed: OD-50.** The reversal of a voucher, expense or income is linked, but nothing compares its *lines* with the original. With plain SQL, a ৳100 income could be reversed by an entry of ৳7 or to another account; `db:verify` did not notice it. The other Phase 2 – 4 entries have no such comparison either. The application always writes the exact opposite.
+
+| # | Question | Options | Recommendation |
+|---|---|---|---|
+| **OD-50** | A reversal whose lines are not the exact opposite of the original | (a) Small Step 2a before Step 3: one migration and one `db:verify` check for **every** reversal, same account, party and amount with the sides exchanged; existing data as in OD-43. (b) Only the `db:verify` check. (c) Leave as a documented limit | **(a)** |
+
+**Tests**
+
+| Check | Result |
+|---|---|
+| New: `tests/integration/phase6-linked-reversals.test.ts` | 20 / 20. Every attack uses the application's own role and key; the main ones were first run without the migration, to see them succeed |
+| vitest | 949 tests (89 files), all passing |
+| E2E | **92 / 92** |
+| Scale test | **53 / 53**. This run was about 1.4 times slower than the one of Step 1 throughout, also for reports that the change does not touch: the test machine, not the change. The new check costs about 0.1 ms per reversal and nothing for other entries; all 576 reversals of the large data set are checked in 0.06 s |
+| Update of a filled copy | Every row identical; `db:verify` 60 / 60 |
+| Update of a copy with an unlinked reversal | Stops, names the entry; rows and functions unchanged |
 | `tsc`, `eslint`, build, migration order, `npm audit` | Clean; 0 vulnerabilities |

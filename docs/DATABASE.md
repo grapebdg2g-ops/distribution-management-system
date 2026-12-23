@@ -407,5 +407,19 @@ Migration `20261223000000_phase6_function_search_path`; rights: `prisma/seed/app
 
 - **Fixed search path.** Every function has `SET search_path = public, pg_temp`. Otherwise PostgreSQL looks among the session's temporary tables first, and a temporary table named like a real one could mislead a guard. **A migration that creates or replaces a function must add this line**; `CREATE OR REPLACE` drops the setting. `db:verify` names any function without it.
 - **Backups** are made with the application's role and contain no rights (`--no-privileges`); a restore needs the owner and sets the rights again.
-- **`db:verify`** has one check more (59). It belongs to the installation, not to the books, so the year-end close does not run it.
+- **`db:verify`** has one check more (59 with Step 1). It belongs to the installation, not to the books, so the year-end close does not run it.
 - **Remaining limit:** whoever holds the application's login **and** `DMS_DB_WRITE_KEY` can act as an entitled user, as the application does. The workflow rules and the fixed history still bind them.
+
+## 14. Linked reversals (Phase 6 Step 2, OD-43)
+
+Migration `20261224000000_phase6_linked_reversals`. Rule by document type: docs/PHASE6_PLAN.md §14.
+
+| Object | Purpose |
+|---|---|
+| `dms_reversal_problem(entry)` | What is wrong with an entry as a reversal; NULL when nothing is |
+| `dms_unlinked_reversals()` | Every place where the rule is broken; used by the migration itself and by `db:verify` |
+| `jes_reversal_linked` (at commit) | A reversal entry needs its reversed document |
+| `jes_reversed_has_reversal` (at commit) | An entry marked reversed needs its reversal entry |
+| `purchases_reversed_entry`, `purchase_payments_reversed_entry`, `sales_reversed_entry`, `sales_payments_reversed_entry` (at commit) | A document marked reversed needs its reversed entry |
+
+A new document type whose entry can be reversed must be added to `dms_reversal_problem`; until then its reversals are refused.
