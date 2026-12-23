@@ -461,6 +461,26 @@ describe("reversal by request above the threshold (P1, O1, OD-1) and P3", () => 
     }
   });
 
+  it("OD-40: nobody is added to a sheet's editors past the application, not even with a chosen acting user", async () => {
+    const posted = await prisma.salarySheet.findFirstOrThrow({ where: { status: "POSTED" } });
+    const add = (sheetId: string, userId: string) => `INSERT INTO "salary_sheet_editors" ("id", "sheetId", "userId") VALUES ('forged', '${sheetId}', '${userId}')`;
+    const before = await prisma.salarySheetEditor.findMany({ orderBy: { id: "asc" } });
+    // Plain SQL: the insert, the function that records an editor, and the last edit time.
+    await expect(prisma.$executeRawUnsafe(add(posted.id, posted.approvedById!))).rejects.toThrow(/DMS_APP_ONLY/);
+    await expect(prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT set_config('dms.actor', ${accountant.user.id}, true)`;
+      await tx.$queryRaw`SELECT dms_record_salary_editor(${posted.id})::text`;
+    })).rejects.toThrow(/DMS_APP_ONLY/);
+    await expect(prisma.$executeRawUnsafe(`UPDATE "salary_sheet_editors" SET "lastEditAt" = now()`)).rejects.toThrow(/DMS_APP_ONLY/);
+    // With the application's key: only the acting user, and only while the sheet is a draft.
+    await expect(withTx((tx) => tx.$executeRawUnsafe(add(posted.id, posted.approvedById!)))).rejects.toThrow(/DMS_SALARY_INVALID/);
+    await expect(withTx(async (tx) => {
+      await tx.$queryRaw`SELECT set_config('dms.actor', ${accountant.user.id}, true)`;
+      await tx.$queryRaw`SELECT dms_record_salary_editor(${posted.id})::text`;
+    })).rejects.toThrow(/DMS_SALARY_INVALID/);
+    expect(await prisma.salarySheetEditor.findMany({ orderBy: { id: "asc" } })).toEqual(before);
+  });
+
   it("OD-1 in direct SQL: a reversal row written for an own-line user is refused", async () => {
     const { id } = await posted("2025-12", accountant);
     const e = await err(withTx(async (tx) => {

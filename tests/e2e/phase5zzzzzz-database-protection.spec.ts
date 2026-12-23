@@ -15,12 +15,8 @@ const TABLES = [
   "message_batches", "message_templates", "sms_logs", "salary_payment_reversals", "salary_payments", "salary_sheet_editors",
   "salary_sheet_line_components", "salary_sheet_lines", "salary_sheets", "sales_targets", "sr_adjustment_reversals", "sr_deposits", "sr_write_offs",
 ];
-/**
- * A current target stays editable until its month is frozen (T4). Editors of a salary sheet (S7): the time of the last
- * edit moves with each edit; a name can be added, which can only stop that person from approving, never let them
- * (docs/PHASE5_STEP10_PLAN.md §11.3, OD-40).
- */
-const ALLOWED = ["salary_sheet_editors INSERT", "sales_targets.salesTarget", "sales_targets.collectionTarget", "sales_targets.note", "sales_targets.updatedAt", "salary_sheet_editors.lastEditAt"];
+/** A current target stays editable until its month is frozen (T4). */
+const ALLOWED = ["sales_targets.salesTarget", "sales_targets.collectionTarget", "sales_targets.note", "sales_targets.updatedAt"];
 
 test("Phase 5 records cannot be changed, deleted, emptied or forged with direct SQL", async () => {
   test.setTimeout(120_000);
