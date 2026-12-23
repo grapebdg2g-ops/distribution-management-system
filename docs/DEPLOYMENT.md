@@ -160,6 +160,36 @@ ReadWritePaths=/mnt/backup-disk
 
 A disk in the same building does not help against fire or theft.
 
+**Google Drive.** Use a Google account made only for this. `rclone` needs a "client ID" of your own; its shared one is being switched off in 2026.
+
+1. On your computer, at `https://console.cloud.google.com`: make a project, enable the **Google Drive API**, and set up the consent screen with the audience *External*. Under *Data Access* add the scope `https://www.googleapis.com/auth/drive.file`.
+2. Under *Audience* choose **Publish app**. While it says "Testing", Google ends the access after 7 days and the copies stop. If the button is grey, Google first wants a home page and a privacy page under *Branding*.
+3. Make an OAuth client of the type *Desktop app*. Note its ID and secret.
+4. Google asks for permission in a browser, and the server has none. So sign in to the server from your computer with a tunnel, then start the setup:
+
+```bash
+ssh -L 53682:127.0.0.1:53682 YOU@dms.yourcompany.com
+```
+
+```bash
+sudo -u dms rclone config
+```
+
+| Question | Answer |
+|---|---|
+| New remote; name | `n`; `gdrive` |
+| Storage | `drive` |
+| `client_id`, `client_secret` | From point 3 |
+| `scope` | `3` (`drive.file`: only files made by this server) |
+| `service_account_file` | Press Enter |
+| Edit advanced config | `n` |
+| Use auto config | `y`. Open the address it shows (`http://127.0.0.1:53682/auth?…`) in the browser of **your computer** and allow the access |
+| Shared Drive | `n` |
+
+5. Put `BACKUP_COPY_TO="gdrive:dms-backups"` into `.env`, and look at the space with `sudo -u dms rclone about gdrive:`.
+
+If Google ends the access later, connect again through the same tunnel with `sudo -u dms rclone config reconnect gdrive:`. For a restore you need none of this: download the file from Google Drive with a browser. Deleted copies stay in Google's bin for 30 days, but somebody who has taken over the server can empty the bin too; download one backup a month to a disk that is kept elsewhere.
+
 If the storage can keep deleted files for some time ("versioning"), turn that on: then even someone who takes over the server cannot destroy the copies.
 
 **Try it now:**
@@ -196,7 +226,7 @@ Bring the key on a USB stick and take it away again. The script asks for the nam
 **On a new server**
 
 1. Do §1 to §3. In §4, stop after `npm run db:generate`; use your saved `.env`, with the new database passwords.
-2. Fetch a backup: set up the place as in §6, then `sudo -u dms rclone copy NAME:dms-backups/dms-YYYYMMDD-HHMMSS.tar.age /var/backups/dms/`.
+2. Fetch a backup: set up the place as in §6, then `sudo -u dms rclone copy NAME:dms-backups/dms-YYYYMMDD-HHMMSS.tar.age /var/backups/dms/`. Or download it with a browser and copy it to the server.
 3. `sudo scripts/restore.sh …` as above.
 4. `sudo -u dmsadmin npm run build`, then §5.
 

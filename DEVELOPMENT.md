@@ -3,7 +3,7 @@
 Project: Distribution Management System (wholesale + retail, Bangladesh, BDT)
 
 ## Current status
-**Stage:** Phase 4 (Accounting) **completed and merged into `main`** (merge commit `712fded`, 17-12-2026; both CI jobs passed). **Phase 5 (Business operations) completed and merged into `main`** (merge commit `fad05b8`, 23-12-2026; both CI jobs passed); plan: docs/PHASE5_PLAN.md. **Phase 6 (hardening, attachments, going live): authorized 23-12-2026, branch `phase-6`, PR #5, owner review after every step. Steps 1 (database roles) and 2 (linked reversals) approved; Step 2a (mirror rule) approved; Step 3 (browser protection) approved; Step 4 (attachments and their backup) approved; Step 5 (performance) approved; Step 6 (backup, restore drill, deployment guide) approved; Step 7 (upgrade test, regression, security scan) approved; PR #5 ready for review, not merged; docs/PHASE6_PLAN.md.** Nothing is deployed to production.
+**Stage:** Phase 4 (Accounting) **completed and merged into `main`** (merge commit `712fded`, 17-12-2026; both CI jobs passed). **Phase 5 (Business operations) completed and merged into `main`** (merge commit `fad05b8`, 23-12-2026; both CI jobs passed); plan: docs/PHASE5_PLAN.md. **Phase 6 (hardening, attachments, going live) completed and merged into `main`** (merge commit `8f6b098`, 23-12-2026; both CI jobs passed): Steps 1 (database roles) and 2 (linked reversals) approved; Step 2a (mirror rule) approved; Step 3 (browser protection) approved; Step 4 (attachments and their backup) approved; Step 5 (performance) approved; Step 6 (backup, restore drill, deployment guide) approved; Step 7 (upgrade test, regression, security scan) approved; docs/PHASE6_PLAN.md. **Going live: plan written, awaiting the owner's approval (docs/PRODUCTION_PLAN.md).** Nothing is deployed to production.
 
 ## Phases
 | Phase | Scope | Status |
@@ -14,7 +14,7 @@ Project: Distribution Management System (wholesale + retail, Bangladesh, BDT)
 | 3 | Sales & Customers (wholesale/retail, delivery, returns, collections, orders, counts) | ✅ Merged into `main` 16-12-2026 (merge commit `7626619`) |
 | 4 | Accounting (vouchers, expenses/income, statements, opening balances, period lock, year-end close) | ✅ Merged into `main` 17-12-2026 (merge commit `712fded`, PR #3) |
 | 5 | Business operations (SR/DSR, commission, staff & salary, SMS/email, targets, reports & exports) | ✅ Complete, merged 23-12-2026 (`fad05b8`) |
-| 6 | Hardening, attachments, performance, deployment | 🔨 In progress on branch `phase-6` (docs/PHASE6_PLAN.md) |
+| 6 | Hardening, attachments, performance, deployment guide | ✅ Merged into `main` 23-12-2026 (merge commit `8f6b098`, PR #5) |
 
 ## Phase 1 — delivered
 
@@ -615,7 +615,7 @@ Release checklist item (any future deployment): confirm Steps 6e and 6f are comp
 | Secrets | None in the Step 8 diff (pattern scan); names and numbers in tests are invented |
 | Dependencies | `write-excel-file` 4.1.21, `pdfkit` 0.21.0 (OD-25), exact versions; `npm audit` 0 |
 
-## Phase 6 — in progress (authorized 23-12-2026)
+## Phase 6 — completed, merged 23-12-2026 (`8f6b098`)
 | Step | Commit | Status |
 |---|---|---|
 | 1 | `bf7e170` | **Approved 23-12-2026.** Separate database roles, fixed search path (docs/PHASE6_PLAN.md §13, docs/DATABASE.md §13); test for CI corrected in `a91d496` |
@@ -727,6 +727,8 @@ Release checklist item (any future deployment): confirm Steps 6e and 6f are comp
 | 23-12-2026 | Owner approved Phase 6 Step 5 and authorized Step 6 ("Approve, start Step 6"). Built and rehearsed on empty machines; no production system touched; interpretations in docs/PHASE6_PLAN.md §19; awaiting review |
 | 23-12-2026 | Owner approved Phase 6 Step 6 and authorized Step 7 ("Approve, start Step 7"). Upgrade test, regression and security scan done; one High defect found and fixed (docs/PHASE6_PLAN.md §20); awaiting review. Marking PR #5 ready, merge and production deployment are not authorized |
 | 23-12-2026 | Owner approved Phase 6 Step 7 and marking PR #5 ready for review ("Approve, mark PR ready"). Merge and production deployment are not authorized |
+| 23-12-2026 | Owner approved the merge of PR #5 ("Merge PR 5"): `8f6b098` on `main` |
+| 23-12-2026 | Owner chose Ubuntu 24.04 and Google Drive for the backup copies; the secret backup key stays away from the server ("Key বাইরে, plan লিখুন"). docs/PRODUCTION_PLAN.md written with OD-51 – OD-54; no server touched, no code changed |
 
 ## Known environment notes
 - `prisma migrate dev` names a new migration from the clock. Until 18-12-2026 that sorts before the existing Phase 2 migrations; rename the folder as the *Migration naming rule* says (CI refuses it otherwise).
