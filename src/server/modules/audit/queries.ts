@@ -2,8 +2,10 @@ import "server-only";
 import { prisma } from "../../db";
 import { isValidISODate, isoToDbDate } from "@/lib/dates";
 import type { ListQuery } from "../../http/handler";
+import type { AuthContext } from "../../auth/session";
+import { SALARY_AUDIT_ENTITIES, SALARY_RESTRICTED, salaryEntryIds, seesSalary } from "../salary/masking";
 
-function range(from?: string, to?: string) {
+export function range(from?: string, to?: string) {
   const r: { gte?: Date; lt?: Date } = {};
   if (from && isValidISODate(from)) r.gte = isoToDbDate(from);
   if (to && isValidISODate(to)) {
@@ -17,7 +19,7 @@ function range(from?: string, to?: string) {
   return Object.keys(r).length ? r : undefined;
 }
 
-export async function listAuditLogs(q: ListQuery & { entity?: string; action?: string; userId?: string; from?: string; to?: string }) {
+export async function listAuditLogs(viewer: AuthContext, q: ListQuery & { entity?: string; action?: string; userId?: string; from?: string; to?: string }) {
   const where = {
     ...(q.entity ? { entity: q.entity } : {}),
     ...(q.action ? { action: q.action } : {}),
@@ -36,7 +38,20 @@ export async function listAuditLogs(q: ListQuery & { entity?: string; action?: s
     }),
     prisma.auditLog.count({ where }),
   ]);
-  return { rows, total };
+  return { rows: await maskSalaryAudit(viewer, rows), total };
+}
+
+/**
+ * Phase 5 Step 6e (plan §4.4; S11, OD-13): for a viewer without salary:VIEW, a salary audit entry — a salary entity,
+ * or a JournalEntry entry about a salary journal (dms_is_salary_entry) — keeps its time, user, action, entity type
+ * and IP; its record id and before / after become `Salary — restricted`. Entries are never hidden or removed.
+ */
+async function maskSalaryAudit<R extends { entity: string; entityId: string | null; before: unknown; after: unknown }>(viewer: AuthContext, rows: R[]): Promise<R[]> {
+  if (seesSalary(viewer)) return rows;
+  const journals = await salaryEntryIds(rows.filter((r) => r.entity === "JournalEntry" && r.entityId).map((r) => r.entityId!));
+  return rows.map((r) => (SALARY_AUDIT_ENTITIES.includes(r.entity) || (r.entity === "JournalEntry" && r.entityId && journals.has(r.entityId))
+    ? { ...r, entityId: SALARY_RESTRICTED, before: r.before == null ? null : SALARY_RESTRICTED, after: r.after == null ? null : SALARY_RESTRICTED }
+    : r));
 }
 
 export async function auditFilterOptions() {

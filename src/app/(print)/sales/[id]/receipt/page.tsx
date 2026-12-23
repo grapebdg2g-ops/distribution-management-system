@@ -1,5 +1,6 @@
 import { notFound } from "next/navigation";
 import { pageAccess } from "@/server/auth/current";
+import { scopeOf } from "@/server/modules/sr/scope";
 import { getSale } from "@/server/modules/sales/service";
 import { getCompany, getSettings } from "@/server/modules/settings/service";
 import { AppError } from "@/server/errors";
@@ -12,10 +13,10 @@ export const metadata = { title: "Receipt" };
 
 /** 80 mm thermal receipt (decision Q7), laid out with print CSS only — no printer driver needed. */
 export default async function ReceiptPage({ params }: { params: Promise<{ id: string }> }) {
-  const { allowed } = await pageAccess("sales");
+  const { auth, allowed } = await pageAccess("sales", "VIEW", { selfService: true });
   if (!allowed) return <AccessDenied />;
   const { id } = await params;
-  const s = await getSale(id).catch((e) => { if (e instanceof AppError && e.code === "NOT_FOUND") notFound(); throw e; });
+  const s = await getSale(id, scopeOf(auth)).catch((e) => { if (e instanceof AppError && e.code === "NOT_FOUND") notFound(); throw e; });
   if (s.status === "DRAFT") notFound();
   const [company, settings] = await Promise.all([getCompany(), getSettings()]);
   const n = (v: { toString(): string } | string) => formatNumber(v.toString(), 2);

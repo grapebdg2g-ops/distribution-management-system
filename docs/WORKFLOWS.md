@@ -51,6 +51,7 @@ inserts header + lines; the deferred DB trigger re-checks balance at commit.
 | **Other income** | Money account | Income account (from category) |
 | **Commission accrual** | Commission Expense | Commission Payable *(rep)* |
 | Commission paid | Commission Payable *(rep)* | Money account |
+| Commission payment reversed *(separate document `CPR-`; the payment never changes; another user than its recorder, above the approval limit by request; OD-36)* | Money account | Commission Payable *(rep)* |
 | **Contra** (cash → bank, bKash → cash) | Destination money account | Source money account |
 | **Journal voucher** | any (non-group) | any — must balance; above threshold needs approval |
 | **Opening balances** | Asset accounts / AR *(customer)* / Inventory | Liability accounts / AP *(supplier)* / Opening Balance Equity |
@@ -370,10 +371,106 @@ Accounting → Statements: Trial Balance, General Ledger, Profit & Loss (exclude
 ### 9.9 Dashboard
 Cash & bank balances, Expenses Today, Profit & Loss this month and Pending accounting approvals (with "for you" and "yours") are computed from posted journal lines and approval requests only, and only for users allowed to see them; the API (`/api/v1/dashboard`) returns `null` for any section the user may not see. The dashboard only reads.
 
+**SR & DSR — this month** (`sr:VIEW`, Phase 5): field cash not yet deposited (1250), field collections waiting to be posted, commission payable (2300), and achievement of the month's sales and collection targets by the definition of the Targets page, for the SR / DSRs that have a target. An SR self-service login sees its own figures only. **Sales Progress** compares the whole company's sales with the same days last month.
+
 ### 9.10 Upgrading, backup and restore
-Before upgrading: back up (`scripts/backup.sh` or Settings → Backup) with the application stopped; set `DMS_DB_WRITE_KEY` in the server's environment (`openssl rand -hex 32`); then `npx prisma migrate deploy`, `npm run db:seed` (it also registers the write key), `npm run db:verify` (27 / 27), and only then start the application. If a migration fails, do not edit it or mark it applied: run `scripts/restore.sh <backup>` (one transaction, all or nothing; it removes half-applied objects), fix the cause, and deploy again. See docs/DATABASE.md §11.
+Before upgrading: back up (`scripts/backup.sh` or Settings → Backup) with the application stopped; set `DMS_DB_WRITE_KEY` in the server's environment (`openssl rand -hex 32`); then `npx prisma migrate deploy`, `npm run db:seed` (it also registers the write key), `npm run db:verify` (every check passes), and only then start the application. If a migration fails, do not edit it or mark it applied: run `scripts/restore.sh <backup>` (one transaction, all or nothing; it removes half-applied objects), fix the cause, and deploy again. See docs/DATABASE.md §11.
 
 ### 9.11 What the database enforces, and its limits
 Posted sales, purchases, returns, collections, supplier payments, stock adjustments, stock counts, vouchers, expenses, income, journal entries, stock movements, approvals and the audit log cannot be changed or deleted with ordinary SQL either: drafts stay editable, and posted documents change only through the application's posting, approval and reversal steps (docs/DATABASE.md §6, §10, §11). This protection is **not tamper-proof** against someone who holds the application's database credentials, because that role owns the tables and can switch triggers off; a separate runtime role comes with deployment hardening in Phase 6. Keep the credentials secret and run `npm run db:verify` regularly.
 
 **Approvals and the audit log.** The database accepts approval requests and audit entries only from the application's own transactions, which carry the secret write key `DMS_DB_WRITE_KEY` (the database keeps only its SHA-256). With plain SQL, without the key, nobody can create a request, approve, reject, cancel, edit or delete one, or add an audit entry. Even with the key the approval rules hold in the database: a request starts **Pending**; only a different, active user with the right permissions for that type approves or rejects it (the same rules as the Approvals screen); what it is about (type, document, reason, amount in its payload, requester) never changes; once decided it never changes again and an approval cannot be moved to another document; requests are never deleted. The decision and audit times are the database server's clock. Limits: someone holding both the server's environment (the key) and the database login can act in any entitled user's name, as the application does after checking the session; and the table owner can still switch triggers off or replace the key with DDL — both are part of the Phase 6 database-role work. The key is sent to PostgreSQL as a query parameter, so production must keep PostgreSQL's parameter logging off or the key could appear in its logs. Content-Security-Policy and HSTS headers are also deferred to Phase 6. None of these limits is solved yet.
+
+## 10. Staff and salary (Phase 5 Step 6, as built)
+Plans: docs/PHASE5_STEP6_PLAN.md (owner decisions S1–S15, C1–C7, P1–P7, Q1–Q4) and the sub-step plans 6c–6f (OD-1–OD-16). Database objects: docs/DATABASE.md §12.
+
+### 10.1 Who may do what
+| Permission | Granted to (seed) | Allows |
+|---|---|---|
+| `staff:VIEW` / `CREATE` / `EDIT` / `EXPORT` | Admin, Manager (Accountant: VIEW) | Employee profiles (no salary, no NID); employee list CSV (VIEW + EXPORT) |
+| `salary:VIEW` | Admin, Accountant (Super Admin always) | Salary pages, reports, payslips; salary rows in ledgers and the audit log unmasked |
+| `salary:CREATE` | same | Structures, sheet generate / edit / recalculate / submit |
+| `salary:APPROVE` (+ `approvals:APPROVE`) | same | Approve a sheet (= post), reverse a sheet or payment, decide reversal requests |
+| `salary:POST` | same | Record payments, Pay sheet |
+| `salary:EXPORT` / `PRINT` | same | Salary report CSV / sheet print |
+
+Custom roles follow the same keys. The SR self-service login never reaches a salary endpoint.
+
+### 10.2 Employee profile
+`/staff` → New employee: name, designation, department, mobile, e-mail, address, join date. An employee is never deleted. **Deactivate** asks for the exit date and a reason; an inactive employee without an exit date is refused (P2, also by the database). An SR/DSR's name, mobile, designation and status are edited on the SR/DSR page. A login may be linked to the employee (not by that user themselves); salary rules use this link to recognise a user's own salary.
+
+### 10.3 Monthly salary
+1. **Structure** (`/salary/structures`): from a month on, gross salary plus recurring allowances and deductions. Locked once a submitted or posted line uses it; a later month gets a new structure.
+2. **Generate** (`/salary` → Generate sheet): one sheet per month, during or after the month. One line per employee eligible by join / exit date with a structure; full gross, no proration. Employees left out are listed (no structure; check dates).
+3. **Edit** the draft: one-time allowances / deductions per line (an adjustment may name an earlier posted sheet); net = gross + allowances − deductions, never below 0. **Recalculate** previews and applies structure changes.
+4. **Submit for approval**. Refused when stale, incomplete or all zero.
+5. **Approve and post** (`/salary/approvals`): another user, not a maker (creator, editors, submitters, recalculators), without an own line, only after the month has ended. Posting: journal SALARY dated the month's last day, Dr 6100 Salaries & Wages / Cr 2410 Salaries Payable (Payroll) per employee. **Reject** (reason) sends the sheet back to draft.
+
+### 10.4 Payments
+Per line (**Pay**) or for the whole sheet (**Pay sheet**): never above the line's unpaid net, dated from the month's last day to today, never the recorder's own salary, from an active cash / bank account; the overdraw policy and period lock apply. Journal SALARY_PAYMENT: Dr 2410 (employee) / Cr money account. Paid and unpaid are always derived from payments and reversals, never stored.
+
+### 10.5 Reversals
+- **Sheet:** only while no payment is recorded. At or below the approval threshold (`posting.journalApprovalThreshold`) directly by a `salary:APPROVE` holder who did not post it; above it a request decided by another user. A user with a line on the sheet never reverses or approves it.
+- **Payment:** at or below the threshold directly, never by the recorder or the paid employee's login; above it a request, which the recorder or the payee may make, decided by an independent user. The line is unpaid again; the sheet stays posted.
+- Both post a mirror journal on the original date while its period is open, otherwise today.
+
+### 10.6 Payslip, print and reports
+- **Payslip** (`/salary/payslips/[line]`): lines of posted sheets with net > 0; browser print.
+- **Sheet print** (`/salary/[id]/print`): needs `salary:PRINT`.
+- **Reports** (`/salary/reports`, at most 24 months, CSV audited):
+  - Salary payable as at a date, checked against the 2410 balance.
+  - Payment history.
+  - Employee salary history.
+  - Allowances and deductions.
+  - 6100 payroll vs non-payroll per month, checked against the ledger.
+
+### 10.7 What other users see
+- **General Ledger and Cashbook:** for users without `salary:VIEW`, the salary lines of an account on one date are one row, `Salary — restricted`, with the day's totals and no employee, number or memo. Balances are unchanged.
+- **Dashboard:** salary entries are collapsed in the same way.
+- **Audit-log viewer:** salary records read `Salary — restricted`; entries are never hidden.
+- **Accepted residual risk (Q4):** a date with one salary payment shows that amount, without identity.
+- The endpoint-walk test (Step 6f) calls every read endpoint as Manager and Sales Manager to keep this true.
+
+## 11. SMS and e-mail (Phase 5 Step 7, as built)
+Plan: docs/PHASE5_STEP7_PLAN.md (P5-Q15 – Q17, OD-18 – OD-24). Database objects: docs/DATABASE.md §12. Running the worker: README, "Messaging worker".
+
+### 11.1 From event to message
+1. An event queues a message in the delivery log (`sms_logs`), with the text already filled in from the template. A failure to queue never stops the business document.
+2. The worker (`npm run worker`) picks up queued messages every 5 seconds and sends them. A failed send is tried again after 1, 2, 4 and 8 minutes; after five attempts the message is **Failed**. A message queued again by hand waits 16 minutes between attempts.
+3. **SMS are log-only:** no provider is approved, so an SMS ends as "Logged only — no SMS provider" and is never sent. **E-mail** is queued only when a mail server is configured on the server.
+
+| Event | To | When | Switch (Settings → Notifications, off by default) |
+|---|---|---|---|
+| Payment received | Customer | An office collection or a field collection is posted; not a payment at sale, never the Walk-in Customer | Payment confirmation SMS / e-mail |
+| Low stock | Active users who can view stock | A sale or approved adjustment takes a product to or below its minimum | Low-stock SMS / e-mail, together with "Notify on low stock" |
+| Due reminder | Chosen customers | A user queues a batch (11.2) | — |
+
+A customer can be **opted out** of SMS, e-mail or both on the customer form (`customers:EDIT`).
+
+### 11.2 Due reminders
+`/messaging/reminders` (`messaging:CREATE` and `customers:VIEW`; not for SR self-service):
+1. Choose area, SR / DSR, days overdue, minimum due and the channels.
+2. **Preview** lists each customer as will be queued, or skipped with the reason: opted out, no address, reminded recently, e-mail not configured, template off.
+3. **Queue** creates one batch (`MSG-000001`) of at most 500 customers. Balances and reasons are checked again at that moment. The batch page shows each message's state and who was skipped.
+
+### 11.3 Delivery log, retry and templates
+- **Delivery log** (`/messaging`, `messaging:VIEW`): recipients are always masked; the text is on the message's own page. The CSV has no text and is audited.
+- **Opted out while waiting:** the worker checks again right before sending. The message is then not sent and shows as failed, "the customer has opted out of this channel".
+- **Queue again** (`messaging:CREATE`): only for a failed message; five more attempts. Refused if the customer has opted out since, or if it is an e-mail and no mail server is configured.
+- **Templates** (`/messaging/templates`, change with `messaging:EDIT`): one per event and channel; only the listed placeholders; changes are audited with the text before and after. A changed template affects messages queued afterwards.
+
+## 12. Reports (Phase 5 Step 8, being built)
+Plan: docs/PHASE5_STEP8_PLAN.md (P5-Q11, Q13, OD-25 – OD-30). Built so far (8a – 8c): the catalogue with 32 reports; Excel and PDF for the older registers, statements and salary reports; payslip PDF.
+
+- **`/reports`** lists only what the user may open: `reports:VIEW` and the view permission of the report's module (sales, collections and gross profit: `sales`; field cash: also `sr`; receivables: `customers`; stock: `stock`; purchases: `purchases`; supplier dues: `suppliers`; SR/DSR, commission and targets: `sr`; delivery log: `messaging`). Not for SR self-service accounts.
+- **Excel, PDF, CSV** need `reports:EXPORT`; **Print** needs `reports:PRINT`. All show the screen's figures, with company, filters, user and time.
+- **Limits:** 24 months; 10,000 rows for Excel and CSV; 2,000 for PDF and print. Above a limit the file is refused, never cut.
+- **Every export file is in the audit log** (`EXPORT`): report, format, filters and row count, never the data. This covers the CSV exports of the other menus too.
+- **Sales reports:** net sales = after item and invoice discounts, without VAT, delivery charge and round-off. A return counts on its own date. Reversed invoices are left out. Area, category and brand are today's.
+- **Collections:** posted receipts by receipt date. The field cash report is the SR/DSR Receivable ledger: held at start + collected − deposited − written off − offset = held at end.
+- **Receivables and supplier dues** show any past day as it was: a later payment, return or reversal is not yet counted. The due list in the Customers menu works the same way. SR/DSR and area are the customer's today.
+- **Gross profit** = net sales − cost of goods sold + cost of returned goods put back in stock.
+- **Slow stock:** in stock and not sold in the last N days (default 90). **Never sold:** in stock with no posted sale. **Reorder list:** active products at or below their minimum.
+- **SR/DSR:** balances and statement come from the ledger. Lists of deposits, write-offs and offsets show reversed documents but do not count them. Commission statements show every status unless one is chosen.
+- **Older reports:** sales registers (`sales:EXPORT`, gross profit also `reports:EXPORT`), financial statements (`reports:EXPORT`) and salary reports (`salary:EXPORT`) give Excel, PDF and CSV from their own pages, with the same limits and audit.
+- **Payslip PDF:** button on the payslip page; `salary:VIEW`, posted sheets only.

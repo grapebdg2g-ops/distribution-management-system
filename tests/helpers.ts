@@ -17,10 +17,16 @@ export async function freshDb() {
     JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'public' AND t.tgname = 'dms_no_truncate'`;
   await prisma.$transaction(async (tx) => {
     for (const g of guarded) await tx.$executeRawUnsafe(`ALTER TABLE "${g.tablename}" DISABLE TRIGGER "dms_no_truncate"`);
+    // message_templates is filled by migration 20261222000200 (one row per event and channel) and its guard refuses
+    // inserts: the wipe puts the rows back, without their editor (users are wiped), like the migration history.
+    const templates = await tx.$queryRaw<{ rows: unknown }[]>`SELECT COALESCE(json_agg(jsonb_set(to_jsonb(t), '{updatedById}', 'null'::jsonb)), '[]'::json) AS rows FROM "message_templates" t`;
     await tx.$executeRawUnsafe(`TRUNCATE ${tables.map((t) => `"${t.tablename}"`).join(", ")} RESTART IDENTITY CASCADE`);
+    await tx.$executeRawUnsafe(`ALTER TABLE "message_templates" DISABLE TRIGGER "message_templates_guard"`);
+    await tx.$executeRaw`INSERT INTO "message_templates" SELECT * FROM json_populate_recordset(NULL::"message_templates", ${JSON.stringify(templates[0].rows)}::json)`;
+    await tx.$executeRawUnsafe(`ALTER TABLE "message_templates" ENABLE TRIGGER "message_templates_guard"`);
     for (const g of guarded) await tx.$executeRawUnsafe(`ALTER TABLE "${g.tablename}" ENABLE TRIGGER "dms_no_truncate"`);
   });
-  for (const seq of ["product_code_seq", "supplier_code_seq", "customer_code_seq", "rep_code_seq", "employee_code_seq"]) await prisma.$executeRawUnsafe(`ALTER SEQUENCE "${seq}" RESTART WITH 1`);
+  for (const seq of ["product_code_seq", "supplier_code_seq", "customer_code_seq", "rep_code_seq", "employee_code_seq", "message_batch_no_seq"]) await prisma.$executeRawUnsafe(`ALTER SEQUENCE "${seq}" RESTART WITH 1`);
   await runSeed(prisma, {
     adminUsername: "superadmin",
     adminPassword: ADMIN_PASSWORD,

@@ -5,6 +5,7 @@ import { redirect } from "next/navigation";
 import { prisma } from "../db";
 import { SESSION_COOKIE, can, validateSession, type AuthContext } from "./session";
 import type { Action, Module } from "@/lib/permissions";
+import { SELF_SERVICE_OPEN_MODULES } from "../modules/sr/scope";
 
 /** Current session for Server Components (deduplicated per request). */
 export const getAuth = cache(async (): Promise<AuthContext | null> => {
@@ -20,10 +21,15 @@ export async function requireAuth(opts: { allowPasswordChange?: boolean } = {}):
   return auth;
 }
 
-/** For pages: returns auth plus whether the permission is held (pages render an Access Denied state). */
-export async function pageAccess(module: Module, action: Action = "VIEW") {
+/**
+ * For pages: returns auth plus whether the permission is held (pages render an Access Denied state).
+ * SR self-service accounts (P5-Q5) are refused unless the page opts in with `selfService` and scopes its data,
+ * or its module holds no customer or rep data.
+ */
+export async function pageAccess(module: Module, action: Action = "VIEW", opts: { selfService?: boolean } = {}) {
   const auth = await requireAuth();
-  return { auth, allowed: can(auth, module, action) };
+  const scopedOut = !!auth.selfServiceRepId && !opts.selfService && !SELF_SERVICE_OPEN_MODULES.has(module);
+  return { auth, allowed: can(auth, module, action) && !scopedOut };
 }
 
 /** Serializable permission list for client components. */

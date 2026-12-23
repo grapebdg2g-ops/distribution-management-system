@@ -5,7 +5,7 @@ import {
   ArrowLeftRight, BarChart3, ChevronDown, ClipboardList, LayoutDashboard, MessageSquare, Package, PackagePlus,
   Settings, ShoppingCart, Store, Truck, UserCheck, UserCog, Users, Warehouse, type LucideIcon,
 } from "lucide-react";
-import { NAV, DELIVERED_PHASE } from "@/lib/nav";
+import { NAV, DELIVERED_PHASE, SELF_SERVICE_OPEN_NAV_MODULES } from "@/lib/nav";
 import { hasPerm } from "@/lib/api-client";
 import { cn } from "@/lib/cn";
 
@@ -14,9 +14,11 @@ const ICONS: Record<string, LucideIcon> = {
   ArrowLeftRight, Users, BarChart3, MessageSquare, UserCog, Settings,
 };
 
-export function Sidebar({ permissions, open, onNavigate }: { permissions: string[]; open: boolean; onNavigate: () => void }) {
+export function Sidebar({ permissions, selfService, open, onNavigate }: { permissions: string[]; selfService: boolean; open: boolean; onNavigate: () => void }) {
   const pathname = usePathname();
-  const items = NAV.filter((i) => i.phase <= DELIVERED_PHASE && hasPerm(permissions, `${i.module}:VIEW`));
+  // An SR self-service account (P5-Q5) sees only the pages that apply its rep scope (the others refuse it).
+  const scoped = (x: { module: string; selfService?: boolean }) => !selfService || !!x.selfService || SELF_SERVICE_OPEN_NAV_MODULES.includes(x.module as never);
+  const items = NAV.filter((i) => i.phase <= DELIVERED_PHASE && hasPerm(permissions, `${i.module}:VIEW`) && scoped(i));
   const isActive = (href: string) => (href === "/" ? pathname === "/" : pathname === href || pathname.startsWith(`${href}/`));
 
   return (
@@ -37,7 +39,7 @@ export function Sidebar({ permissions, open, onNavigate }: { permissions: string
         <ul className="space-y-0.5">
           {items.map((item) => {
             const Icon = ICONS[item.icon] ?? LayoutDashboard;
-            const children = item.children?.filter((c) => hasPerm(permissions, `${c.module}:VIEW`)) ?? [];
+            const children = item.children?.filter((c) => hasPerm(permissions, `${c.module}:VIEW`) && scoped(c)) ?? [];
             const sectionActive = isActive(item.href) || children.some((c) => isActive(c.href));
             return (
               <li key={item.href}>

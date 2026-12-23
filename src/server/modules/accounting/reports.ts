@@ -5,6 +5,10 @@ import { audit } from "../../audit";
 import { can, type AuthContext } from "../../auth/session";
 import { balanceSheet, cashbook, cashFlow, cashPosition, generalLedger, profitLoss, supplierStatement, trialBalance, assertRange } from "./statements";
 import { VOUCHER_LABEL } from "./vouchers";
+import { maskLedger } from "../salary/masking";
+import { assertExportSize } from "../../reports/export-audit";
+import { columnsOf, rowOf, statementRows, type Cell } from "../../reports/from-cells";
+import type { ReportTable } from "../../reports/types";
 import { dbDateToISO, formatDate, monthStartISO, todayISO } from "@/lib/dates";
 import { moneyStr } from "@/lib/money";
 
@@ -60,15 +64,20 @@ async function register(kind: "voucher" | "expense" | "income", from: string, to
   return rows.map((r) => ({ id: r.id, date: dbDateToISO(r.date), no: r.no, type: r.category.name, detail: [r.moneyAccount.name, r.description].filter(Boolean).join(" · "), reference: r.reference ?? "", amount: moneyStr(r.amount.toString()), status: r.status }));
 }
 
-export async function runReport(report: ReportKey, p: ReportParams) {
+/**
+ * The statement for this viewer. The General Ledger and Cashbook are masked for a viewer without salary:VIEW (Phase 5
+ * Step 6e, S11 / P6: salary lines aggregated per date into `Salary — restricted`); every other statement shows
+ * account totals only and is the same for everyone.
+ */
+export async function runReport(report: ReportKey, p: ReportParams, auth: AuthContext) {
   const d = defaults(p);
   switch (report) {
     case "trial-balance": return trialBalance(d.asOf);
-    case "general-ledger": return generalLedger(need(p.accountId, "accountId", "an account"), d.from, d.to);
+    case "general-ledger": return maskLedger(auth, await generalLedger(need(p.accountId, "accountId", "an account"), d.from, d.to));
     case "profit-loss": return profitLoss(d.from, d.to);
     case "balance-sheet": return balanceSheet(d.asOf);
     case "cash-flow": return cashFlow(d.from, d.to);
-    case "cashbook": return cashbook(need(p.moneyAccountId, "moneyAccountId", "a cash, bank or mobile account"), d.from, d.to);
+    case "cashbook": return maskLedger(auth, await cashbook(need(p.moneyAccountId, "moneyAccountId", "a cash, bank or mobile account"), d.from, d.to));
     case "cash-position": return cashPosition(d.asOf);
     case "supplier-statement": return supplierStatement(need(p.supplierId, "supplierId", "a supplier"), d.from, d.to);
     case "voucher-register": return { from: d.from, to: d.to, rows: await register("voucher", d.from, d.to) };
@@ -77,15 +86,21 @@ export async function runReport(report: ReportKey, p: ReportParams) {
   }
 }
 
-type Cell = string | number | null | undefined;
+/** Rows in a file, for the size limit (OD-29): entries or accounts, not headings and totals. */
+export const statementSize = (r: unknown) => (r as { rows?: unknown[] }).rows?.length ?? 0;
 
-/** The same figures as rows for CSV (cells are escaped against formula injection by csvResponse). */
-export async function reportCsv(auth: AuthContext, report: ReportKey, p: ReportParams, meta: Meta): Promise<{ name: string; rows: Cell[][] }> {
-  const r = await runReport(report, p);
+/**
+ * The statement as a file: CSV rows (escaped against formula injection by csvResponse) and, made from the same rows, the table
+ * for Excel and PDF. Refused above the limits of OD-29; audited with filters and row count, never the data.
+ */
+export async function exportStatement(auth: AuthContext, report: ReportKey, p: ReportParams, format: "csv" | "xlsx" | "pdf", meta: Meta): Promise<{ name: string; rows: Cell[][]; table: ReportTable }> {
+  const r = await runReport(report, p, auth);
   const d = defaults(p);
   const f = (iso: Date | string) => formatDate(iso);
   let rows: Cell[][];
   let name: string;
+  const lines = statementSize(r);
+  assertExportSize(lines, format);
   switch (report) {
     case "trial-balance": {
       const t = r as Awaited<ReturnType<typeof trialBalance>>;
@@ -151,6 +166,25 @@ export async function reportCsv(auth: AuthContext, report: ReportKey, p: ReportP
       name = `${report}-${g.from}-to-${g.to}`;
     }
   }
-  await audit(prisma, { userId: auth.user.id, action: "EXPORT", entity: "Report", entityId: report, after: { report, ...p, from: d.from, to: d.to, asOf: d.asOf }, ...meta });
-  return { name: `${name}.csv`, rows };
+  await audit(prisma, { userId: auth.user.id, action: "EXPORT", entity: "Report", entityId: report, after: { report, ...p, from: d.from, to: d.to, asOf: d.asOf, format: format.toUpperCase(), rowCount: lines }, ...meta });
+  return { name: `${name}.csv`, rows, table: statementTable(report, rows, name, d) };
+}
+
+const AS_AT = new Set<ReportKey>(["trial-balance", "balance-sheet", "cash-position"]);
+/** Column types of the statements that have a heading row (row 3 of the CSV); the others are Account code, name and amount. */
+const HEADED: Partial<Record<ReportKey, string>> = {
+  "trial-balance": "tttmm", "general-ledger": "ttttmmm", cashbook: "ttttmmm", "cash-position": "tttm", "supplier-statement": "tttmmm",
+  "voucher-register": "tttttmt", "expense-register": "tttttmt", "income-register": "tttttmt",
+};
+
+/** Excel and PDF table made from the CSV rows, so the files cannot differ. */
+function statementTable(report: ReportKey, cells: Cell[][], fileName: string, d: ReturnType<typeof defaults>): ReportTable {
+  const types = HEADED[report];
+  const when: [string, string] = AS_AT.has(report) ? ["As at", formatDate(d.asOf)] : ["Period", `${formatDate(d.from)} to ${formatDate(d.to)}`];
+  const party: [string, string][] = report === "general-ledger" || report === "cashbook" ? [["Account", String(cells[0][0])]] : report === "supplier-statement" ? [["Supplier", String(cells[0][0])]] : [];
+  const base = { title: REPORTS[report], filters: [...party, when], notes: [], fileName };
+  if (!types) return { ...base, columns: columnsOf(["Code", "Account", "Amount"], "ttm"), ...statementRows(cells.slice(2)), totals: null };
+  const body = cells.slice(3);
+  const totals = report.endsWith("-register") ? null : body.pop()!;
+  return { ...base, columns: columnsOf(cells[2], types), ...statementRows(body), totals: totals && rowOf(totals) };
 }

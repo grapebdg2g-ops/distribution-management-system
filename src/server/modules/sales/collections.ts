@@ -1,5 +1,5 @@
 import "server-only";
-import { prisma, withTx, Prisma } from "../../db";
+import { prisma, withTx, Prisma, type Db, type Tx } from "../../db";
 import { AppError, notFound, rule } from "../../errors";
 import { audit } from "../../audit";
 import { parseInput } from "../../validate";
@@ -7,10 +7,11 @@ import type { AuthContext } from "../../auth/session";
 import type { ListQuery } from "../../http/handler";
 import { reverseJournal } from "../../posting/journal";
 import { assertFundsAvailable } from "../../posting/funds";
-import { assertRepUsable } from "../sr/service";
+import { activeRepId } from "../sr/assignments";
+import { docScope, type RepScope } from "../sr/scope";
 import { assertNotFuture } from "../purchases/service";
 import { D, dec, money, moneyStr } from "@/lib/money";
-import { dbDateToISO, isoToDbDate } from "@/lib/dates";
+import { dbDateToISO, isoToDbDate, todayISO } from "@/lib/dates";
 import { allocateCreditSchema, collectionReverseSchema, collectionSchema } from "@/lib/validation/sales";
 import { allocatePayment, createSalesPayment } from "./payments";
 import { refreshPaymentStatus, saleDues } from "./dues";
@@ -32,9 +33,12 @@ export async function createCollection(actor: AuthContext, raw: unknown, meta: M
   if (customer.status !== "ACTIVE") throw new AppError("VALIDATION_ERROR", "This customer is inactive", { fieldErrors: { customerId: ["Customer is inactive"] } });
   if (v.onlyChosen && !v.saleIds.length) throw new AppError("VALIDATION_ERROR", "Choose the invoices to allocate to", { fieldErrors: { saleIds: ["Choose at least one invoice"] } });
   return withTx(async (tx) => {
-    await assertRepUsable(tx, v.collectedByRepId, null);
-    // Lock the customer first, so two identical requests cannot both pass the duplicate check.
+    // Lock the customer first, so two identical requests cannot both pass the duplicate check, and so the
+    // SR/DSR recorded below cannot change before the receipt is written.
     await tx.$queryRaw`SELECT "id" FROM "customers" WHERE "id" = ${v.customerId} FOR UPDATE`;
+    // Phase 5 D3: the customer's current active SR/DSR (or none), for reports and traceability only. The journal
+    // stays Dr money account / Cr AR; SR/DSR Receivable, commission and achievement are not touched.
+    const collectedByRepId = await activeRepId(tx, v.customerId);
     if (!v.confirmDuplicate) {
       const dup = await tx.salesPayment.findFirst({
         where: { customerId: v.customerId, date: isoToDbDate(v.date), amount: moneyStr(money(dec(v.amount))), status: "POSTED", atSaleId: null, reference: v.reference ?? null },
@@ -50,14 +54,14 @@ export async function createCollection(actor: AuthContext, raw: unknown, meta: M
       if (own !== v.saleIds.length) throw new AppError("VALIDATION_ERROR", "A chosen invoice belongs to another customer", { fieldErrors: { saleIds: ["Another customer's invoice"] } });
     }
     return createSalesPayment(tx, actor, {
-      customerId: v.customerId, date: v.date, moneyAccountId: v.moneyAccountId, amount: v.amount, collectedByRepId: v.collectedByRepId,
+      customerId: v.customerId, date: v.date, moneyAccountId: v.moneyAccountId, amount: v.amount, collectedByRepId,
       reference: v.reference, note: v.note, preferSaleIds: v.saleIds, onlyPreferred: v.onlyChosen,
     }, meta);
   });
 }
 
 /** Unallocated part of each posted collection of a customer (its credit from overpayments). */
-async function unallocated(db: Prisma.TransactionClient | typeof prisma, customerId: string) {
+async function unallocated(db: Db, customerId: string) {
   return db.$queryRaw<{ id: string; receiptNo: string; amount: string; left: string }[]>`
     SELECT p."id", p."receiptNo", p."amount"::text,
            (p."amount" - COALESCE((SELECT SUM(a."amount") FROM "sales_payment_allocations" a WHERE a."paymentId" = p."id"), 0))::text AS "left"
@@ -81,13 +85,31 @@ export async function allocateCustomerCredit(actor: AuthContext, customerId: str
     if (!credits.length) throw rule("This customer has no unallocated collection to apply");
     const out: { receiptNo: string; saleId: string; amount: string }[] = [];
     for (const p of credits) {
-      const done = await allocatePayment(tx, p.id, customerId, dec(p.left), v.saleIds, false);
+      const done = await allocatePayment(tx, p.id, customerId, dec(p.left), v.saleIds, false, todayISO()); // G8: applied today
       out.push(...done.map((d) => ({ receiptNo: p.receiptNo, saleId: d.saleId, amount: moneyStr(d.amount) })));
     }
     if (!out.length) throw rule("This customer has no open invoice to apply the credit to");
     await audit(tx, { userId: actor.user.id, action: "ALLOCATE_CREDIT", entity: "Customer", entityId: customerId, after: { allocations: out }, ...meta });
     return { allocations: out };
   });
+}
+
+/**
+ * A return refund paid out of this collection would be left uncovered (refunds never exceed what was collected on an
+ * invoice: owner's rule, 16-12-2026). Shared by office and field collection reversals (Phase 5 E1).
+ */
+export async function assertNoRefundFromCollection(tx: Tx, id: string, allocations: { saleId: string }[]) {
+  for (const a of allocations) {
+    const [x] = await tx.$queryRaw<{ collected: string; refunded: string; invoiceNo: string }[]>`
+      SELECT s."invoiceNo",
+        (SELECT COALESCE(SUM(al."amount"), 0) FROM "sales_payment_allocations" al JOIN "sales_payments" q ON q."id" = al."paymentId"
+          WHERE al."saleId" = s."id" AND q."status" = 'POSTED' AND q."id" <> ${id})::text AS collected,
+        (SELECT COALESCE(SUM(r."refundAmount"), 0) FROM "sales_returns" r WHERE r."saleId" = s."id" AND r."status" = 'POSTED')::text AS refunded
+      FROM "sales" s WHERE s."id" = ${a.saleId} FOR UPDATE OF s`;
+    if (dec(x.refunded).gt(dec(x.collected))) {
+      throw rule(`A return of invoice ${x.invoiceNo} was refunded in money from this collection (৳${moneyStr(dec(x.refunded))} refunded), so the collection cannot be reversed.`, { code: "COLLECTION_FUNDS_REFUND" });
+    }
+  }
 }
 
 /**
@@ -104,20 +126,9 @@ export async function reverseCollection(actor: AuthContext, id: string, raw: unk
     const p = await tx.salesPayment.findUniqueOrThrow({ where: { id }, include: { allocations: true } });
     if (p.status !== "POSTED") throw rule("This collection is already reversed");
     if (p.atSaleId) throw rule("This is an invoice's payment at sale. It is refunded by reversing the invoice or by a sales return.");
+    if (!p.moneyAccountId) throw rule("This receipt is a field collection. Reverse it from the field collection (SR & DSR → Field collections).", { code: "FIELD_COLLECTION" });
     if (v.date < dbDateToISO(p.date)) throw new AppError("VALIDATION_ERROR", "The reversal date cannot be before the collection date", { fieldErrors: { date: ["Before the collection date"] } });
-    // A return refund paid out of this collection would be left uncovered (refunds never exceed what
-    // was collected on an invoice: owner's rule, 16-12-2026).
-    for (const a of p.allocations) {
-      const [x] = await tx.$queryRaw<{ collected: string; refunded: string; invoiceNo: string }[]>`
-        SELECT s."invoiceNo",
-          (SELECT COALESCE(SUM(al."amount"), 0) FROM "sales_payment_allocations" al JOIN "sales_payments" q ON q."id" = al."paymentId"
-            WHERE al."saleId" = s."id" AND q."status" = 'POSTED' AND q."id" <> ${id})::text AS collected,
-          (SELECT COALESCE(SUM(r."refundAmount"), 0) FROM "sales_returns" r WHERE r."saleId" = s."id" AND r."status" = 'POSTED')::text AS refunded
-        FROM "sales" s WHERE s."id" = ${a.saleId} FOR UPDATE OF s`;
-      if (dec(x.refunded).gt(dec(x.collected))) {
-        throw rule(`A return of invoice ${x.invoiceNo} was refunded in money from this collection (৳${moneyStr(dec(x.refunded))} refunded), so the collection cannot be reversed.`, { code: "COLLECTION_FUNDS_REFUND" });
-      }
-    }
+    await assertNoRefundFromCollection(tx, id, p.allocations);
     await assertFundsAvailable(tx, actor, {
       date: v.date, outflows: [{ moneyAccountId: p.moneyAccountId, amount: dec(p.amount.toString()) }],
       document: `Reversal of collection ${p.receiptNo}`, entity: "SalesPayment", entityId: id, override: { reason: v.overdrawReason }, meta,
@@ -148,8 +159,8 @@ export function collectionWhere(q: CollectionListQuery): Prisma.SalesPaymentWher
   };
 }
 
-export async function listCollections(q: CollectionListQuery) {
-  const where = collectionWhere(q);
+export async function listCollections(q: CollectionListQuery, scope: RepScope = null) {
+  const where: Prisma.SalesPaymentWhereInput = { AND: [collectionWhere(q), docScope(scope)] };
   const [rows, total] = await Promise.all([
     prisma.salesPayment.findMany({
       where,
@@ -172,9 +183,9 @@ export async function listCollections(q: CollectionListQuery) {
   };
 }
 
-export async function getCollection(id: string) {
-  const p = await prisma.salesPayment.findUnique({
-    where: { id },
+export async function getCollection(id: string, scope: RepScope = null) {
+  const p = await prisma.salesPayment.findFirst({
+    where: { id, ...docScope(scope) },
     include: {
       customer: true, moneyAccount: { select: { name: true, kind: true } },
       collectedByRep: { select: { code: true, employee: { select: { name: true } } } },

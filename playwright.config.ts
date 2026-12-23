@@ -31,6 +31,8 @@ export default defineConfig({
     // In CI show the app's own output, so a server-side failure is visible in the job log.
     stdout: process.env.CI ? "pipe" : "ignore",
     timeout: 120_000,
-    env: { E2E_DATABASE_URL: E2E_DB, DATABASE_URL: E2E_DB, APP_URL: `http://localhost:${PORT}`, UPLOAD_DIR: "./storage/e2e-uploads", BACKUP_DIR: "./storage/e2e-backups", NEXT_TELEMETRY_DISABLED: "1", DMS_DB_WRITE_KEY: testWriteKey(E2E_DB) },
+    env: { E2E_DATABASE_URL: E2E_DB, DATABASE_URL: E2E_DB, APP_URL: `http://localhost:${PORT}`, UPLOAD_DIR: "./storage/e2e-uploads", BACKUP_DIR: "./storage/e2e-backups", NEXT_TELEMETRY_DISABLED: "1", DMS_DB_WRITE_KEY: testWriteKey(E2E_DB),
+      // A host that can never resolve (.invalid): e-mail counts as configured, so it is queued. The web server never sends.
+      SMS_DRIVER: "log", SMTP_HOST: "smtp.e2e.invalid", SMTP_PORT: "587", SMTP_SECURE: "false", SMTP_FROM: "no-reply@e2e.invalid", SMTP_USER: "", SMTP_PASSWORD: "" },
   },
 });

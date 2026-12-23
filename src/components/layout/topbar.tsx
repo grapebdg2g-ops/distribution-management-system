@@ -14,6 +14,8 @@ export interface ShellInfo {
   financialYear: string | null;
   user: { fullName: string; username: string; roleName: string };
   permissions: string[];
+  /** SR self-service account (P5-Q5). */
+  selfService: boolean;
   unread: number;
   version: string;
 }

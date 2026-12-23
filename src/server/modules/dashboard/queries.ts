@@ -1,10 +1,16 @@
 import "server-only";
+import { SALARY_RESTRICTED, seesSalary } from "../salary/masking";
 import { prisma, type Db } from "../../db";
 import { addDaysISO, monthStartISO, todayISO } from "@/lib/dates";
 import { can, type AuthContext } from "../../auth/session";
 import { profitLoss } from "../accounting/statements";
 import { ACCOUNTING_APPROVAL_ENTITIES, APPROVAL_LABELS, canDecide } from "../approvals/service";
 import type { ApprovalType } from "@/generated/prisma/enums";
+import { repBalance } from "../sr/ledger";
+import { targetProgress } from "../sr/targets";
+import type { TargetProgress } from "@/lib/target-calc";
+import { saleDues } from "../sales/dues";
+import { moneyStr, sum } from "@/lib/money";
 
 /**
  * Dashboard figures — every number is computed from posted records (sales, journal lines,
@@ -24,7 +30,7 @@ export interface DashboardData {
   overall: { supplierDues: string; supplierAdvances: string; customerDues: string; customerAdvances: string; srBalance: string; commissionPayable: string } | null;
   dailySales: { day: string; total: string }[] | null;
   monthlySales: { month: string; total: string }[] | null;
-  progress: { monthToDate: string; previousMonthToDate: string; target: string; collectionsMonthToDate: string } | null;
+  progress: { monthToDate: string; previousMonthToDate: string; collectionsMonthToDate: string } | null;
   accountBalances: { id: string; name: string; kind: string; balance: string }[] | null;
   recentTransactions: { id: string; entryNo: string; date: string; source: string; narration: string; amount: string; status: string }[] | null;
   recentSales: { id: string; invoiceNo: string; date: string; customer: string; channel: string; total: string; paymentStatus: string }[] | null;
@@ -35,6 +41,13 @@ export interface DashboardData {
   expensesToday: { total: string; count: number } | null;
   profitMonthToDate: { from: string; to: string; sales: string; grossProfit: string; otherIncome: string; expenses: string; netProfit: string } | null;
   pendingApprovals: { total: number; forYou: number; yours: number; oldest: string | null; byType: { type: string; label: string; count: number }[] } | null;
+  /** Phase 5 Step 9 (OD-34): company-wide figures of all SR/DSRs, for sr:VIEW. */
+  srMonth: { fieldCash: string; commissionPayable: string; pendingCollections: { count: number; amount: string }; targets: TargetProgress } | null;
+  /** Phase 5 (P5-Q5): an SR self-service account sees only its own rep's figures; every other section is null. */
+  selfService: { repId: string; repName: string; repCode: string; customers: number; openOrders: number; dueOutstanding: string;
+    /** M4: what the rep holds, is owed and has achieved; null without sr:VIEW. */
+    own: { fieldCash: string; commissionPayable: string; targets: TargetProgress } | null;
+  } | null;
 }
 
 type NN<T> = NonNullable<T>;
@@ -128,6 +141,7 @@ export async function monthlySales(today: string, months = 12, db: Db = prisma) 
     GROUP BY m ORDER BY m`;
 }
 
+/** Sales so far this month against the same days last month, for the whole company (OD-33); targets are in `srMonth`. */
 export async function salesProgress(today: string, db: Db = prisma) {
   const monthStart = monthStartISO(today);
   const prevMonthStart = monthStartISO(addDaysISO(monthStart, -1));
@@ -135,12 +149,10 @@ export async function salesProgress(today: string, db: Db = prisma) {
   // Same number of days into the previous month (clamped to its length).
   const prevMonthEnd = addDaysISO(monthStart, -1);
   const prevSameDay = addDaysISO(prevMonthStart, Math.min(dayOfMonth, Number(prevMonthEnd.slice(8, 10))) - 1);
-  const monthEnd = addDaysISO(monthStartISO(addDaysISO(monthStart, 32)), -1);
   const [r] = await db.$queryRaw<NN<DashboardData["progress"]>[]>`
     SELECT
       (SELECT COALESCE(SUM("grandTotal"), 0) FROM "sales" WHERE "status" = 'POSTED' AND "date" BETWEEN ${monthStart}::date AND ${today}::date)::text AS "monthToDate",
       (SELECT COALESCE(SUM("grandTotal"), 0) FROM "sales" WHERE "status" = 'POSTED' AND "date" BETWEEN ${prevMonthStart}::date AND ${prevSameDay}::date)::text AS "previousMonthToDate",
-      (SELECT COALESCE(SUM("salesTarget"), 0) FROM "sales_targets" WHERE "periodStart" <= ${monthEnd}::date AND "periodEnd" >= ${monthStart}::date)::text AS target,
       (SELECT COALESCE(SUM("amount"), 0) FROM "sales_payments" WHERE "status" = 'POSTED' AND "date" BETWEEN ${monthStart}::date AND ${today}::date)::text AS "collectionsMonthToDate"`;
   return r;
 }
@@ -153,11 +165,31 @@ export async function accountBalances(today: string, db: Db = prisma) {
     WHERE a."isActive" GROUP BY a."id" ORDER BY a."kind", a."name"`;
 }
 
-export async function recentTransactions(limit = 8, db: Db = prisma) {
-  return db.$queryRaw<NN<DashboardData["recentTransactions"]>>`
-    SELECT "id", "entryNo", to_char("date", 'YYYY-MM-DD') AS date, "source"::text AS source, "narration",
-           "totalDebit"::text AS amount, "status"::text AS status
-    FROM "journal_entries" ORDER BY "createdAt" DESC LIMIT ${limit}`;
+export async function recentTransactions(limit = 8, db: Db = prisma, opts: { maskSalary?: boolean } = {}) {
+  if (!opts.maskSalary) {
+    return db.$queryRaw<NN<DashboardData["recentTransactions"]>>`
+      SELECT "id", "entryNo", to_char("date", 'YYYY-MM-DD') AS date, "source"::text AS source, "narration",
+             "totalDebit"::text AS amount, "status"::text AS status
+      FROM "journal_entries" ORDER BY "createdAt" DESC LIMIT ${limit}`;
+  }
+  // Phase 5 Step 6e (S11, P6; plan §4.3): for a viewer without salary:VIEW, salary entries (dms_is_salary_entry) of one
+  // date and source collapse into one `Salary — restricted` row with the group's total — no entry number or narration.
+  type Row = NN<DashboardData["recentTransactions"]>[number] & { at: Date };
+  const [plain, salaryGroups] = await Promise.all([
+    db.$queryRaw<Row[]>`
+      SELECT "id", "entryNo", to_char("date", 'YYYY-MM-DD') AS date, "source"::text AS source, "narration",
+             "totalDebit"::text AS amount, "status"::text AS status, "createdAt" AS at
+      FROM "journal_entries"
+      WHERE NOT ("source" IN ('SALARY', 'SALARY_PAYMENT', 'REVERSAL') AND dms_is_salary_entry("id"))
+      ORDER BY "createdAt" DESC LIMIT ${limit}`,
+    db.$queryRaw<Row[]>`
+      SELECT 'salary-' || to_char("date", 'YYYY-MM-DD') || '-' || "source"::text AS id, '—' AS "entryNo", to_char("date", 'YYYY-MM-DD') AS date,
+             "source"::text AS source, ${SALARY_RESTRICTED} AS narration, SUM("totalDebit")::text AS amount, 'POSTED' AS status, MAX("createdAt") AS at
+      FROM "journal_entries"
+      WHERE "source" IN ('SALARY', 'SALARY_PAYMENT', 'REVERSAL') AND dms_is_salary_entry("id")
+      GROUP BY "date", "source" ORDER BY MAX("createdAt") DESC LIMIT ${limit}`,
+  ]);
+  return [...plain, ...salaryGroups].sort((x, y) => y.at.getTime() - x.at.getTime()).slice(0, limit).map(({ at: _at, ...r }) => r);
 }
 
 export async function recentSales(limit = 8, db: Db = prisma) {
@@ -230,6 +262,21 @@ export async function pendingAccountingApprovals(auth: AuthContext, db: Db = pri
   };
 }
 
+/** SR & DSR this month: ledger balances (1250, 2300), entries waiting to be posted, and target achievement (B8). */
+export async function srMonth(today: string, db: Db = prisma): Promise<NN<DashboardData["srMonth"]>> {
+  const [[bal], [pending], targets] = await Promise.all([
+    db.$queryRaw<{ fieldCash: string; commissionPayable: string }[]>`
+      SELECT COALESCE(SUM(l."debit" - l."credit") FILTER (WHERE c."systemKey" = 'SR_RECEIVABLE'), 0)::text AS "fieldCash",
+             COALESCE(SUM(l."credit" - l."debit") FILTER (WHERE c."systemKey" = 'COMMISSION_PAYABLE'), 0)::text AS "commissionPayable"
+      FROM "journal_entry_lines" l JOIN "chart_of_accounts" c ON c."id" = l."accountId"
+      WHERE c."systemKey" IN ('SR_RECEIVABLE', 'COMMISSION_PAYABLE')`,
+    db.$queryRaw<{ count: number; amount: string }[]>`
+      SELECT count(*)::int AS count, COALESCE(SUM("amount"), 0)::text AS amount FROM "field_collections" WHERE "status" = 'PENDING'`,
+    targetProgress(today.slice(0, 7), null),
+  ]);
+  return { fieldCash: moneyStr(bal.fieldCash), commissionPayable: moneyStr(bal.commissionPayable), pendingCollections: { count: pending.count, amount: moneyStr(pending.amount) }, targets };
+}
+
 /** Which dashboard sections a user may see. */
 export function dashboardScope(auth: AuthContext) {
   return {
@@ -239,23 +286,48 @@ export function dashboardScope(auth: AuthContext) {
     customers: can(auth, "customers", "VIEW"),
     suppliers: can(auth, "suppliers", "VIEW"),
     staff: can(auth, "staff", "VIEW"),
+    sr: can(auth, "sr", "VIEW"),
   };
 }
 
 const none = Promise.resolve(null);
 
+/** The SR self-service summary: own assigned customers, their open orders and their outstanding invoice dues. */
+async function selfServiceSummary(repId: string, today: string, seesSr: boolean, db: Db): Promise<NN<DashboardData["selfService"]>> {
+  const rep = await db.salesRepresentative.findUniqueOrThrow({ where: { id: repId }, include: { employee: { select: { name: true } } } });
+  const mine = { customer: { assignments: { some: { repId, endedAt: null } } } };
+  const [customers, openOrders, ids] = await Promise.all([
+    db.customerRepAssignment.count({ where: { repId, endedAt: null } }),
+    db.salesOrder.count({ where: { ...mine, status: { in: ["DRAFT", "CONFIRMED", "PARTIALLY_INVOICED"] } } }),
+    db.customerRepAssignment.findMany({ where: { repId, endedAt: null }, select: { customerId: true } }),
+  ]);
+  const dues = ids.length ? await saleDues(db, { onlyOpen: true, customerIds: ids.map((x) => x.customerId) }) : [];
+  const own = seesSr ? await Promise.all([
+    repBalance(db, repId, "SR_RECEIVABLE"), repBalance(db, repId, "COMMISSION_PAYABLE"), targetProgress(today.slice(0, 7), { repId }),
+  ]).then(([cash, commission, targets]) => ({ fieldCash: moneyStr(cash), commissionPayable: moneyStr(commission), targets })) : null;
+  return { repId, repName: rep.employee.name, repCode: rep.code, customers, openOrders, dueOutstanding: moneyStr(sum(dues.map((d) => d.due))), own };
+}
+
 export async function getDashboard(auth: AuthContext, today = todayISO(), db: Db = prisma): Promise<DashboardData> {
+  if (auth.selfServiceRepId) {
+    return {
+      today, profile: { retailers: null, suppliers: null, staff: null }, salesToday: null, cashToday: null, overall: null, dailySales: null, monthlySales: null,
+      progress: null, accountBalances: null, recentTransactions: null, recentSales: null, topProducts: null, topRetailers: null, lowStock: null,
+      expensesToday: null, profitMonthToDate: null, pendingApprovals: null, srMonth: null,
+      selfService: await selfServiceSummary(auth.selfServiceRepId, today, can(auth, "sr", "VIEW"), db),
+    };
+  }
   const sc = dashboardScope(auth);
   const when = <T,>(ok: boolean, f: () => Promise<T>): Promise<T | null> => (ok ? f() : none);
-  const [profile, st, ct, overall, ds, ms, progress, ab, rt, rs, tp, tr, ls, et, pl, pa] = await Promise.all([
+  const [profile, st, ct, overall, ds, ms, progress, ab, rt, rs, tp, tr, ls, et, pl, pa, sr] = await Promise.all([
     when(sc.customers || sc.suppliers || sc.staff, () => profileCounts(db)),
     when(sc.sales, () => salesToday(today, db)), when(sc.accounts, () => cashToday(today, db)), when(sc.accounts, () => overallBalances(db)),
     when(sc.sales, () => dailySales(today, 30, db)), when(sc.sales, () => monthlySales(today, 12, db)), when(sc.sales, () => salesProgress(today, db)),
-    when(sc.accounts, () => accountBalances(today, db)), when(sc.accounts, () => recentTransactions(8, db)),
+    when(sc.accounts, () => accountBalances(today, db)), when(sc.accounts, () => recentTransactions(8, db, { maskSalary: !seesSalary(auth) })),
     when(sc.sales, () => recentSales(8, db)), when(sc.sales, () => topProducts(today, 5, db)), when(sc.sales, () => topRetailers(today, 5, db)),
     when(sc.stock, () => lowStock(8, db)),
     when(sc.accounts, () => expensesToday(today, db)), when(sc.accounts, () => profitMonthToDate(today)),
-    when(sc.accounts, () => pendingAccountingApprovals(auth, db)),
+    when(sc.accounts, () => pendingAccountingApprovals(auth, db)), when(sc.sr, () => srMonth(today, db)),
   ]);
   return {
     today,
@@ -266,6 +338,6 @@ export async function getDashboard(auth: AuthContext, today = todayISO(), db: Db
     },
     salesToday: st, cashToday: ct, overall, dailySales: ds, monthlySales: ms, progress,
     accountBalances: ab, recentTransactions: rt, recentSales: rs, topProducts: tp, topRetailers: tr, lowStock: ls,
-    expensesToday: et, profitMonthToDate: pl, pendingApprovals: pa,
+    expensesToday: et, profitMonthToDate: pl, pendingApprovals: pa, srMonth: sr, selfService: null,
   };
 }

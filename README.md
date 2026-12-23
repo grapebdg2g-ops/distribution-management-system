@@ -3,7 +3,7 @@
 Wholesale and retail distribution management for a Bangladeshi distributor. It covers products and inventory (weighted average cost), purchases, sales, customers, suppliers, double-entry accounting, SR/DSR and reports.
 Currency is BDT (৳), dates are DD-MM-YYYY, and the time zone is Asia/Dhaka.
 
-> **Status:** Phase 1 (foundation) and Phase 2 (products, inventory, purchasing, imports) are complete. Phase 3 (customers, sales invoices, collections, returns, orders, stock counts, registers) is implemented on branch `phase-3` and awaiting review. See [DEVELOPMENT.md](DEVELOPMENT.md) for progress and [docs/](docs) for the design.
+> **Status:** Phases 1–4 (foundation; products, inventory, purchasing, imports; customers, sales, collections, returns, orders, stock counts; accounting) are complete and merged into `main`. Phase 5 (SR/DSR, commission, staff and salary, SMS / e-mail, targets, reports and exports) is in progress on branch `phase-5`. See [DEVELOPMENT.md](DEVELOPMENT.md) for progress and [docs/](docs) for the design.
 
 ## Requirements
 
@@ -28,7 +28,7 @@ Currency is BDT (৳), dates are DD-MM-YYYY, and the time zone is Asia/Dhaka.
    cp .env.example .env
    ```
    Edit `.env`: set `DATABASE_URL` and `TEST_DATABASE_URL`, then choose `SEED_ADMIN_PASSWORD` (at least 10 characters), `SEED_COMPANY_NAME` and `SEED_FY_START`, and set `DMS_DB_WRITE_KEY` to a new random value (`openssl rand -hex 32`). The database accepts approval requests and audit entries only from the application's transactions, which carry this key; without it the application cannot save anything that is audited.
-   **Never commit `.env`.** The SMS and SMTP gateway credentials also live only in `.env`; they are used from Phase 5.
+   **Never commit `.env`.** The SMTP credentials also live only in `.env` (SMS is log-only: no SMS provider is approved).
 
 3. **Install, migrate and seed:**
    ```bash
@@ -56,6 +56,15 @@ npm run db:migrate
 npm run db:seed
 npm run db:verify
 ```
+
+**From Phase 4 to Phase 5** (tested on a filled Phase 4 database, docs/PHASE5_STEP10_PLAN.md §10):
+
+1. Stop the application. Run `scripts/backup.sh` and copy the file to another disk.
+2. Get the new version and compare `.env` with `.env.example`. New: `SMS_DRIVER`, the `SMTP_…` values and `TRUSTED_PROXY_HOPS`. Keep `DMS_DB_WRITE_KEY` as it is.
+3. Run the four commands above and `npm run build`. If a migration stops with a `DMS_…` message, nothing of that migration is kept: restore the backup with `scripts/restore.sh` (docs/DATABASE.md §11) before you start the old version again.
+4. Start the server **and** the worker (`npm run worker`).
+5. The seed adds the new permissions to the standard roles only. Give them to your own roles in Settings → Roles.
+6. Create areas, assign customers to their SR / DSR, and add commission rules. An invoice posted earlier keeps the SR / DSR it has.
 
 ## Tests
 
@@ -116,13 +125,26 @@ npm run db:verify
 ```
 This rebuilds every control figure from the immutable journal and stock ledgers: balanced entries, trial balance, party sub-ledgers, reversals, inventory quantity and value. It exits with code 1 if anything disagrees. Run it after a restore and periodically, for example after the nightly backup.
 
+## Messaging worker
+
+```bash
+npm run worker
+```
+Run it as a second, always-on process next to `npm start` (for example a second systemd service or PM2 app), with the **same** `.env`: it uses `DATABASE_URL` and `DMS_DB_WRITE_KEY`, because the database accepts message updates and audit rows only from the application. Postings queue their messages in the same transaction; the worker sends them afterwards, retries after 1, 2, 4 and 8 minutes and marks a message failed after five attempts (a message queued again by hand is retried every 16 minutes). If the worker is stopped, messages wait; no posting fails. Stop it with SIGTERM: it finishes the current round first. A worker stopped in the middle of a send can, after a restart, send that one message a second time.
+
+- **SMS** is log-only (`SMS_DRIVER="log"`): no SMS provider is approved, so SMS are written to the delivery log and the worker's output (mobile masked, no text) and are never sent. Any other `SMS_DRIVER` stops the worker.
+- **E-mail** goes through SMTP when `SMTP_HOST`, `SMTP_FROM` (and, if the server needs them, `SMTP_USER` / `SMTP_PASSWORD`) are set. Without `SMTP_HOST`, e-mail is "not configured" and none is queued. The worker never prints or stores these values; a failed send keeps only a short reason.
+- **State of each message:** the delivery log at `/messaging`; a failed message can be queued again there. Settings → Notifications shows whether e-mail is configured. The web server and the worker both read these variables, so restart both after a change.
+
 ## Useful scripts
 
 | Command | What it does |
 |---|---|
 | `npm run dev` / `build` / `start` | Development server, production build, production server |
+| `npm run worker` | Messaging worker (sends queued SMS — log-only — and e-mail); run next to `npm start` |
 | `npm run typecheck` / `lint` | TypeScript and ESLint (including the rule that only the posting engine writes ledgers) |
 | `npm run test` / `test:unit` / `test:integration` / `test:e2e` | Automated tests |
+| `npm run test:scale` | Reports on two years of synthetic data: totals against the ledger, and speed (about 20 minutes; wipes `TEST_DATABASE_URL`) |
 | `npm run db:migrate` | Apply pending migrations (`prisma migrate deploy`) |
 | `npm run db:seed` | Seed configuration (idempotent) |
 | `npm run db:verify` | Ledger integrity check |
@@ -131,10 +153,14 @@ This rebuilds every control figure from the immutable journal and stock ledgers:
 
 ## Security notes for going live
 
+- Turn off PostgreSQL's logging of query parameters: `log_parameter_max_length` and `log_parameter_max_length_on_error` must both be `0` (commands in docs/DATABASE.md, "Limits of the database protection"). The server, the worker and `npm run db:verify` warn until they are.
 - Serve over **HTTPS** only, behind a reverse proxy (Nginx or Caddy). The session and CSRF cookies are marked `Secure` when `NODE_ENV=production`, so plain HTTP logins will not work.
 - Set `APP_URL` to the public URL. State-changing requests from any other origin are rejected.
+- **Client address (OD-17).** The app takes the client address from the right of `X-Forwarded-For`, past `TRUSTED_PROXY_HOPS` proxies (default 1). Every proxy must **append** the address it received the request from — Nginx: `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;` (or `$remote_addr` on the only proxy); Caddy's `reverse_proxy` sets it by default (it replaces a value from an untrusted client). Set `TRUSTED_PROXY_HOPS` to the number of such proxies. **Do not expose the app directly** (without a proxy): Next.js keeps a client-sent `X-Forwarded-For`, so the login rate limit, login history and audit entries would record a forged address.
 - Use a strong, unique database password and do not expose PostgreSQL to the internet.
 - Keep `DMS_DB_WRITE_KEY` only in the server's environment, separate from anyone who has database access; rotate it if it may have leaked.
+- Run the worker as its own always-on process, and restart it together with the server after an update or a change in `.env`.
+- Still open until Phase 6: separate database roles, CSP and HSTS headers. The full list of known limits: docs/PHASE5_STEP10_PLAN.md §11.4.
 - Keep `.env`, `storage/` and `backups/` out of version control and readable only by the app user.
 - Posted financial records cannot be edited or deleted, even directly in SQL: database triggers refuse it. Corrections are made by reversal entries.
 

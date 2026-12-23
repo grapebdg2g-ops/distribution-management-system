@@ -1,6 +1,7 @@
 import "dotenv/config";
 import { PrismaPg } from "@prisma/adapter-pg";
 import { PrismaClient } from "../../src/generated/prisma/client";
+import { LEGACY_OMIT } from "../../src/lib/legacy-omit";
 import { runSeed } from "./run";
 import { registerWriteKey } from "./write-key";
 
@@ -15,7 +16,7 @@ async function main() {
   if (!url) throw new Error("DATABASE_URL is not set");
   const password = process.env.SEED_ADMIN_PASSWORD;
   if (!password) throw new Error("SEED_ADMIN_PASSWORD is not set");
-  const prisma = new PrismaClient({ adapter: new PrismaPg({ connectionString: url }) });
+  const prisma = new PrismaClient({ adapter: new PrismaPg({ connectionString: url }), omit: LEGACY_OMIT });
   try {
     // The application's write key (approval requests and audit entries need it; see write-key.ts).
     const key = await registerWriteKey((sql) => prisma.$queryRawUnsafe(sql));

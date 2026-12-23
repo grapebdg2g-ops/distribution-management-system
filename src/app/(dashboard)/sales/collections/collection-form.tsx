@@ -10,7 +10,7 @@ import { DateInput } from "@/components/ui/date-input";
 import { Checkbox, Field, Input, Select, Textarea } from "@/components/ui/form";
 import { Alert } from "@/components/ui/alert";
 import { useSubmit } from "@/components/forms/use-submit";
-import { CustomerPicker, type CustomerOpt, type RepOpt } from "../sale-form";
+import { CustomerPicker, type CustomerOpt } from "../sale-form";
 
 type Opt = { id: string; name: string };
 type OpenInvoice = { id: string; invoiceNo: string; date: string; grandTotal: string; due: string };
@@ -20,11 +20,11 @@ type State = { credit: string; open: OpenInvoice[] };
  * Money received from a customer. Allocation: ticked invoices first (in the order ticked), then
  * oldest first, unless "only the ticked invoices" is chosen; the rest stays as the customer's credit.
  */
-export function CollectionForm({ accounts, reps, customer: initialCustomer, preselect }: { accounts: Opt[]; reps: RepOpt[]; customer: CustomerOpt | null; preselect?: string }) {
+export function CollectionForm({ accounts, customer: initialCustomer, preselect }: { accounts: Opt[]; customer: CustomerOpt | null; preselect?: string }) {
   const router = useRouter();
   const [customer, setCustomer] = useState<CustomerOpt | null>(initialCustomer);
   const [loaded, setLoaded] = useState<(State & { customerId: string }) | null>(null);
-  const [v, setV] = useState({ date: todayISO(), moneyAccountId: accounts[0]?.id ?? "", amount: "", collectedByRepId: "", reference: "", note: "", onlyChosen: false });
+  const [v, setV] = useState({ date: todayISO(), moneyAccountId: accounts[0]?.id ?? "", amount: "", reference: "", note: "", onlyChosen: false });
   const [chosen, setChosen] = useState<string[]>(preselect ? [preselect] : []);
   const s = useSubmit();
 
@@ -41,7 +41,7 @@ export function CollectionForm({ accounts, reps, customer: initialCustomer, pres
   const duplicate = s.details?.code === "DUPLICATE_COLLECTION";
 
   const save = (confirmDuplicate = false) => void s.run(
-    () => api<{ id: string }>("/api/v1/collections", { body: { ...v, customerId: customer?.id ?? "", collectedByRepId: v.collectedByRepId || null, saleIds: chosen, confirmDuplicate }, idempotent: true }),
+    () => api<{ id: string }>("/api/v1/collections", { body: { ...v, customerId: customer?.id ?? "", saleIds: chosen, confirmDuplicate }, idempotent: true }),
     (r) => router.push(`/sales/collections/${r?.id}`),
   );
 
@@ -59,14 +59,9 @@ export function CollectionForm({ accounts, reps, customer: initialCustomer, pres
           <Field label="Received into" htmlFor="cf-acc" error={s.fieldErrors.moneyAccountId} required>
             <Select id="cf-acc" value={v.moneyAccountId} onChange={(e) => setV({ ...v, moneyAccountId: e.target.value })}>{accounts.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}</Select>
           </Field>
-          <Field label="Collected by (SR / DSR)" htmlFor="cf-rep" error={s.fieldErrors.collectedByRepId}>
-            <Select id="cf-rep" value={v.collectedByRepId} onChange={(e) => setV({ ...v, collectedByRepId: e.target.value })}>
-              <option value="">Office</option>
-              {reps.map((r) => <option key={r.id} value={r.id}>{r.name} ({r.code})</option>)}
-            </Select>
-          </Field>
           <Field label="Reference" htmlFor="cf-ref" error={s.fieldErrors.reference} hint="Cheque, bKash or bank transaction no."><Input id="cf-ref" value={v.reference} onChange={(e) => setV({ ...v, reference: e.target.value })} /></Field>
           <Field label="Note" htmlFor="cf-note" error={s.fieldErrors.note}><Textarea id="cf-note" rows={1} value={v.note} onChange={(e) => setV({ ...v, note: e.target.value })} /></Field>
+          <p className="text-xs text-zinc-500 sm:col-span-4">The customer&apos;s assigned SR / DSR is recorded with the receipt for reports. Cash an SR / DSR collected in the field is entered as a field collection instead (SR &amp; DSR → Field collections).</p>
           {customer?.isWalkIn && <Alert tone="warning" className="sm:col-span-4">The Walk-in Customer pays in full at the sale and has no collections.</Alert>}
         </CardBody>
       </Card>

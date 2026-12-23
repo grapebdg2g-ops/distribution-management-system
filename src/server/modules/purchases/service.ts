@@ -7,7 +7,8 @@ import { parseInput } from "../../validate";
 import type { AuthContext } from "../../auth/session";
 import type { ListQuery } from "../../http/handler";
 import { postJournal, reverseJournal, type JournalLineInput } from "../../posting/journal";
-import { nextDocNumber } from "../../posting/numbering";
+import { liveOn } from "../../posting/as-of";
+import { lockSequence, nextDocNumber } from "../../posting/numbering";
 import { assertFundsAvailable } from "../../posting/funds";
 import { applyStock, isLatestForProducts, planStock, planStockReversal } from "../../posting/stock";
 import { assertNotBackdated, withBackdatingAudit } from "../../posting/backdating";
@@ -32,17 +33,17 @@ export function assertNotFuture(dateISO: string) {
  * What is still owed on each posted purchase: grand total − payments allocated (not reversed)
  * − returns credited against the payable. Derived every time; never stored as an editable value.
  */
-export async function purchaseDues(db: Db, where: { purchaseIds?: string[]; supplierId?: string }) {
-  const rows = await db.$queryRaw<{ id: string; grandTotal: string; paid: string; returned: string; due: string }[]>`
-    SELECT p."id", p."grandTotal"::text,
+export async function purchaseDues(db: Db, where: { purchaseIds?: string[]; supplierId?: string; asOf?: string }) {
+  const rows = await db.$queryRaw<{ id: string; supplierId: string; date: Date; grandTotal: string; paid: string; returned: string; due: string }[]>`
+    SELECT p."id", p."supplierId", p."date", p."grandTotal"::text,
       COALESCE(pa.paid, 0)::text AS paid, COALESCE(pr.returned, 0)::text AS returned,
       (p."grandTotal" - COALESCE(pa.paid, 0) - COALESCE(pr.returned, 0))::text AS due
     FROM "purchases" p
     LEFT JOIN (SELECT a."purchaseId", SUM(a."amount") paid FROM "purchase_payment_allocations" a
-               JOIN "purchase_payments" pp ON pp."id" = a."paymentId" AND pp."status" = 'POSTED' GROUP BY a."purchaseId") pa ON pa."purchaseId" = p."id"
+               JOIN "purchase_payments" pp ON pp."id" = a."paymentId" AND ${liveOn("pp", where.asOf)} GROUP BY a."purchaseId") pa ON pa."purchaseId" = p."id"
     LEFT JOIN (SELECT r."purchaseId", SUM(r."total") returned FROM "purchase_returns" r
-               WHERE r."status" = 'POSTED' AND r."refundAccountId" IS NULL GROUP BY r."purchaseId") pr ON pr."purchaseId" = p."id"
-    WHERE p."status" = 'POSTED'
+               WHERE r."status" = 'POSTED' AND r."refundAccountId" IS NULL ${where.asOf ? Prisma.sql`AND r."date" <= ${where.asOf}::date` : Prisma.empty} GROUP BY r."purchaseId") pr ON pr."purchaseId" = p."id"
+    WHERE ${liveOn("p", where.asOf)}
       AND (${where.supplierId ?? null}::text IS NULL OR p."supplierId" = ${where.supplierId ?? null})
       AND (${where.purchaseIds ?? null}::text[] IS NULL OR p."id" = ANY(${where.purchaseIds ?? null}::text[]))
     ORDER BY p."date", p."createdAt"`;
@@ -270,6 +271,7 @@ export async function postPurchase(actor: AuthContext, id: string, raw: unknown,
     }
 
     const purchaseNo = await nextDocNumber(tx, "PURCHASE", dateISO);
+    if (dec(pay.paidAmount).gt(0)) await lockSequence(tx, "PURCHASE_PAYMENT", dateISO); // before the journal entry (lock order)
     const plan = await planStock(tx, {
       warehouseId: p.warehouseId, date: dateISO, type: "PURCHASE", sourceType: "PURCHASE", sourceId: id, userId: actor.user.id,
       lines: p.items.map((it, i) => ({ productId: it.productId, qty: it.qty.toString(), value: calc.lines[i].landedValue, sourceLineId: it.id })),
@@ -358,8 +360,8 @@ async function createSupplierPayment(tx: Tx, actor: AuthContext, a: PaymentArgs,
   const supplier = await tx.supplier.findUnique({ where: { id: a.supplierId } });
   if (!supplier) throw notFound("Supplier");
   const amount = money(dec(a.amount));
-  // Serialize payments of one supplier so allocations never race.
-  await tx.$queryRaw`SELECT "id" FROM "suppliers" WHERE "id" = ${a.supplierId} FOR UPDATE`;
+  // Serialize payments of one supplier so allocations never race (NO KEY: other documents of the supplier do not wait).
+  await tx.$queryRaw`SELECT "id" FROM "suppliers" WHERE "id" = ${a.supplierId} FOR NO KEY UPDATE`;
 
   const paymentId = randomUUID();
   const paymentNo = await nextDocNumber(tx, "PURCHASE_PAYMENT", a.date);

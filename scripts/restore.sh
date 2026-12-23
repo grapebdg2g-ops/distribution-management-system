@@ -4,7 +4,8 @@
 #   scripts/restore.sh backups/dms-20261215-023000.dump
 #   scripts/restore.sh backups/dms-20261215-023000.dump --yes     # no prompt (automation)
 #
-# Stop the application first. After restoring, pending migrations are applied and the ledgers verified.
+# Stop the application first. After restoring, pending migrations are applied (then the seed, as in an upgrade)
+# and the ledgers verified.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -34,5 +35,12 @@ fi
 } | PGOPTIONS="-c client_min_messages=warning" psql --quiet --no-psqlrc -v ON_ERROR_STOP=1 --single-transaction --dbname "$PGDATABASE" > /dev/null
 echo "Restored $file into $PGDATABASE."
 
-npx prisma migrate deploy
+deploy="$(npx prisma migrate deploy 2>&1)" || { echo "$deploy" >&2; exit 1; }
+echo "$deploy"
+# A backup of an older version also needs what the seed adds for the new one (accounts, permissions, write key):
+# the same step as in an upgrade. A backup of this version is left exactly as it was saved.
+if [[ "$deploy" != *"No pending migrations"* ]]; then
+  echo "The backup is from an older version: running the seed (npm run db:seed)."
+  npm run -s db:seed || { echo "Data restored and migrated, but the seed failed (see above). Correct the cause, then run: npm run db:seed && npm run db:verify" >&2; exit 1; }
+fi
 npx tsx scripts/verify-ledgers.ts

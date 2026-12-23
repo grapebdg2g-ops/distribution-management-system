@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { Download, Plus } from "lucide-react";
 import { pageAccess } from "@/server/auth/current";
-import { can } from "@/server/auth/session";
+import { officeCan, scopeOf } from "@/server/modules/sr/scope";
 import { listCollections } from "@/server/modules/sales/collections";
 import { moneyAccountOptions } from "@/server/modules/purchases/service";
 import { repOptions } from "@/server/modules/sr/service";
@@ -20,21 +20,21 @@ export const metadata = { title: "Collections" };
 const FILTERS = ["search", "status", "moneyAccountId", "collectedByRepId", "atSale", "from", "to", "customerId"] as const;
 
 export default async function CollectionsPage({ searchParams }: { searchParams: Promise<Record<string, string | undefined>> }) {
-  const { auth, allowed } = await pageAccess("sales");
+  const { auth, allowed } = await pageAccess("sales", "VIEW", { selfService: true });
   if (!allowed) return <AccessDenied />;
   const params = await searchParams;
   const q = listQuery.parse(params);
   const [{ rows, total }, accounts, reps] = await Promise.all([
-    listCollections({ ...q, status: params.status, moneyAccountId: params.moneyAccountId, collectedByRepId: params.collectedByRepId, atSale: params.atSale, from: params.from, to: params.to, customerId: params.customerId }),
-    moneyAccountOptions(), repOptions(),
+    listCollections({ ...q, status: params.status, moneyAccountId: params.moneyAccountId, collectedByRepId: params.collectedByRepId, atSale: params.atSale, from: params.from, to: params.to, customerId: params.customerId }, scopeOf(auth)),
+    moneyAccountOptions(), repOptions([], scopeOf(auth)),
   ]);
   const exportQs = new URLSearchParams(FILTERS.flatMap((k) => (params[k] ? [[k, params[k]!]] : []))).toString();
   return (
     <>
       <PageHeader title="Collections" description="Money received from customers, including payments taken at sale. Corrections are made by reversal, never by editing."
         actions={<div className="flex gap-2">
-          {can(auth, "sales", "EXPORT") && <a href={`/api/v1/collections/export?${exportQs}`} className="inline-flex h-10 items-center gap-2 rounded-lg border border-zinc-300 bg-white px-4 text-sm font-medium text-zinc-700 hover:bg-zinc-50"><Download className="h-4 w-4" />CSV</a>}
-          {can(auth, "sales", "POST") && <Link href="/sales/collections/new" className="inline-flex h-10 items-center gap-2 rounded-lg bg-brand-600 px-4 text-sm font-medium text-white hover:bg-brand-700"><Plus className="h-4 w-4" />New collection</Link>}
+          {officeCan(auth, "sales", "EXPORT") && <a href={`/api/v1/collections/export?${exportQs}`} className="inline-flex h-10 items-center gap-2 rounded-lg border border-zinc-300 bg-white px-4 text-sm font-medium text-zinc-700 hover:bg-zinc-50"><Download className="h-4 w-4" />CSV</a>}
+          {officeCan(auth, "sales", "POST") && <Link href="/sales/collections/new" className="inline-flex h-10 items-center gap-2 rounded-lg bg-brand-600 px-4 text-sm font-medium text-white hover:bg-brand-700"><Plus className="h-4 w-4" />New collection</Link>}
         </div>} />
       <Card>
         <div className="flex flex-wrap items-center gap-2 border-b border-zinc-100 p-3">
@@ -54,7 +54,7 @@ export default async function CollectionsPage({ searchParams }: { searchParams: 
                 <Td className="whitespace-nowrap">{formatDate(r.date)}</Td>
                 <Td><Link href={`/sales/collections/${r.id}`} className="font-medium text-brand-700 hover:underline">{r.receiptNo}</Link>{r.atSale && <div className="text-xs text-zinc-500">at sale</div>}</Td>
                 <Td>{r.customer.name}</Td>
-                <Td className="text-xs">{r.moneyAccount.name}</Td>
+                <Td className="text-xs">{r.moneyAccount?.name ?? "SR/DSR (field)"}</Td>
                 <Td className="text-xs">{r.allocations.map((a) => a.sale.invoiceNo).join(", ") || "—"}</Td>
                 <Td align="right">{formatBDT(r.amount.toString(), { symbol: false })}</Td>
                 <Td align="right">{Number(r.unallocated) ? formatBDT(r.unallocated, { symbol: false }) : "—"}</Td>

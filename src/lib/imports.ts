@@ -147,10 +147,13 @@ export interface ImportRow {
 /** Header text → column key: case, spaces and punctuation are ignored. */
 export const normalizeHeader = (h: string) => h.toLowerCase().replace(/[^a-z0-9]/g, "");
 
-/** CSV cell, quoted when needed, with spreadsheet-formula injection neutralised. */
+/**
+ * CSV cell, quoted when needed, with spreadsheet-formula injection neutralised. A text starting with "-" stays as it is
+ * only when it is a plain number (or the dash alone): "-2+3+cmd|x" would be read as a formula (Phase 5 Step 8a).
+ */
 export function csvCell(v: unknown): string {
   let s = v === null || v === undefined ? "" : String(v);
-  if (/^[=+@\t\r]/.test(s) || /^-[^0-9.]/.test(s)) s = `'${s}`;
+  if (/^[=+@\t\r\n]/.test(s) || (/^-./s.test(s) && !/^-\d+(\.\d+)?$/.test(s))) s = `'${s}`;
   return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 }
 export const csvLine = (cells: unknown[]) => cells.map(csvCell).join(",");

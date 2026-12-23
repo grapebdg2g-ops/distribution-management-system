@@ -28,6 +28,12 @@ export interface AuthContext {
   user: SessionUser;
   permissions: Set<PermissionKey>;
   isSuperAdmin: boolean;
+  /**
+   * Phase 5 (P5-Q5): the SR/DSR this account is linked to (users.employeeId = the rep's employee), making it an
+   * SR self-service account scoped to that rep's assigned customers. Null for every other account and always
+   * null for Super Admin.
+   */
+  selfServiceRepId: string | null;
 }
 
 export const sha256 = (s: string) => createHash("sha256").update(s).digest("hex");
@@ -64,7 +70,7 @@ export async function validateSession(db: Db, token: string | undefined | null):
   if (!token || token.length > 200) return null;
   const s = await db.session.findUnique({
     where: { tokenHash: sha256(token) },
-    include: { user: { include: { role: { include: { permissions: { include: { permission: true } } } } } } },
+    include: { user: { include: { role: { include: { permissions: { include: { permission: true } } } }, employee: { select: { salesRep: { select: { id: true } } } } } } },
   });
   if (!s || s.revokedAt) return null;
   const now = Date.now();
@@ -88,6 +94,7 @@ export async function validateSession(db: Db, token: string | undefined | null):
     csrfToken: s.csrfToken,
     isSuperAdmin,
     permissions,
+    selfServiceRepId: isSuperAdmin ? null : (u.employee?.salesRep?.id ?? null),
     user: {
       id: u.id,
       username: u.username,

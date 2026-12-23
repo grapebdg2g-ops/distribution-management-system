@@ -119,7 +119,7 @@ describe("SR/DSR list (decision Q2)", () => {
 
   it("deactivates and reactivates (audited); inactive SR/DSRs cannot be picked on new documents", async () => {
     const sr = await createRep(admin, { name: "Test Rep", type: "SR", mobile: "01711111111" }, meta);
-    await updateRep(admin, sr.id, { name: "Test Rep", type: "SR", mobile: "01711111111", status: "INACTIVE" }, meta);
+    await updateRep(admin, sr.id, { name: "Test Rep", type: "SR", mobile: "01711111111", status: "INACTIVE", exitDate: "2026-12-15" }, meta); // P2: an exit date (Phase 5 Step 6b)
     expect((await repOptions()).map((r) => r.id)).not.toContain(sr.id);
     expect((await repOptions([sr.id])).map((r) => r.id)).toContain(sr.id); // kept on old documents
     await expect(assertRepUsable(prisma, sr.id)).rejects.toThrow(/inactive/);

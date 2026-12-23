@@ -1,8 +1,9 @@
 import { z } from "zod";
 import { handler } from "@/server/http/handler";
+import { scopeOf } from "@/server/modules/sr/scope";
 import { getCustomer, setCustomerStatus, updateCustomer } from "@/server/modules/customers/service";
 
-export const GET = handler({ permission: ["customers", "VIEW"] }, async ({ params }) => getCustomer(params.id));
+export const GET = handler({ permission: ["customers", "VIEW"], selfService: true }, async ({ auth, params }) => getCustomer(params.id, scopeOf(auth)));
 
 export const PATCH = handler({ permission: ["customers", "EDIT"], body: z.unknown() }, async ({ auth, params, body, meta }) => updateCustomer(auth, params.id, body, meta));
 

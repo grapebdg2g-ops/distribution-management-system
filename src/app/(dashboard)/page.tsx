@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { Banknote, Scale, ShoppingBag, Users, AlertTriangle, Receipt, TrendingUp, ClipboardCheck } from "lucide-react";
+import { Banknote, Scale, ShoppingBag, Users, AlertTriangle, Receipt, TrendingUp, ClipboardCheck, UserCheck } from "lucide-react";
 import { pageAccess } from "@/server/auth/current";
 import { getDashboard } from "@/server/modules/dashboard/queries";
 import { getSetting } from "@/server/modules/settings/service";
@@ -7,6 +7,7 @@ import { AccessDenied, PageHeader } from "@/components/ui/page";
 import { Card, CardBody, CardHeader } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { SummaryCard, Empty } from "@/components/dashboard/widgets";
+import { SrFigures } from "@/components/dashboard/sr-figures";
 import { SalesChart } from "@/components/dashboard/sales-chart";
 import { formatBDT, formatNumber, dec } from "@/lib/money";
 import { formatDate, formatDateTime, isoToDMY } from "@/lib/dates";
@@ -17,16 +18,39 @@ const SOURCE_LABEL: Record<string, string> = {
   OPENING_BALANCE: "Opening balance", PURCHASE: "Purchase", PURCHASE_RETURN: "Purchase return", SUPPLIER_PAYMENT: "Supplier payment",
   SALE: "Sale", SALES_RETURN: "Sales return", CUSTOMER_COLLECTION: "Collection", STOCK_ADJUSTMENT: "Stock adjustment",
   EXPENSE: "Expense", INCOME: "Income", VOUCHER: "Voucher", COMMISSION: "Commission", SR_SETTLEMENT: "SR settlement", REVERSAL: "Reversal",
+  SALARY: "Salary sheet", SALARY_PAYMENT: "Salary payment",
 };
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
 export default async function DashboardPage() {
-  const { auth, allowed } = await pageAccess("dashboard");
+  const { auth, allowed } = await pageAccess("dashboard", "VIEW", { selfService: true });
   if (!allowed) return <AccessDenied />;
   const [d, style] = await Promise.all([getDashboard(auth), getSetting("general.numberFormat")]);
   const money = (v: string) => formatBDT(v, { style });
+  if (d.selfService) {
+    // P5-Q5: an SR self-service account sees only its own figures.
+    const me = d.selfService;
+    return (
+      <>
+        <PageHeader title="Dashboard" description={`${me.repName} (${me.repCode}) · ${isoToDMY(d.today)} · your assigned customers only`} />
+        <div className="grid gap-4 sm:grid-cols-3">
+          <SummaryCard title="My customers" icon={<Users className="h-4 w-4" />} rows={[{ label: "Assigned to you", value: formatNumber(me.customers, 0), strong: true }]} />
+          <SummaryCard title="My open orders" icon={<ShoppingBag className="h-4 w-4" />} accent="emerald" rows={[{ label: "Draft, confirmed or part-invoiced", value: formatNumber(me.openOrders, 0), strong: true }]} />
+          <SummaryCard title="Dues of my customers" icon={<Scale className="h-4 w-4" />} accent="sky" rows={[{ label: "Outstanding on posted invoices", value: money(me.dueOutstanding), strong: true }]} />
+        </div>
+        {me.own && (
+          <SrFigures title="My field cash, commission and targets — this month" money={money} fieldCash={me.own.fieldCash} commissionPayable={me.own.commissionPayable} targets={me.own.targets} own />
+        )}
+        <div className="mt-4 flex flex-wrap gap-2">
+          <Link href="/customers" className="inline-flex h-10 items-center rounded-lg border border-zinc-300 bg-white px-4 text-sm font-medium text-zinc-700 hover:bg-zinc-50">My customers</Link>
+          <Link href="/orders" className="inline-flex h-10 items-center rounded-lg border border-zinc-300 bg-white px-4 text-sm font-medium text-zinc-700 hover:bg-zinc-50">My orders</Link>
+          <Link href="/customers/dues" className="inline-flex h-10 items-center rounded-lg border border-zinc-300 bg-white px-4 text-sm font-medium text-zinc-700 hover:bg-zinc-50">Due list</Link>
+        </div>
+      </>
+    );
+  }
   // Each section is null unless the user's role may see it (computed on the server, see getDashboard).
-  const { salesToday, cashToday, overall, dailySales, monthlySales, progress, accountBalances, recentTransactions, recentSales, topProducts, topRetailers, lowStock, expensesToday, profitMonthToDate: pl, pendingApprovals } = d;
+  const { salesToday, cashToday, overall, dailySales, monthlySales, progress, accountBalances, recentTransactions, recentSales, topProducts, topRetailers, lowStock, expensesToday, profitMonthToDate: pl, pendingApprovals, srMonth } = d;
   const seeSales = !!salesToday, seeAccounts = !!cashToday, seeStock = !!lowStock;
 
   const profileRows = [
@@ -35,9 +59,10 @@ export default async function DashboardPage() {
     d.profile.staff !== null && { label: "Total Staff", value: formatNumber(d.profile.staff, 0) },
   ].filter(Boolean) as { label: string; value: string }[];
 
-  const target = dec(progress?.target ?? 0);
-  const benchmark = target.gt(0) ? target : dec(progress?.previousMonthToDate ?? 0);
-  const pct = progress && benchmark.gt(0) ? Math.min(100, dec(progress.monthToDate).div(benchmark).times(100).toNumber()) : 0;
+  // OD-33: always against the same days last month; targets are in the SR & DSR section only. The bar stops at 100 %, the figure does not.
+  const benchmark = dec(progress?.previousMonthToDate ?? 0);
+  const pct = progress && benchmark.gt(0) ? dec(progress.monthToDate).div(benchmark).times(100) : dec(0);
+  const bar = Math.min(100, Math.round(pct.toNumber()));
 
   return (
     <>
@@ -116,6 +141,11 @@ export default async function DashboardPage() {
         </div>
       )}
 
+      {srMonth && (
+        <SrFigures title="SR & DSR — this month" icon={<UserCheck className="h-4 w-4" />} money={money} fieldCash={srMonth.fieldCash}
+          commissionPayable={srMonth.commissionPayable} pending={srMonth.pendingCollections} targets={srMonth.targets} />
+      )}
+
       {dailySales && monthlySales && (
         <div className="mt-4 grid gap-4 xl:grid-cols-2">
           <Card>
@@ -150,13 +180,13 @@ export default async function DashboardPage() {
               </div>
               <div>
                 <div className="mb-1 flex justify-between text-xs text-zinc-600">
-                  <span>{target.gt(0) ? "Against sales target" : "Against same period last month"}</span>
+                  <span>Against the same days last month</span>
                   <span className="num">{benchmark.gt(0) ? `${pct.toFixed(0)}%` : "—"}</span>
                 </div>
-                <div className="h-2 overflow-hidden rounded-full bg-zinc-100" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(pct)}>
-                  <div className="h-full rounded-full bg-brand-700" style={{ width: `${pct}%` }} />
+                <div className="h-2 overflow-hidden rounded-full bg-zinc-100" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-label="Sales against the same days last month" aria-valuenow={bar}>
+                  <div className="h-full rounded-full bg-brand-700" style={{ width: `${bar}%` }} />
                 </div>
-                <p className="num mt-1 text-xs text-zinc-500">{target.gt(0) ? `Target ${money(progress.target)}` : `Last month to date ${money(progress.previousMonthToDate)}`}</p>
+                <p className="num mt-1 text-xs text-zinc-500">Last month to date {money(progress.previousMonthToDate)}</p>
               </div>
               <div className="flex justify-between border-t border-zinc-100 pt-3 text-sm">
                 <span className="text-zinc-600">Collections this month</span>
@@ -280,7 +310,7 @@ export default async function DashboardPage() {
           </Card>
         )}
       </div>
-      {!seeSales && !seeAccounts && !seeStock && profileRows.length === 0 && (
+      {!seeSales && !seeAccounts && !seeStock && !srMonth && profileRows.length === 0 && (
         <Card className="mt-4"><CardBody><p className="text-sm text-zinc-600">Your role has no dashboard widgets. Use the menu to open your modules, or see <Link className="text-brand-700 underline" href="/profile">your profile</Link>.</p></CardBody></Card>
       )}
     </>

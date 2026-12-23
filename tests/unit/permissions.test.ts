@@ -41,3 +41,33 @@ describe("permission catalogue", () => {
     for (const item of NAV) expect(item.module in MODULES).toBe(true);
   });
 });
+
+describe("Phase 5 permissions (docs/PHASE5_PLAN.md §8)", () => {
+  const PHASE5 = (k: string) => k.startsWith("salary:") || k.startsWith("field_collections:");
+
+  it("keeps every Phase 1–4 default grant exactly as it was (B3, P5-Q19)", async () => {
+    const frozen = (await import("../fixtures/phase4-default-role-grants.json")).default as Record<string, string[]>;
+    for (const code of ROLE_CODES) {
+      expect([...DEFAULT_ROLES[code].permissions].filter((k) => !PHASE5(k)).sort(), code).toEqual(frozen[code]);
+    }
+  });
+
+  it("salary is a separate module held only by Super Admin, Admin and Accountant (B2)", () => {
+    const holders = ROLE_CODES.filter((c) => DEFAULT_ROLES[c].permissions.some((k) => k.startsWith("salary:")));
+    expect(holders).toEqual(["SUPER_ADMIN", "ADMIN", "ACCOUNTANT"]);
+    expect(DEFAULT_ROLES.ACCOUNTANT.permissions.filter((k) => k.startsWith("salary:")).sort())
+      .toEqual(["salary:APPROVE", "salary:CREATE", "salary:EXPORT", "salary:POST", "salary:PRINT", "salary:VIEW"]);
+    // The Manager keeps its staff grants, which never reveal salaries.
+    expect(DEFAULT_ROLES.MANAGER.permissions).toContain("staff:EDIT");
+  });
+
+  it("field-collection entry is its own key, not sr:CREATE, for the Sales Representative, Admin and Accountant (B3, C2)", () => {
+    expect(MODULES.field_collections.actions).toEqual(["CREATE"]);
+    const holders = ROLE_CODES.filter((c) => DEFAULT_ROLES[c].permissions.includes("field_collections:CREATE"));
+    expect(holders).toEqual(["SUPER_ADMIN", "ADMIN", "ACCOUNTANT", "SALES_REPRESENTATIVE"]);
+    // The Sales Representative still cannot create reps, post or approve anything.
+    const p = DEFAULT_ROLES.SALES_REPRESENTATIVE.permissions;
+    expect(p).not.toContain("sr:CREATE");
+    expect(p.some((k) => k.endsWith(":POST") || k.endsWith(":APPROVE"))).toBe(false);
+  });
+});

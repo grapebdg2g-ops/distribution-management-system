@@ -33,5 +33,5 @@ export const resetPasswordSchema = z.object({ password });
 export const roleSchema = z.object({
   name: z.string().trim().min(2, "Role name is required").max(60),
   description: z.string().trim().max(300).optional().transform((v) => v || null),
-  permissions: z.array(z.string().regex(/^[a-z]+:[A-Z]+$/)).max(500),
+  permissions: z.array(z.string().regex(/^[a-z][a-z_]*:[A-Z]+$/)).max(500), // module keys may contain "_" (Phase 5 field_collections); each key is still checked against the catalogue
 });

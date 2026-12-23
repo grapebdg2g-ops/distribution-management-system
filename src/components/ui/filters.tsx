@@ -40,11 +40,11 @@ export function SearchBox({ placeholder = "Search…" }: { placeholder?: string 
   );
 }
 
-export function FilterSelect({ name, label, options }: { name: string; label: string; options: { value: string; label: string }[] }) {
+export function FilterSelect({ name, label, options, none }: { name: string; label: string; options: { value: string; label: string }[]; none?: string }) {
   const { sp, set } = useSetParam();
   return (
     <Select aria-label={label} value={sp.get(name) ?? ""} onChange={(e) => set({ [name]: e.target.value || undefined })} className="w-full sm:w-44">
-      <option value="">{label}: All</option>
+      <option value="">{none ?? `${label}: All`}</option>
       {options.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
     </Select>
   );

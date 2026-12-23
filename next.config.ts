@@ -10,7 +10,7 @@ const securityHeaders = [
 
 const nextConfig: NextConfig = {
   poweredByHeader: false,
-  serverExternalPackages: ["argon2", "@prisma/client", "pg"],
+  serverExternalPackages: ["argon2", "@prisma/client", "pg", "pdfkit", "write-excel-file"],
   async headers() {
     return [{ source: "/:path*", headers: securityHeaders }];
   },

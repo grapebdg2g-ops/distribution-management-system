@@ -4,8 +4,11 @@ import { NextResponse, type NextRequest } from "next/server";
 import { z, ZodError, type ZodType } from "zod";
 import { prisma } from "../db";
 import { AppError } from "../errors";
+import { clientIp, trustedProxyHops } from "./client-ip";
+import { loggable } from "../log";
 import { CSRF_HEADER, SESSION_COOKIE, can, safeEqual, validateSession, type AuthContext } from "../auth/session";
 import type { Action, Module } from "@/lib/permissions";
+import { SELF_SERVICE_DENIED, SELF_SERVICE_OPEN_MODULES } from "../modules/sr/scope";
 
 export interface RequestMeta {
   ip: string;
@@ -31,13 +34,19 @@ interface Options<B, Q> {
   idempotent?: boolean;
   /** Allowed while the user must still change their password. */
   allowDuringPasswordChange?: boolean;
+  /**
+   * Phase 5 (P5-Q5): the route is available to SR self-service accounts and applies the rep scope itself
+   * (or returns only the caller's own data). Every other route refuses those accounts (default deny), except
+   * routes of modules that hold no customer or rep data (SELF_SERVICE_OPEN_MODULES).
+   */
+  selfService?: boolean;
 }
 
 const UNSAFE = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 
 export function requestMeta(req: NextRequest): RequestMeta {
-  const fwd = req.headers.get("x-forwarded-for");
-  const ip = (fwd?.split(",")[0] ?? req.headers.get("x-real-ip") ?? "local").trim();
+  // OD-17 (a′): from the right of X-Forwarded-For, past the trusted proxies (src/server/http/client-ip.ts).
+  const ip = clientIp(req.headers.get("x-forwarded-for"), trustedProxyHops());
   return { ip, userAgent: req.headers.get("user-agent"), requestId: randomUUID() };
 }
 
@@ -71,9 +80,22 @@ export function toAppError(err: unknown): AppError {
   const locked = /DMS_PERIOD_LOCKED: ([^\n"]+)/.exec(msg);
   if (locked) return new AppError("PERIOD_CLOSED", locked[1].trim(), { code: "PERIOD_LOCKED" });
   if (msg.includes("DMS_IMMUTABLE")) return new AppError("CONFLICT", "Posted records cannot be changed or deleted. Use a reversal.");
+  // Phase 5 Step 6b (P2): the employee guard's exit-date rule (normally caught by the services first, e.g. a race).
+  const exitDate = /DMS_EMPLOYEE_EXIT_DATE_REQUIRED: ([^\n"`]+)/.exec(msg);
+  if (exitDate) return new AppError("BUSINESS_RULE", exitDate[1].trim().replace(/^./, (c) => c.toUpperCase()));
+  // Phase 5 Step 6c: the salary guards' rules (normally caught by the services first). Their texts name no amount or
+  // employee. A dedicated pattern that stops before Prisma's closing backtick; the shared pattern below is unchanged.
+  const salary = /DMS_(SALARY_(?:INVALID|STALE|MAKER|OWN_LINE|MONTH_OPEN|SHEET_PAID|STRUCTURE_LOCKED|STRUCTURE_EXIT_DATE_REQUIRED|OVERPAID|OWN_PAYMENT|RECORDER)): ([^\n"`]+)/.exec(msg);
+  if (salary) {
+    const text = salary[2].trim().replace(/^./, (c) => c.toUpperCase());
+    if (/^SALARY_(?:MAKER|OWN_LINE|OWN_PAYMENT|RECORDER)$/.test(salary[1])) return new AppError("FORBIDDEN", text, { code: salary[1] });
+    return new AppError("BUSINESS_RULE", text, { code: salary[1] });
+  }
+  const targetImmutable = /DMS_TARGET_IMMUTABLE: ([^\n"]+)/.exec(msg);
+  if (targetImmutable) return new AppError("CONFLICT", targetImmutable[1].trim().replace(/^./, (c) => c.toUpperCase()));
   // Phase 3 sales rules (walk-in, below-cost, returns...) and Phase 4 accounting rules carry user-facing text:
   // show it. Other DMS_ errors (integrity alarms, whose text names internal ids) stay INTERNAL, so they are logged.
-  const dbRule = /DMS_(?:SALE_INVALID|WALKIN|BELOW_COST|CREDIT_OVERRIDE|RETURN_INVALID|RETURN_EXCEEDS|ALLOCATION_INVALID|ACCOUNT_RESTRICTED|ACCOUNT_PROTECTED|ACCOUNT_INVALID|CATEGORY_INVALID|APPROVAL_REQUIRED|ADMIN_ONLY|FY_CLOSED_FINAL|FY_PROTECTED|ROLE_PROTECTED|LOCK_BLOCKED|CLOSE_INCOMPLETE|FORBIDDEN): ([^\n"]+)/.exec(msg);
+  const dbRule = /DMS_(?:SALE_INVALID|WALKIN|BELOW_COST|CREDIT_OVERRIDE|RETURN_INVALID|RETURN_EXCEEDS|ALLOCATION_INVALID|ACCOUNT_RESTRICTED|ACCOUNT_PROTECTED|ACCOUNT_INVALID|CATEGORY_INVALID|APPROVAL_REQUIRED|ADMIN_ONLY|FY_CLOSED_FINAL|FY_PROTECTED|ROLE_PROTECTED|LOCK_BLOCKED|CLOSE_INCOMPLETE|SR_INVALID|COMMISSION_ORDER|COMMISSION_STALE|COMMISSION_USED_PERIOD|COMMISSION_OVERLAP|TARGET_FROZEN|TARGET_REP_INACTIVE|TARGET_INVALID|FORBIDDEN): ([^\n"]+)/.exec(msg);
   if (dbRule) {
     const text = dbRule[1].trim().replace(/^./, (c) => c.toUpperCase());
     if (/DMS_(?:ADMIN_ONLY|ROLE_PROTECTED|FORBIDDEN)/.test(msg)) return new AppError("FORBIDDEN", text);
@@ -91,7 +113,7 @@ export function toAppError(err: unknown): AppError {
 
 export function errorResponse(err: unknown, requestId?: string) {
   const appErr = toAppError(err);
-  if (appErr.code === "INTERNAL") console.error(`[api] ${requestId ?? ""}`, err);
+  if (appErr.code === "INTERNAL") console.error(`[api] ${requestId ?? ""}`, loggable(err));
   return NextResponse.json(
     { error: { code: appErr.code, message: appErr.message, details: appErr.details ?? null, requestId } },
     { status: appErr.status },
@@ -101,11 +123,26 @@ export function errorResponse(err: unknown, requestId?: string) {
 async function readBody(req: NextRequest): Promise<unknown> {
   const text = await req.text();
   if (!text) return {};
+  let body: unknown;
   try {
-    return JSON.parse(text);
+    body = JSON.parse(text);
   } catch {
     throw new AppError("VALIDATION_ERROR", "Request body must be valid JSON");
   }
+  if (text.includes("\\u0000")) JSON.parse(text, (_key, value) => { if (typeof value === "string") refuseNul(value); });
+  return body;
+}
+
+/** PostgreSQL text cannot hold the NUL character: refuse it as bad input before it reaches a query. */
+function refuseNul(...values: string[]) {
+  if (values.some((v) => v.includes("\0"))) throw new AppError("VALIDATION_ERROR", "The request contains a character that cannot be stored");
+}
+
+/** A filter value the database cannot compare with (an unknown status, a day that does not exist). On a read this is bad input. */
+function isBadFilter(err: unknown): boolean {
+  const e = err as { name?: string; message?: string } | null, msg = e?.message ?? "";
+  return (e?.name === "PrismaClientValidationError" && msg.includes("Invalid value for argument"))
+    || /^Invalid (?:ISO date|time value)/.test(msg) || /Raw query failed\. Code: `(?:22007|22008|22P02)`/.test(msg); // PostgreSQL: not a date, no such date, not a number
 }
 
 type RouteContext = { params: Promise<Record<string, string>> };
@@ -134,9 +171,13 @@ export function handler<B = undefined, Q = undefined>(
       if (opts.permission && !can(auth, opts.permission[0], opts.permission[1])) {
         throw new AppError("FORBIDDEN", "You do not have permission to perform this action");
       }
+      if (auth.selfServiceRepId && !opts.selfService && !(opts.permission && SELF_SERVICE_OPEN_MODULES.has(opts.permission[0]))) {
+        throw new AppError("FORBIDDEN", SELF_SERVICE_DENIED);
+      }
 
-      const params = routeCtx ? await routeCtx.params : {};
+      const params = (await routeCtx?.params) ?? {}; // Next.js gives undefined for a route without a dynamic part
       const rawQuery = Object.fromEntries(req.nextUrl.searchParams.entries());
+      refuseNul(...Object.values(params), ...Object.values(rawQuery));
       const query = (opts.query ? opts.query.parse(rawQuery) : undefined) as Q;
       const body = (opts.body ? opts.body.parse(await readBody(req)) : undefined) as B;
 
@@ -168,7 +209,7 @@ export function handler<B = undefined, Q = undefined>(
         throw err;
       }
     } catch (err) {
-      return errorResponse(err, meta.requestId);
+      return errorResponse(req.method === "GET" && isBadFilter(err) ? new AppError("VALIDATION_ERROR", "Check the filter values") : err, meta.requestId);
     }
   };
 }

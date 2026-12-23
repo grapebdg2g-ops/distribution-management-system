@@ -1,7 +1,7 @@
 import type { Module } from "./permissions";
 
 /** Phase currently delivered. Sidebar shows only modules whose phase <= this (no dead links). */
-export const DELIVERED_PHASE = 4;
+export const DELIVERED_PHASE = 5;
 
 export interface NavItem {
   label: string;
@@ -9,12 +9,17 @@ export interface NavItem {
   icon: string; // lucide icon name, resolved in the Sidebar component
   module: Module;
   phase: number;
-  children?: { label: string; href: string; module: Module }[];
+  /** Shown to SR self-service accounts (P5-Q5): the page applies the rep scope. */
+  selfService?: boolean;
+  children?: { label: string; href: string; module: Module; selfService?: boolean }[];
 }
+
+/** Modules without customer or rep data, open to SR self-service accounts (mirrors SELF_SERVICE_OPEN_MODULES). */
+export const SELF_SERVICE_OPEN_NAV_MODULES: readonly Module[] = ["products"];
 
 /** The 15 sidebar sections in the agreed order. */
 export const NAV: NavItem[] = [
-  { label: "Dashboard", href: "/", icon: "LayoutDashboard", module: "dashboard", phase: 1 },
+  { label: "Dashboard", href: "/", icon: "LayoutDashboard", module: "dashboard", phase: 1, selfService: true },
   {
     label: "Products", href: "/products", icon: "Package", module: "products", phase: 2,
     children: [
@@ -34,17 +39,17 @@ export const NAV: NavItem[] = [
     ],
   },
   {
-    label: "Order Management", href: "/orders", icon: "ClipboardList", module: "orders", phase: 3,
+    label: "Order Management", href: "/orders", icon: "ClipboardList", module: "orders", phase: 3, selfService: true,
     children: [
-      { label: "Sales Orders", href: "/orders", module: "orders" },
+      { label: "Sales Orders", href: "/orders", module: "orders", selfService: true },
       { label: "Pending Quantities", href: "/orders/pending", module: "orders" },
     ],
   },
   {
-    label: "Sales", href: "/sales", icon: "ShoppingCart", module: "sales", phase: 3,
+    label: "Sales", href: "/sales", icon: "ShoppingCart", module: "sales", phase: 3, selfService: true,
     children: [
-      { label: "Invoices", href: "/sales", module: "sales" },
-      { label: "Collections", href: "/sales/collections", module: "sales" },
+      { label: "Invoices", href: "/sales", module: "sales", selfService: true },
+      { label: "Collections", href: "/sales/collections", module: "sales", selfService: true },
       { label: "Sales Returns", href: "/sales/returns", module: "sales" },
       { label: "Registers", href: "/sales/registers", module: "sales" },
       { label: "Approvals", href: "/sales/approvals", module: "approvals" },
@@ -62,12 +67,25 @@ export const NAV: NavItem[] = [
     ],
   },
   { label: "Supplier", href: "/suppliers", icon: "Truck", module: "suppliers", phase: 2 },
-  { label: "SR & DSR", href: "/sr", icon: "UserCheck", module: "sr", phase: 3 },
   {
-    label: "Retailer", href: "/customers", icon: "Store", module: "customers", phase: 3,
+    label: "SR & DSR", href: "/sr", icon: "UserCheck", module: "sr", phase: 3, selfService: true,
     children: [
-      { label: "Customers", href: "/customers", module: "customers" },
-      { label: "Due List & Ageing", href: "/customers/dues", module: "customers" },
+      { label: "SR / DSR", href: "/sr", module: "sr", selfService: true },
+      { label: "Field Collections", href: "/sr/field-collections", module: "sr", selfService: true },
+      { label: "Deposits", href: "/sr/deposits", module: "sr", selfService: true },
+      { label: "Shortage Write-offs", href: "/sr/write-offs", module: "sr", selfService: true },
+      { label: "Commission", href: "/sr/commission", module: "sr", selfService: true },
+      { label: "Targets", href: "/sr/targets", module: "sr", selfService: true },
+      { label: "Commission Offsets", href: "/sr/offsets", module: "sr", selfService: true },
+      { label: "Approvals", href: "/sr/approvals", module: "approvals" },
+      { label: "Areas", href: "/sr/areas", module: "sr" },
+    ],
+  },
+  {
+    label: "Retailer", href: "/customers", icon: "Store", module: "customers", phase: 3, selfService: true,
+    children: [
+      { label: "Customers", href: "/customers", module: "customers", selfService: true },
+      { label: "Due List & Ageing", href: "/customers/dues", module: "customers", selfService: true },
     ],
   },
   {
@@ -86,7 +104,14 @@ export const NAV: NavItem[] = [
       { label: "Statements", href: "/accounting/statements", module: "reports" },
     ],
   },
-  { label: "Staff", href: "/staff", icon: "Users", module: "staff", phase: 5 },
+  {
+    // OD-14 (Step 6e): Salary sits under Staff and shows only to salary:VIEW holders.
+    label: "Staff", href: "/staff", icon: "Users", module: "staff", phase: 5,
+    children: [
+      { label: "Employees", href: "/staff", module: "staff" },
+      { label: "Salary", href: "/salary", module: "salary" },
+    ],
+  },
   { label: "Reports", href: "/reports", icon: "BarChart3", module: "reports", phase: 5 },
   { label: "SMS & Email", href: "/messaging", icon: "MessageSquare", module: "messaging", phase: 5 },
   {

@@ -354,13 +354,16 @@ describe("15. concurrency", () => {
   it("a posting in flight finishes before the lock; a posting after the lock is refused", async () => {
     let release!: () => void;
     const gate = new Promise<void>((r) => { release = r; });
+    let started!: () => void;
+    const written = new Promise<void>((r) => { started = r; });
     let posted = false;
     const posting = withTx(async (tx) => {
       await postJournal(tx, { date: "2026-11-20", source: "OPENING_BALANCE", narration: "in flight", userId: accountant.user.id, lines: [{ account: { id: acc.drawings }, debit: "1" }, { account: { id: acc.cash }, credit: "1" }] });
+      started();
       await gate;
       posted = true;
     });
-    await new Promise((r) => setTimeout(r, 100));
+    await Promise.race([written, posting]); // the entry is written, not yet committed (however slow the machine is)
     const locking = lock(accountant, curId, "2026-11-25");
     await new Promise((r) => setTimeout(r, 300));
     expect(await lockedThrough(curId)).toBe("2026-10-15"); // the lock waits for the posting
@@ -376,11 +379,14 @@ describe("15. concurrency", () => {
   it("a lock in flight makes a posting that waits on it see the new date", async () => {
     let release!: () => void;
     const gate = new Promise<void>((r) => { release = r; });
+    let started!: () => void;
+    const written = new Promise<void>((r) => { started = r; });
     const locking = withTx(async (tx) => {
       await tx.financialYear.update({ where: { id: curId }, data: { lockedThrough: new Date("2026-11-30T00:00:00Z"), lockedById: accountant.user.id, lockedAt: new Date() } });
+      started();
       await gate;
     });
-    await new Promise((r) => setTimeout(r, 100));
+    await Promise.race([written, locking]);
     // The service's own check reads the committed lock (25-11); the database trigger waits for the lock and refuses.
     const posting = withTx((tx) => postJournal(tx, { date: "2026-11-28", source: "OPENING_BALANCE", narration: "racing", userId: accountant.user.id, lines: [{ account: { id: acc.drawings }, debit: "1" }, { account: { id: acc.cash }, credit: "1" }] }));
     await new Promise((r) => setTimeout(r, 300));
