@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { prisma, withTx } from "@/server/db";
+import { ownerDb } from "../owner-db";
 import { commitImport, getImport, submitImport, uploadImport, cancelImport } from "@/server/modules/imports/service";
 import { decide } from "@/server/modules/approvals/decide";
 import { recordSupplierPayment } from "@/server/modules/purchases/service";
@@ -123,8 +124,8 @@ describe("cash & bank opening balance import", () => {
     await submitImport(uploader, job.id, meta);
     await decide(accountant, (await requestOf(job.id)).id, "APPROVED", null, meta);
     const line = await prisma.journalLine.findFirstOrThrow({ where: { journalEntry: { sourceId: job.id }, debit: { gt: 0 } } });
-    await expect(prisma.journalLine.update({ where: { id: line.id }, data: { debit: "99999" } })).rejects.toThrow();
-    await expect(prisma.journalEntry.delete({ where: { id: line.journalEntryId } })).rejects.toThrow();
+    await expect(ownerDb.journalLine.update({ where: { id: line.id }, data: { debit: "99999" } })).rejects.toThrow();
+    await expect(ownerDb.journalEntry.delete({ where: { id: line.journalEntryId } })).rejects.toThrow();
     expect(await balanceOf(cashId)).toBe("25000.00");
     // The money-account row has no balance column to edit
     expect(Object.keys(await prisma.moneyAccount.findUniqueOrThrow({ where: { id: cashId } }))).not.toContain("balance");

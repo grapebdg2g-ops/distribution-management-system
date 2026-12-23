@@ -1,4 +1,5 @@
 import { prisma } from "@/server/db";
+import { ownerDb } from "./owner-db";
 import { runSeed } from "../prisma/seed/run";
 import { createSession, validateSession, type AuthContext } from "@/server/auth/session";
 import { hashPassword } from "@/server/auth/password";
@@ -15,7 +16,7 @@ export async function freshDb() {
   const guarded = await prisma.$queryRaw<{ tablename: string }[]>`
     SELECT c.relname AS tablename FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid
     JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'public' AND t.tgname = 'dms_no_truncate'`;
-  await prisma.$transaction(async (tx) => {
+  await ownerDb.$transaction(async (tx) => {
     for (const g of guarded) await tx.$executeRawUnsafe(`ALTER TABLE "${g.tablename}" DISABLE TRIGGER "dms_no_truncate"`);
     // message_templates is filled by migration 20261222000200 (one row per event and channel) and its guard refuses
     // inserts: the wipe puts the rows back, without their editor (users are wiped), like the migration history.
@@ -26,8 +27,8 @@ export async function freshDb() {
     await tx.$executeRawUnsafe(`ALTER TABLE "message_templates" ENABLE TRIGGER "message_templates_guard"`);
     for (const g of guarded) await tx.$executeRawUnsafe(`ALTER TABLE "${g.tablename}" ENABLE TRIGGER "dms_no_truncate"`);
   });
-  for (const seq of ["product_code_seq", "supplier_code_seq", "customer_code_seq", "rep_code_seq", "employee_code_seq", "message_batch_no_seq"]) await prisma.$executeRawUnsafe(`ALTER SEQUENCE "${seq}" RESTART WITH 1`);
-  await runSeed(prisma, {
+  for (const seq of ["product_code_seq", "supplier_code_seq", "customer_code_seq", "rep_code_seq", "employee_code_seq", "message_batch_no_seq"]) await ownerDb.$executeRawUnsafe(`ALTER SEQUENCE "${seq}" RESTART WITH 1`);
+  await runSeed(ownerDb, {
     adminUsername: "superadmin",
     adminPassword: ADMIN_PASSWORD,
     adminFullName: "Super Administrator",

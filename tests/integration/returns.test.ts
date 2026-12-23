@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { prisma } from "@/server/db";
+import { ownerDb } from "../owner-db";
 import { createSale, postSale, reverseSale } from "@/server/modules/sales/service";
 import { createSalesReturn, deleteSalesReturn, postSalesReturn, returnableLines } from "@/server/modules/sales/returns";
 import { createCustomer } from "@/server/modules/customers/service";
@@ -132,7 +133,7 @@ describe("sales returns (Q4)", () => {
     await prisma.salesReturn.update({ where: { id: r.id }, data: { total: "190" } });
     await postSalesReturn(admin, r.id, {}, meta);
     await expect(prisma.salesReturn.update({ where: { id: r.id }, data: { total: "1" } })).rejects.toThrow(/DMS_IMMUTABLE/);
-    await expect(prisma.salesReturn.delete({ where: { id: r.id } })).rejects.toThrow(/DMS_IMMUTABLE/);
+    await expect(ownerDb.salesReturn.delete({ where: { id: r.id } })).rejects.toThrow(/DMS_IMMUTABLE/);
     await expect(prisma.salesReturnItem.update({ where: { id: it.id }, data: { qty: "1" } })).rejects.toThrow(/DMS_IMMUTABLE/);
     await expect(deleteSalesReturn(admin, r.id, meta)).rejects.toThrow(/never deleted/);
   });

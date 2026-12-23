@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import pg from "pg";
 import { testWriteKey } from "../test-write-key";
+import { appUrl } from "../app-url";
 
 /**
  * scripts/restore.sh (Phase 5 Step 10b): a backup made by Phase 4 (its 23 migrations) is restored with the current
@@ -13,7 +14,7 @@ import { testWriteKey } from "../test-write-key";
 const base = process.env.TEST_DATABASE_URL!;
 const name = `${new URL(base).pathname.slice(1)}_restore`;
 const url = base.replace(/\/[^/?]+(\?|$)/, `/${name}$1`);
-const env = { ...process.env, DATABASE_URL: url, DMS_DB_WRITE_KEY: testWriteKey(url), SEED_ADMIN_PASSWORD: "TestOnly-Seed-2026" };
+const env = { ...process.env, DATABASE_URL: appUrl(url), DATABASE_OWNER_URL: url, DMS_DB_WRITE_KEY: testWriteKey(url), SEED_ADMIN_PASSWORD: "TestOnly-Seed-2026" };
 const dir = mkdtempSync(path.join(tmpdir(), "dms-restore-"));
 
 async function sql(connectionString: string, ...statements: string[]) {
@@ -37,7 +38,7 @@ describe("restore.sh", () => {
     // The Phase 4 schema: this repository's migrations up to 20261219001100.
     cpSync("prisma", path.join(dir, "prisma"), { recursive: true });
     for (const m of readdirSync(path.join(dir, "prisma/migrations"))) if (/^\d/.test(m) && m > "20261220") rmSync(path.join(dir, "prisma/migrations", m), { recursive: true });
-    writeFileSync(path.join(dir, "prisma.config.mjs"), `export default { schema: "prisma/schema.prisma", migrations: { path: "prisma/migrations" }, datasource: { url: process.env.DATABASE_URL } };`);
+    writeFileSync(path.join(dir, "prisma.config.mjs"), `export default { schema: "prisma/schema.prisma", migrations: { path: "prisma/migrations" }, datasource: { url: process.env.DATABASE_OWNER_URL } };`);
     execFileSync("npx", ["prisma", "migrate", "deploy", "--config", path.join(dir, "prisma.config.mjs")], { env, stdio: "pipe" });
     expect((await sql(url, `SELECT count(*)::int AS n FROM "_prisma_migrations"`))[0].n).toBe(23);
     const old = path.join(dir, "phase4.dump");

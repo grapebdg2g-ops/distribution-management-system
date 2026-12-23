@@ -5,6 +5,7 @@
  */
 import { beforeAll, expect, it } from "vitest";
 import { prisma } from "@/server/db";
+import { ownerDb } from "../owner-db";
 import { freshDb } from "../helpers";
 
 /** No record of money, stock, approval or message: master data, configuration, drafts, or technical rows. */
@@ -38,6 +39,6 @@ it("every table is guarded against UPDATE, DELETE and TRUNCATE, or listed with a
 
 it("areas and SR / DSRs cannot be emptied: the tables that refer to them refuse", async () => {
   for (const t of ["areas", "sales_representatives"]) for (const how of ["", " CASCADE"]) {
-    await expect(prisma.$executeRawUnsafe(`TRUNCATE "${t}"${how}`), t + how).rejects.toThrow(how ? /DMS_IMMUTABLE/ : /foreign key/);
+    await expect(ownerDb.$executeRawUnsafe(`TRUNCATE "${t}"${how}`), t + how).rejects.toThrow(how ? /DMS_IMMUTABLE/ : /foreign key/);
   }
 });

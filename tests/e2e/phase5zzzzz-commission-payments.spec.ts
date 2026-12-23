@@ -1,6 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { test, expect, type Page } from "@playwright/test";
 import { testWriteKey } from "../test-write-key";
+import { appUrl } from "../app-url";
 import { signIn } from "./session";
 
 /**
@@ -27,7 +28,7 @@ const owed = (page: Page, amount: string) => expect(page.getByRole("row", { name
 test.describe.serial("Phase 5 Step 10a: commission payment reversal", () => {
   test("a wrong payment is reversed by another user, then the right one is paid", async ({ page }) => {
     const out = execFileSync("npx", ["tsx", "--conditions=react-server", "tests/e2e/earn-commission.ts"], {
-      env: { ...process.env, DATABASE_URL: E2E_DB, DMS_DB_WRITE_KEY: testWriteKey(E2E_DB) }, encoding: "utf8",
+      env: { ...process.env, DATABASE_URL: appUrl(E2E_DB), DMS_DB_WRITE_KEY: testWriteKey(E2E_DB) }, encoding: "utf8",
     });
     expect(out).toContain("RESULT ok");
     await signIn(page, SALMA);

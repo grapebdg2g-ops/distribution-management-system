@@ -5,6 +5,7 @@
  */
 import { beforeAll, describe, expect, it } from "vitest";
 import { prisma, withTx } from "@/server/db";
+import { ownerDb } from "../owner-db";
 import { canDecide } from "@/server/modules/approvals/service";
 import { createRep } from "@/server/modules/sr/service";
 import { postJournal } from "@/server/posting/journal";
@@ -146,7 +147,7 @@ describe("seed (docs/PHASE5_PLAN.md §5)", () => {
 
   it("an upgraded database gets the new keys only on the approved roles; no other grant changes; twice changes nothing", async () => {
     // Simulate a Phase 4 database: remove the Phase 5 permission keys, then add a custom role and a custom edit.
-    await prisma.permission.deleteMany({ where: { module: { in: ["salary", "field_collections"] } } });
+    await ownerDb.permission.deleteMany({ where: { module: { in: ["salary", "field_collections"] } } });
     const before: Record<string, string[]> = {};
     for (const code of ROLE_CODES) before[code] = await grantsOf(code);
     await runSeed(prisma, seedOpts);

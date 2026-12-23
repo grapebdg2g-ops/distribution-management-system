@@ -6,6 +6,7 @@
  */
 import { beforeEach, describe, expect, it } from "vitest";
 import { prisma, withTx } from "@/server/db";
+import { ownerDb } from "../owner-db";
 import { createRep, updateRep } from "@/server/modules/sr/service";
 import { setCustomerRep } from "@/server/modules/sr/assignments";
 import { createCustomer } from "@/server/modules/customers/service";
@@ -271,7 +272,7 @@ describe("database guards (direct SQL) and the closed raw-reversal gap (§18.3 p
     await reverseAdjustment(third.auth, "writeOff", small.id, { reason: "Cash was found" }, meta);
     const rev = await prisma.srAdjustmentReversal.findUniqueOrThrow({ where: { writeOffId: small.id } });
     await expect(prisma.$executeRaw`UPDATE "sr_adjustment_reversals" SET "reason" = 'changed reason' WHERE "id" = ${rev.id}`).rejects.toThrow(/never changes/);
-    await expect(prisma.$executeRaw`DELETE FROM "sr_adjustment_reversals" WHERE "id" = ${rev.id}`).rejects.toThrow(/never deleted/);
+    await expect(ownerDb.$executeRaw`DELETE FROM "sr_adjustment_reversals" WHERE "id" = ${rev.id}`).rejects.toThrow(/never deleted/);
     await expect(prisma.$executeRaw`UPDATE "sr_write_offs" SET "status" = 'REJECTED' WHERE "id" = ${small.id}`).rejects.toThrow(/DMS_IMMUTABLE/);
     await expect(prisma.$executeRaw`UPDATE "sr_write_offs" SET "date" = '2026-12-01' WHERE "id" = ${small.id}`).rejects.toThrow(/DMS_IMMUTABLE/);
     await expect(ins({ id: "f6", writeOffId: small.id, amount: "20", entry: rev.reversalEntryId, by: third.user.id })).rejects.toThrow(/[Uu]nique/);
@@ -316,10 +317,10 @@ describe("db:verify (R1 checks)", () => {
 
     // Forge: drop the guards for one statement as the table owner would, then let db:verify find it.
     const wr = await prisma.srAdjustmentReversal.findUniqueOrThrow({ where: { writeOffId: w.id } });
-    await prisma.$transaction([
-      prisma.$executeRawUnsafe(`ALTER TABLE "sr_adjustment_reversals" DISABLE TRIGGER "sr_adjustment_reversals_guard"`),
-      prisma.$executeRaw`UPDATE "sr_adjustment_reversals" SET "reversedById" = ${checker.user.id} WHERE "id" = ${wr.id}`,
-      prisma.$executeRawUnsafe(`ALTER TABLE "sr_adjustment_reversals" ENABLE TRIGGER "sr_adjustment_reversals_guard"`),
+    await ownerDb.$transaction([
+      ownerDb.$executeRawUnsafe(`ALTER TABLE "sr_adjustment_reversals" DISABLE TRIGGER "sr_adjustment_reversals_guard"`),
+      ownerDb.$executeRaw`UPDATE "sr_adjustment_reversals" SET "reversedById" = ${checker.user.id} WHERE "id" = ${wr.id}`,
+      ownerDb.$executeRawUnsafe(`ALTER TABLE "sr_adjustment_reversals" ENABLE TRIGGER "sr_adjustment_reversals_guard"`),
     ]);
     const after = await runChecks(process.env.DATABASE_URL!);
     const bad = after.filter((x) => !x.ok);
@@ -374,8 +375,8 @@ describe("authorization evidence in the reversal audit entry (owner approval of 
     await prisma.rolePermission.deleteMany({ where: { roleId: role.id, permissionId: acc.id } });
     expect((await entry(w.id, "REVERSE")).ev).toEqual(ev);
     // The audit entry itself is immutable.
-    expect(await fail(prisma.$executeRaw`UPDATE "audit_logs" SET "after" = '{}'::jsonb WHERE "id" = ${row.id}`)).toMatch(/DMS_IMMUTABLE/);
-    expect(await fail(prisma.$executeRaw`DELETE FROM "audit_logs" WHERE "id" = ${row.id}`)).toMatch(/DMS_IMMUTABLE/);
+    expect(await fail(ownerDb.$executeRaw`UPDATE "audit_logs" SET "after" = '{}'::jsonb WHERE "id" = ${row.id}`)).toMatch(/DMS_IMMUTABLE/);
+    expect(await fail(ownerDb.$executeRaw`DELETE FROM "audit_logs" WHERE "id" = ${row.id}`)).toMatch(/DMS_IMMUTABLE/);
   });
 
   it("above the threshold: the request stores the requester's snapshot; the reversal stores the approver's", async () => {

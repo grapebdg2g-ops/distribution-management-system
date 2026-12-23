@@ -4,6 +4,7 @@
  */
 import { beforeAll, describe, expect, it } from "vitest";
 import { prisma, withTx } from "@/server/db";
+import { ownerDb } from "../owner-db";
 import { postJournal } from "@/server/posting/journal";
 import { freshDb, superAdmin } from "../helpers";
 
@@ -95,7 +96,7 @@ describe("database-level accounting integrity", () => {
     await expect(prisma.financialYear.create({ data })).rejects.toThrow(/DMS_FY_PROTECTED/);
     // A closed year (built here with the year guard switched off, then rolled back) still takes no entries.
     await expect(
-      prisma.$transaction(async (tx) => {
+      ownerDb.$transaction(async (tx) => {
         await tx.$executeRawUnsafe(`ALTER TABLE "financial_years" DISABLE TRIGGER "fy_guard"`);
         const closed = await tx.financialYear.create({ data });
         await tx.$executeRawUnsafe(`ALTER TABLE "financial_years" ENABLE TRIGGER "fy_guard"`);
@@ -119,9 +120,9 @@ describe("database-level accounting integrity", () => {
       }),
     );
     const line = await prisma.journalLine.findFirstOrThrow({ where: { journalEntryId: e.id } });
-    await expect(prisma.journalLine.update({ where: { id: line.id }, data: { debit: "1" } })).rejects.toThrow(/DMS_IMMUTABLE/);
-    await expect(prisma.journalLine.delete({ where: { id: line.id } })).rejects.toThrow(/DMS_IMMUTABLE/);
-    await expect(prisma.journalEntry.delete({ where: { id: e.id } })).rejects.toThrow(/DMS_IMMUTABLE/);
+    await expect(ownerDb.journalLine.update({ where: { id: line.id }, data: { debit: "1" } })).rejects.toThrow(/DMS_IMMUTABLE/);
+    await expect(ownerDb.journalLine.delete({ where: { id: line.id } })).rejects.toThrow(/DMS_IMMUTABLE/);
+    await expect(ownerDb.journalEntry.delete({ where: { id: e.id } })).rejects.toThrow(/DMS_IMMUTABLE/);
     await expect(prisma.journalEntry.update({ where: { id: e.id }, data: { narration: "edited" } })).rejects.toThrow(/DMS_IMMUTABLE/);
     await expect(prisma.journalEntry.update({ where: { id: e.id }, data: { status: "REVERSED", totalDebit: "5", totalCredit: "5" } })).rejects.toThrow();
   });
@@ -141,10 +142,10 @@ describe("database-level accounting integrity", () => {
   it("makes audit logs and login history append-only", async () => {
     // Written by the application (its transactions carry the write key; migration 20261219001100).
     const a = await withTx((tx) => tx.auditLog.create({ data: { action: "TEST", entity: "Test" } }));
-    await expect(prisma.auditLog.update({ where: { id: a.id }, data: { action: "HACK" } })).rejects.toThrow(/DMS_IMMUTABLE/);
-    await expect(prisma.auditLog.delete({ where: { id: a.id } })).rejects.toThrow(/DMS_IMMUTABLE/);
+    await expect(ownerDb.auditLog.update({ where: { id: a.id }, data: { action: "HACK" } })).rejects.toThrow(/DMS_IMMUTABLE/);
+    await expect(ownerDb.auditLog.delete({ where: { id: a.id } })).rejects.toThrow(/DMS_IMMUTABLE/);
     const h = await prisma.loginHistory.create({ data: { username: "x", success: false } });
-    await expect(prisma.loginHistory.delete({ where: { id: h.id } })).rejects.toThrow(/DMS_IMMUTABLE/);
+    await expect(ownerDb.loginHistory.delete({ where: { id: h.id } })).rejects.toThrow(/DMS_IMMUTABLE/);
   });
 
   it("enforces maker-checker on approvals", async () => {
@@ -180,7 +181,7 @@ describe("database-level accounting integrity", () => {
         qty: "5", unitCost: "10", totalCost: "50", qtyAfter: "5", avgCostAfter: "10", sourceType: "TEST", sourceId: "t", createdById: userId,
       },
     });
-    await expect(prisma.stockMovement.update({ where: { id: m.id }, data: { qty: "50" } })).rejects.toThrow(/DMS_IMMUTABLE/);
+    await expect(ownerDb.stockMovement.update({ where: { id: m.id }, data: { qty: "50" } })).rejects.toThrow(/DMS_IMMUTABLE/);
     await expect(
       prisma.stockMovement.create({
         data: {

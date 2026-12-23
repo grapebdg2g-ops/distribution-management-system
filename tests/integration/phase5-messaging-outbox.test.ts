@@ -6,6 +6,7 @@
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import nodemailer from "nodemailer";
 import { prisma, withTx } from "@/server/db";
+import { ownerDb, ownerTx } from "../owner-db";
 import { createCustomer } from "@/server/modules/customers/service";
 import { enqueueMessages, type MessageDraft } from "@/server/modules/messaging/outbox";
 import { claimDue, deliver, reclaimStale, runRound } from "@/server/modules/messaging/worker";
@@ -17,7 +18,7 @@ import { freshDb, meta, superAdmin, userWithRole } from "../helpers";
 import type { AuthContext } from "@/server/auth/session";
 
 const fail = async (p: Promise<unknown>) => { try { await p; } catch (e) { return (e as Error).message; } throw new Error("expected a refusal"); };
-const sqlFail = (sql: string) => fail(withTx((tx) => tx.$executeRawUnsafe(sql)));
+const sqlFail = (sql: string) => fail(ownerTx((tx) => tx.$executeRawUnsafe(sql)));
 const MIN = 60_000;
 
 const SMTP_ENV = { SMTP_HOST: "smtp.test.invalid", SMTP_PORT: "587", SMTP_FROM: "DMS Test <no-reply@test.invalid>", SMTP_USER: "smtp-user-test", SMTP_PASSWORD: "Smtp-Pass-Test-91" };
@@ -331,12 +332,12 @@ describe("worker", () => {
     const url = process.env.DATABASE_URL!;
     const ok = await runChecks(url);
     expect(ok.filter((r) => !r.ok)).toEqual([]);
-    await prisma.$executeRawUnsafe(`ALTER TABLE "sms_logs" DISABLE TRIGGER "sms_logs_guard"`);
+    await ownerDb.$executeRawUnsafe(`ALTER TABLE "sms_logs" DISABLE TRIGGER "sms_logs_guard"`);
     try {
       const failed = (await runChecks(url)).filter((r) => !r.ok);
       expect(failed.map((f) => f.problems)).toEqual([["trigger sms_logs_guard on sms_logs is missing or disabled"]]);
     } finally {
-      await prisma.$executeRawUnsafe(`ALTER TABLE "sms_logs" ENABLE TRIGGER "sms_logs_guard"`);
+      await ownerDb.$executeRawUnsafe(`ALTER TABLE "sms_logs" ENABLE TRIGGER "sms_logs_guard"`);
     }
   });
 });

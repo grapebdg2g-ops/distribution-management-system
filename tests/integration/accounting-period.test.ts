@@ -5,6 +5,7 @@
  */
 import { beforeAll, describe, expect, it } from "vitest";
 import { prisma, withTx } from "@/server/db";
+import { ownerDb } from "../owner-db";
 import { blockers, closeCheck, decideClose, lockPeriod, requestClose, requestUnlock } from "@/server/modules/accounting/period";
 import { decide } from "@/server/modules/approvals/decide";
 import { recordExpenseIncome } from "@/server/modules/accounting/expenses";
@@ -212,8 +213,8 @@ describe("period unlock: two Admin / Super Admin users (D13)", () => {
     expect(await auditActions(curId)).toEqual(expect.arrayContaining(["PERIOD_UNLOCK_REQUEST", "PERIOD_UNLOCK", "PERIOD_UNLOCK_REJECTED", "PERIOD_LOCK_REFUSED"]));
     // Audit records cannot be edited or deleted.
     const any = await prisma.auditLog.findFirstOrThrow({ where: { entityId: curId } });
-    await expect(prisma.auditLog.update({ where: { id: any.id }, data: { action: "X" } })).rejects.toThrow();
-    await expect(prisma.auditLog.delete({ where: { id: any.id } })).rejects.toThrow();
+    await expect(ownerDb.auditLog.update({ where: { id: any.id }, data: { action: "X" } })).rejects.toThrow();
+    await expect(ownerDb.auditLog.delete({ where: { id: any.id } })).rejects.toThrow();
   });
 });
 
@@ -327,7 +328,7 @@ describe("year-end close (D13, D15, C6)", () => {
     await expect(withTx((tx) => reverseJournal(tx, e.journalEntryId, { date: "2026-12-01", reason: "raw", userId: admin1.user.id }))).rejects.toThrow(/closed/);
     // Historical lines stay untouched.
     const line = await prisma.journalLine.findFirstOrThrow({ where: { journalEntryId: e.journalEntryId } });
-    await expect(prisma.journalLine.update({ where: { id: line.id }, data: { memo: "changed" } })).rejects.toThrow(/DMS_IMMUTABLE|immutable/i);
+    await expect(ownerDb.journalLine.update({ where: { id: line.id }, data: { memo: "changed" } })).rejects.toThrow(/DMS_IMMUTABLE|immutable/i);
     // Next year's opening position comes from the journal (D14): cash carries over.
     // 500,000 opening + 30,000 income − 12,000 expense − 5,000 drawings (FY 2025-26)
     // − 1,000 expense (reversed: + 1,000) − 60,000 expense (its reversal was rejected) in the current year.

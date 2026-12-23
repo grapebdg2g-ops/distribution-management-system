@@ -20,7 +20,7 @@ file="$BACKUP_DIR/dms-$(date -u +%Y%m%d-%H%M%S).dump"
 tmp="$file.partial"
 trap 'rm -f "$tmp"' EXIT
 
-pg_dump --format=custom --no-owner --file "$tmp"
+pg_dump --format=custom --no-owner --no-privileges --file "$tmp"
 pg_restore --list "$tmp" > /dev/null   # proves the archive is readable before it counts as a backup
 mv "$tmp" "$file"
 chmod 600 "$file"

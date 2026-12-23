@@ -12,7 +12,8 @@
  *  - 2026-11-30  Nov sheet posted: A 31,500, B 20,000
  *  - 2026-12-01  Nov B paid 20,000 (the only salary payment from cash on that date: Q4)
  */
-import { prisma, withTx } from "@/server/db";
+import { prisma } from "@/server/db";
+import { ownerTx } from "./owner-db";
 import { createStructure } from "@/server/modules/salary/structures";
 import { generateSheet, submitSheet } from "@/server/modules/salary/sheets";
 import { reverseSheet } from "@/server/modules/salary/reversals";
@@ -57,7 +58,7 @@ export async function salaryFixture() {
   // A legacy NID value on A (test data, never read by the application, S13): a payslip or CSV must not contain it.
   const E = { a: await emp("S6E-A"), b: await emp("S6E-B") };
   // The guard refuses new legacy values, so it is switched off for this one statement (test database only).
-  await withTx(async (tx) => {
+  await ownerTx(async (tx) => {
     await tx.$executeRawUnsafe(`ALTER TABLE "employees" DISABLE TRIGGER "employees_guard"`);
     await tx.$executeRaw`UPDATE "employees" SET "nid" = ${LEGACY_NID}, "salary" = ${LEGACY_AMOUNT}::numeric WHERE "id" = ${E.a}`;
     await tx.$executeRawUnsafe(`ALTER TABLE "employees" ENABLE TRIGGER "employees_guard"`);

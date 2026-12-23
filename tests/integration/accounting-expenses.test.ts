@@ -4,6 +4,7 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import { runChecks } from "../../scripts/verify-ledgers";
 import { prisma } from "@/server/db";
+import { ownerDb } from "../owner-db";
 import { recordExpenseIncome, saveCategory, getExpenseIncome, listExpenseIncome } from "@/server/modules/accounting/expenses";
 import { reverseDocument } from "@/server/modules/accounting/reversals";
 import { decide } from "@/server/modules/approvals/decide";
@@ -81,7 +82,7 @@ describe("expenses and income", () => {
   it("cannot be edited or deleted in the database", async () => {
     const e = await prisma.expense.findFirstOrThrow();
     await expect(prisma.expense.update({ where: { id: e.id }, data: { amount: "1" } })).rejects.toThrow(/DMS_IMMUTABLE/);
-    await expect(prisma.expense.delete({ where: { id: e.id } })).rejects.toThrow(/DMS_IMMUTABLE/);
+    await expect(ownerDb.expense.delete({ where: { id: e.id } })).rejects.toThrow(/DMS_IMMUTABLE/);
   });
 });
 

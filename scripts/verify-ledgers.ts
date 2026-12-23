@@ -9,6 +9,7 @@
 import "dotenv/config";
 import { pathToFileURL } from "node:url";
 import { Client } from "pg";
+import { APPEND_ONLY_TABLES, DELETE_TABLES, READ_ONLY_TABLES } from "../prisma/seed/app-role";
 import { PARAMETER_LOG_SQL, parameterLoggingWarnings, type ParameterLogValues } from "../src/lib/parameter-logging";
 
 type Check = {
@@ -29,7 +30,7 @@ const limitAt = (at: string) => `COALESCE((SELECT CASE WHEN (a."before"->'postin
 
 /** Values that must never be stored in a message: the passwords and keys of this server's environment, 8 characters or more. */
 export function storedSecrets(env: Record<string, string | undefined> = process.env): string[] {
-  const passwords = [env.DATABASE_URL, env.TEST_DATABASE_URL].map((u) => {
+  const passwords = [env.DATABASE_URL, env.DATABASE_OWNER_URL, env.TEST_DATABASE_URL].map((u) => {
     try {
       return u ? decodeURIComponent(new URL(u).password) : undefined;
     } catch {
@@ -1079,6 +1080,35 @@ export const CHECKS: Check[] = [
   },
 ];
 
+const names = (t: string[]) => `ARRAY[${t.map((x) => `'${x}'`).join(", ")}]`;
+
+/**
+ * Checks of the installation rather than of the books: part of db:verify, not of the year-end close (OD-42).
+ * They look at the role that runs them, so db:verify must use the application's DATABASE_URL.
+ */
+export const INSTALLATION_CHECKS: Check[] = [
+  {
+    name: "The application's database role only reads and writes rows, and every database function has a fixed search path",
+    sql: `WITH me AS (SELECT r.rolname, r.rolsuper OR r.rolcreaterole OR r.rolbypassrls OR r.rolreplication AS strong,
+                             EXISTS (SELECT 1 FROM pg_class c WHERE c.relnamespace = 'public'::regnamespace AND pg_has_role(r.oid, c.relowner, 'MEMBER')) AS owner
+                        FROM pg_roles r WHERE r.rolname = current_user),
+               t AS (SELECT c.oid, c.relname::text AS name FROM pg_class c WHERE c.relnamespace = 'public'::regnamespace AND c.relkind IN ('r', 'p'))
+          SELECT 'the role ' || rolname || ' owns the tables or has administrator rights: the application needs its own role (README, "Two database roles")' AS problem FROM me WHERE strong OR owner
+          UNION ALL SELECT 'the role ' || rolname || ' may create temporary tables or schemas: run npm run db:grant' FROM me
+            WHERE NOT (strong OR owner) AND (has_database_privilege(current_database(), 'TEMP') OR has_database_privilege(current_database(), 'CREATE') OR has_schema_privilege('public', 'CREATE'))
+          UNION ALL SELECT 'the role ' || rolname || ' has more rights on ' || t.name || ' than it needs: run npm run db:grant' FROM me, t
+            WHERE NOT (strong OR owner) AND (has_table_privilege(t.oid, 'TRUNCATE') OR has_table_privilege(t.oid, 'TRIGGER') OR has_table_privilege(t.oid, 'REFERENCES')
+               OR (has_table_privilege(t.oid, 'DELETE') AND t.name <> ALL (${names(DELETE_TABLES)}))
+               OR (has_table_privilege(t.oid, 'UPDATE') AND t.name = ANY (${names([...APPEND_ONLY_TABLES, ...READ_ONLY_TABLES])}))
+               OR (has_table_privilege(t.oid, 'INSERT') AND t.name = ANY (${names(READ_ONLY_TABLES)})))
+          UNION ALL SELECT 'the function ' || p.oid::regprocedure || ' has no fixed search path' FROM pg_proc p
+            WHERE p.pronamespace = 'public'::regnamespace AND p.prokind = 'f' AND NOT ('search_path=public, pg_temp' = ANY (COALESCE(p.proconfig, '{}')))
+              AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.classid = 'pg_proc'::regclass AND d.objid = p.oid AND d.deptype = 'e')
+          ORDER BY 1`,
+    describe: (r) => String(r.problem),
+  },
+];
+
 export type CheckResult = { name: string; ok: boolean; problems: string[] };
 
 /** Runs every check in one read-only, consistent snapshot. */
@@ -1088,7 +1118,7 @@ export async function runChecks(connectionString: string): Promise<CheckResult[]
   try {
     await db.query("BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY");
     const results: CheckResult[] = [];
-    for (const c of CHECKS) {
+    for (const c of [...CHECKS, ...INSTALLATION_CHECKS]) {
       const { rows } = await db.query(c.sql);
       const problems = [...rows.map(c.describe), ...(c.also ? await c.also(db) : [])];
       results.push({ name: c.name, ok: problems.length === 0, problems });

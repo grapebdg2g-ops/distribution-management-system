@@ -7,6 +7,7 @@
  */
 import { beforeAll, describe, expect, it } from "vitest";
 import { prisma, withTx, type Tx } from "@/server/db";
+import { ownerDb, ownerTx } from "../owner-db";
 import { decideApproval, requestApproval } from "@/server/modules/approvals/service";
 import { decide } from "@/server/modules/approvals/decide";
 import { createVoucher, getVoucher, postVoucher } from "@/server/modules/accounting/vouchers";
@@ -198,10 +199,10 @@ describe("6–8. a decided request never changes and is never reused", () => {
     await expect(decideApproval(admin.auth, a.id, "REJECTED", "late", meta)).rejects.toThrow(/already approved/);
     const p = await pending();
     for (const id of [a.id, rj.id, c.id, p.id]) {
-      await expect(prisma.$executeRawUnsafe(`DELETE FROM "approval_requests" WHERE "id" = '${id}'`)).rejects.toThrow(/DMS_IMMUTABLE: approval requests cannot be deleted/);
-      await expect(withTx((tx) => tx.approvalRequest.delete({ where: { id } }))).rejects.toThrow(/DMS_IMMUTABLE: approval requests cannot be deleted/);
+      await expect(ownerDb.$executeRawUnsafe(`DELETE FROM "approval_requests" WHERE "id" = '${id}'`)).rejects.toThrow(/DMS_IMMUTABLE: approval requests cannot be deleted/);
+      await expect(ownerTx((tx) => tx.approvalRequest.delete({ where: { id } }))).rejects.toThrow(/DMS_IMMUTABLE: approval requests cannot be deleted/);
     }
-    await expect(prisma.$executeRawUnsafe(`TRUNCATE "approval_requests" CASCADE`)).rejects.toThrow(/DMS_IMMUTABLE/);
+    await expect(ownerDb.$executeRawUnsafe(`TRUNCATE "approval_requests" CASCADE`)).rejects.toThrow(/DMS_IMMUTABLE/);
     expect(await row(a.id)).toMatchObject({ status: "APPROVED", decidedById: checker.user.id, decisionNote: "ok" });
     expect((await row(rj.id)).status).toBe("REJECTED");
   });
@@ -240,9 +241,9 @@ describe("9. audit entries come only from the application", () => {
     const old = await withTx((tx) => tx.auditLog.create({ data: { userId: checker.user.id, action: "EXPORT", entity: "Report", entityId: "backdated", createdAt: new Date("2020-01-01T00:00:00Z") } }));
     expect(old.createdAt.getUTCFullYear()).toBeGreaterThan(2025);
     await expect(withTx((tx) => tx.auditLog.create({ data: { action: " ", entity: "Report" } }))).rejects.toThrow(/needs an action and an entity/);
-    await expect(withTx((tx) => tx.$executeRawUnsafe(`UPDATE "audit_logs" SET "userId" = '${admin.user.id}' WHERE "id" = '${e.id}'`))).rejects.toThrow(/immutable|DMS_IMMUTABLE/i);
-    await expect(withTx((tx) => tx.$executeRawUnsafe(`DELETE FROM "audit_logs" WHERE "id" = '${e.id}'`))).rejects.toThrow(/immutable|DMS_IMMUTABLE/i);
-    await expect(prisma.$executeRawUnsafe(`TRUNCATE "audit_logs"`)).rejects.toThrow(/DMS_IMMUTABLE/);
+    await expect(ownerTx((tx) => tx.$executeRawUnsafe(`UPDATE "audit_logs" SET "userId" = '${admin.user.id}' WHERE "id" = '${e.id}'`))).rejects.toThrow(/immutable|DMS_IMMUTABLE/i);
+    await expect(ownerTx((tx) => tx.$executeRawUnsafe(`DELETE FROM "audit_logs" WHERE "id" = '${e.id}'`))).rejects.toThrow(/immutable|DMS_IMMUTABLE/i);
+    await expect(ownerDb.$executeRawUnsafe(`TRUNCATE "audit_logs"`)).rejects.toThrow(/DMS_IMMUTABLE/);
   });
 });
 

@@ -4,6 +4,7 @@
  */
 import { beforeEach, describe, expect, it } from "vitest";
 import { prisma, withTx } from "@/server/db";
+import { ownerDb, ownerTx } from "../owner-db";
 import { createRep, setRepUser } from "@/server/modules/sr/service";
 import { setCustomerRep } from "@/server/modules/sr/assignments";
 import { createCustomer } from "@/server/modules/customers/service";
@@ -33,7 +34,7 @@ type Who = { user: { id: string }; auth: AuthContext; token: string; csrf: strin
 let keyN = 0;
 const call: typeof rawCall = (route, path, who, o = {}) => rawCall(route, path, who, o.method && o.method !== "GET" ? { idempotencyKey: `c-${Date.now()}-${++keyN}`, ...o } : o);
 const fail = async (p: Promise<unknown>) => { try { await p; } catch (e) { return (e as Error).message; } throw new Error("expected a refusal"); };
-const sqlFail = (sql: string) => fail(withTx((tx) => tx.$executeRawUnsafe(sql)));
+const sqlFail = (sql: string) => fail(ownerTx((tx) => tx.$executeRawUnsafe(sql)));
 
 let admin: AuthContext;
 let cashId: string;
@@ -145,7 +146,7 @@ describe("the base (G1, G2, G3, G9)", () => {
   });
 
   it("G3: each event uses the rate in force on its date; G9: half-up rounding per line, statement = Σ lines", async () => {
-    await prisma.commissionRule.deleteMany({}).catch(() => undefined); // refused by the guard: rules are never deleted
+    await ownerDb.commissionRule.deleteMany({}).catch(() => undefined); // refused by the guard: rules are never deleted
     expect(await prisma.commissionRule.count()).toBe(1);
     const own = await rule({ repId: repA.id, rate: "1.25", effectiveFrom: "2026-10-01", effectiveTo: "2026-10-09" });
     await rule({ repId: repA.id, rate: "3", effectiveFrom: "2026-10-10" });
@@ -397,7 +398,7 @@ describe("G8: allocation date", () => {
     expect(await sqlFail(`INSERT INTO "sales_payment_allocations" ("id","paymentId","saleId","amount","allocatedOn") VALUES ('al1','${c.id}','${s2.id}',1,'2026-10-01')`)).toMatch(/allocation|date/i);
 
     // Simulate a legacy row (before the column existed): its date is the collection's date.
-    await withTx(async (tx) => {
+    await ownerTx(async (tx) => {
       await tx.$executeRawUnsafe(`ALTER TABLE "sales_payment_allocations" DISABLE TRIGGER "sales_payment_allocations_immutable"`);
       await tx.$executeRawUnsafe(`UPDATE "sales_payment_allocations" SET "allocatedOn" = NULL WHERE "paymentId" = '${c.id}' AND "saleId" = '${s1.id}'`);
       await tx.$executeRawUnsafe(`ALTER TABLE "sales_payment_allocations" ENABLE TRIGGER "sales_payment_allocations_immutable"`);
@@ -427,10 +428,10 @@ describe("db:verify (Step 4 checks)", () => {
 
     // Forge a line (amount and statement total moved together) as the table owner would: db:verify names it.
     const line = await prisma.commissionStatementLine.findFirstOrThrow({ where: { statementId: oct.id } });
-    await prisma.$transaction([
-      prisma.$executeRawUnsafe(`ALTER TABLE "commission_statement_lines" DISABLE TRIGGER USER`),
-      prisma.$executeRaw`UPDATE "commission_statement_lines" SET "base" = "base" + 100, "amount" = round(("base" + 100) * "rate" / 100, 2) WHERE "id" = ${line.id}`,
-      prisma.$executeRawUnsafe(`ALTER TABLE "commission_statement_lines" ENABLE TRIGGER USER`),
+    await ownerDb.$transaction([
+      ownerDb.$executeRawUnsafe(`ALTER TABLE "commission_statement_lines" DISABLE TRIGGER USER`),
+      ownerDb.$executeRaw`UPDATE "commission_statement_lines" SET "base" = "base" + 100, "amount" = round(("base" + 100) * "rate" / 100, 2) WHERE "id" = ${line.id}`,
+      ownerDb.$executeRawUnsafe(`ALTER TABLE "commission_statement_lines" ENABLE TRIGGER USER`),
     ]);
     const bad = (await runChecks(process.env.DATABASE_URL!)).filter((r) => !r.ok);
     expect(bad.map((r) => r.name)).toEqual([

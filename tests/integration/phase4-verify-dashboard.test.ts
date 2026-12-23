@@ -6,6 +6,7 @@
  */
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { prisma, withTx } from "@/server/db";
+import { ownerDb } from "../owner-db";
 import { postJournal } from "@/server/posting/journal";
 import { runChecks } from "../../scripts/verify-ledgers";
 import { getDashboard, type DashboardData } from "@/server/modules/dashboard/queries";
@@ -23,7 +24,7 @@ const TODAY = todayISO();
 
 /** Run SQL with the user triggers of the given tables switched off, as a direct database edit would. */
 async function tamper(tables: string[], statements: string[]) {
-  await prisma.$transaction(async (tx) => {
+  await ownerDb.$transaction(async (tx) => {
     for (const t of tables) await tx.$executeRawUnsafe(`ALTER TABLE "${t}" DISABLE TRIGGER USER`);
     for (const s of statements) await tx.$executeRawUnsafe(s);
     for (const t of tables) await tx.$executeRawUnsafe(`ALTER TABLE "${t}" ENABLE TRIGGER USER`);

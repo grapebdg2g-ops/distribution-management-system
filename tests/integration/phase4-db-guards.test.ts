@@ -4,6 +4,7 @@
  */
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { prisma, withTx, type Tx } from "@/server/db";
+import { ownerDb } from "../owner-db";
 import { postJournal, reverseJournal } from "@/server/posting/journal";
 import { toAppError } from "@/server/http/handler";
 import { createRep } from "@/server/modules/sr/service";
@@ -105,7 +106,7 @@ describe("accounting documents: restricted accounts and approvals (D1, D9, D10, 
   it("keeps posted vouchers immutable and undeletable", async () => {
     const v = await withTx((tx) => postVoucher(tx, "PAYMENT", [{ account: { key: "DRAWINGS" }, debit: "5" }, { account: { key: "CASH" }, credit: "5" }]));
     await expect(prisma.voucher.update({ where: { id: v.id }, data: { narration: "changed" } })).rejects.toThrow(/DMS_IMMUTABLE/);
-    await expect(prisma.voucher.delete({ where: { id: v.id } })).rejects.toThrow(/DMS_IMMUTABLE/);
+    await expect(ownerDb.voucher.delete({ where: { id: v.id } })).rejects.toThrow(/DMS_IMMUTABLE/);
     await expect(prisma.voucher.update({ where: { id: v.id }, data: { status: "DRAFT" } })).rejects.toThrow(/DMS_IMMUTABLE/);
   });
 
@@ -130,7 +131,7 @@ describe("Chart of Accounts protection (D3, C5)", () => {
     await prisma.chartOfAccount.update({ where: { id }, data: { name: "Owner Drawings" } });
     await expect(prisma.chartOfAccount.update({ where: { id }, data: { code: "3299" } })).rejects.toThrow(/DMS_ACCOUNT_PROTECTED/);
     await expect(prisma.chartOfAccount.update({ where: { id }, data: { isActive: false } })).rejects.toThrow(/DMS_ACCOUNT_PROTECTED/);
-    await expect(prisma.chartOfAccount.delete({ where: { id } })).rejects.toThrow(/DMS_ACCOUNT_PROTECTED/);
+    await expect(ownerDb.chartOfAccount.delete({ where: { id } })).rejects.toThrow(/DMS_ACCOUNT_PROTECTED/);
   });
 
   it("protects the history of a posted account and deactivates only at zero balance", async () => {
@@ -140,7 +141,7 @@ describe("Chart of Accounts protection (D3, C5)", () => {
     await prisma.chartOfAccount.update({ where: { id: acc.id }, data: { name: "Test Expense P4 renamed" } });
     await expect(prisma.chartOfAccount.update({ where: { id: acc.id }, data: { code: "6992" } })).rejects.toThrow(/DMS_ACCOUNT_PROTECTED/);
     await expect(prisma.chartOfAccount.update({ where: { id: acc.id }, data: { isActive: false } })).rejects.toThrow(/balance is zero/);
-    await expect(prisma.chartOfAccount.delete({ where: { id: acc.id } })).rejects.toThrow(/DMS_ACCOUNT_PROTECTED/);
+    await expect(ownerDb.chartOfAccount.delete({ where: { id: acc.id } })).rejects.toThrow(/DMS_ACCOUNT_PROTECTED/);
     // A parent must be a group of the same type.
     await expect(prisma.chartOfAccount.create({ data: { code: "6993", name: "Bad parent", type: "INCOME", normalBalance: "CREDIT", parentId: group.id } }))
       .rejects.toThrow(/DMS_ACCOUNT_INVALID/);
@@ -159,7 +160,7 @@ describe("roles (D13: custom roles cannot become Admin)", () => {
     await expect(prisma.role.update({ where: { id: custom.id }, data: { isSystem: true } })).rejects.toThrow(/DMS_ROLE_PROTECTED/);
     const admin = await prisma.role.findUniqueOrThrow({ where: { code: "ADMIN" } });
     await expect(prisma.role.update({ where: { id: admin.id }, data: { code: "ADMIN_OLD" } })).rejects.toThrow(/DMS_ROLE_PROTECTED/);
-    await expect(prisma.role.delete({ where: { id: admin.id } })).rejects.toThrow(/DMS_ROLE_PROTECTED/);
+    await expect(ownerDb.role.delete({ where: { id: admin.id } })).rejects.toThrow(/DMS_ROLE_PROTECTED/);
   });
 });
 
@@ -245,6 +246,6 @@ describe("period lock, unlock and close (D2, D13, M2, M3)", () => {
     await prisma.financialYear.update({ where: { id: past.id }, data: { isClosed: true, closedAt: new Date(), closedById: adminB, closeApprovalId: a.id } });
     await expect(prisma.financialYear.update({ where: { id: past.id }, data: { isClosed: false } })).rejects.toThrow(/DMS_FY_CLOSED_FINAL/);
     await expect(prisma.financialYear.update({ where: { id: past.id }, data: { lockedThrough: new Date("2026-01-01T00:00:00Z") } })).rejects.toThrow(/DMS_FY_CLOSED_FINAL/);
-    await expect(prisma.financialYear.delete({ where: { id: past.id } })).rejects.toThrow(/DMS_FY_PROTECTED/);
+    await expect(ownerDb.financialYear.delete({ where: { id: past.id } })).rejects.toThrow(/DMS_FY_PROTECTED/);
   });
 });

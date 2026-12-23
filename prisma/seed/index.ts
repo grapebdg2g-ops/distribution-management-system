@@ -1,9 +1,9 @@
-import "dotenv/config";
 import { PrismaPg } from "@prisma/adapter-pg";
 import { PrismaClient } from "../../src/generated/prisma/client";
 import { LEGACY_OMIT } from "../../src/lib/legacy-omit";
 import { runSeed } from "./run";
 import { registerWriteKey } from "./write-key";
+import { ownerUrl } from "../../scripts/owner-env.mjs";
 
 function dmyToISO(dmy: string) {
   const m = /^(\d{2})-(\d{2})-(\d{4})$/.exec(dmy.trim());
@@ -12,7 +12,7 @@ function dmyToISO(dmy: string) {
 }
 
 async function main() {
-  const url = process.env.DATABASE_URL;
+  const url = ownerUrl();
   if (!url) throw new Error("DATABASE_URL is not set");
   const password = process.env.SEED_ADMIN_PASSWORD;
   if (!password) throw new Error("SEED_ADMIN_PASSWORD is not set");

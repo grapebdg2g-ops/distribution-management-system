@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { prisma } from "@/server/db";
+import { ownerDb } from "../owner-db";
 import { createCustomer, customerOptions, dueList, removeSpecialPrice, setCustomerStatus, setSpecialPrice, updateCustomer, listSpecialPrices } from "@/server/modules/customers/service";
 import { createRep, updateRep, assertRepUsable, repOptions } from "@/server/modules/sr/service";
 import { PATCH as customerPatch, DELETE as customerDelete } from "@/app/api/v1/customers/[id]/route";
@@ -99,7 +100,7 @@ describe("Walk-in Customer (decision Q6)", () => {
     await expect(prisma.customer.update({ where: { id: w.id }, data: { creditLimit: "100" } })).rejects.toThrow(/cust_walkin_cash_only/);
     await expect(prisma.customer.update({ where: { id: w.id }, data: { status: "INACTIVE" } })).rejects.toThrow(/cust_walkin_cash_only/);
     await expect(prisma.customer.update({ where: { id: w.id }, data: { isWalkIn: false } })).rejects.toThrow(/DMS_WALKIN/);
-    await expect(prisma.customer.delete({ where: { id: w.id } })).rejects.toThrow(/DMS_WALKIN/);
+    await expect(ownerDb.customer.delete({ where: { id: w.id } })).rejects.toThrow(/DMS_WALKIN/);
     const other = await createCustomer(admin, base, meta);
     await expect(prisma.customer.update({ where: { id: other.id }, data: { isWalkIn: true } })).rejects.toThrow(/DMS_WALKIN/);
   });

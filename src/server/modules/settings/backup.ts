@@ -49,7 +49,7 @@ export async function createBackup(actor: AuthContext, meta: { ip?: string | nul
   const file = path.join(/*turbopackIgnore: true*/ backupDir(), name);
   await new Promise<void>((resolve, reject) => {
     // Never wait for a password prompt or forever on a table lock: fail with a clear message instead.
-    const p = spawn("pg_dump", ["--format=custom", "--no-owner", "--no-password", `--lock-wait-timeout=${LOCK_WAIT_MS}`, "--file", file], {
+    const p = spawn("pg_dump", ["--format=custom", "--no-owner", "--no-privileges", "--no-password", `--lock-wait-timeout=${LOCK_WAIT_MS}`, "--file", file], {
       env: pgEnv(), stdio: ["ignore", "ignore", "pipe"],
     });
     let err = "";

@@ -7,6 +7,7 @@
 import { existsSync } from "node:fs";
 import { beforeAll, describe, expect, it } from "vitest";
 import { prisma, withTx } from "@/server/db";
+import { ownerDb, ownerTx } from "../owner-db";
 import { createStructure, structureEmployees } from "@/server/modules/salary/structures";
 import { editLine, generateSheet, getSheet, recalculateSheet, submitSheet } from "@/server/modules/salary/sheets";
 import { reverseSheet } from "@/server/modules/salary/reversals";
@@ -124,7 +125,7 @@ describe("structures (S4, Q2) through the service and the API", () => {
   });
 
   it("Q2: an inactive employee without an exit date gets no structure until the exit date is entered", async () => {
-    const id = await withTx(async (tx) => {
+    const id = await ownerTx(async (tx) => {
       await tx.$executeRawUnsafe(`ALTER TABLE "employees" DISABLE TRIGGER "employees_guard"`);
       const e = await tx.employee.create({ data: { code: "S6C-Q2", name: "Test Employee Q2", joinDate: d("2025-01-01"), status: "INACTIVE" }, select: { id: true } });
       await tx.$executeRawUnsafe(`ALTER TABLE "employees" ENABLE TRIGGER "employees_guard"`);
@@ -635,7 +636,7 @@ describe("period lock, closed year and db:verify", () => {
   it("db:verify's merged sheet-reversal check reports OD-1 (a) and (b) written past the triggers", async () => {
     const CHECK = "Salary sheet reversals: mirror journal, sheet reversed, never after a payment; above the limit approved by a second person; direct ones not by the sheet's approver; never reversed or approved by a user on the sheet (OD-1)";
     const report = async () => (await runChecks(url)).find((r) => r.name === CHECK)!;
-    const tamper = (table: string, sql: string) => prisma.$transaction(async (tx) => {
+    const tamper = (table: string, sql: string) => ownerDb.$transaction(async (tx) => {
       await tx.$executeRawUnsafe(`ALTER TABLE "${table}" DISABLE TRIGGER USER`);
       await tx.$executeRawUnsafe(sql);
       await tx.$executeRawUnsafe(`ALTER TABLE "${table}" ENABLE TRIGGER USER`);
@@ -645,7 +646,7 @@ describe("period lock, closed year and db:verify", () => {
     const direct = await prisma.salarySheetReversal.findFirstOrThrow({ where: { approvalId: null } });
     // Step 10c: a reversal document is never changed or deleted.
     for (const sql of [`DELETE FROM "salary_sheet_reversals"`, `UPDATE "salary_sheet_reversals" SET "reason" = 'changed'`, `UPDATE "salary_sheet_reversals" SET "date" = "date" + 1`]) {
-      await expect(prisma.$executeRawUnsafe(`${sql} WHERE "id" = '${direct.id}'`), sql).rejects.toThrow(/DMS_IMMUTABLE/);
+      await expect(ownerDb.$executeRawUnsafe(`${sql} WHERE "id" = '${direct.id}'`), sql).rejects.toThrow(/DMS_IMMUTABLE/);
     }
     await tamper("salary_sheet_reversals", `UPDATE "salary_sheet_reversals" SET "createdById" = '${adminC.user.id}' WHERE "id" = '${direct.id}'`);
     try {

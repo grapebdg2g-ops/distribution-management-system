@@ -2,7 +2,9 @@ import { execSync } from "node:child_process";
 import { config } from "dotenv";
 import pg from "pg";
 import { registerWriteKey } from "../prisma/seed/write-key";
+import { grantAppRole } from "../prisma/seed/app-role";
 import { testWriteKey } from "./test-write-key";
+import { appUrl } from "./app-url";
 
 /** Recreate the test database schema from migrations once per test run. */
 export default async function setup() {
@@ -15,12 +17,13 @@ export default async function setup() {
   await client.connect();
   await client.query("DROP SCHEMA IF EXISTS public CASCADE; CREATE SCHEMA public;");
   await client.end();
-  execSync("npx prisma migrate deploy", { env: { ...process.env, DATABASE_URL: url }, stdio: "pipe" });
+  execSync("npx prisma migrate deploy", { env: { ...process.env, DATABASE_URL: url, DATABASE_OWNER_URL: url }, stdio: "pipe" });
   // The application's write key (migration 20261219001100): approval and audit writes need it.
   const db = new pg.Client({ connectionString: url });
   await db.connect();
   try {
     await registerWriteKey(async (sql) => (await db.query(sql)).rows, testWriteKey(), undefined);
+    await grantAppRole(async (sql) => (await db.query(sql)).rows, decodeURIComponent(new URL(appUrl(url)).username));
   } finally {
     await db.end();
   }

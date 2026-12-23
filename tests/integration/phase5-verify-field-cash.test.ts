@@ -5,6 +5,7 @@
  */
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { prisma, withTx } from "@/server/db";
+import { ownerDb } from "../owner-db";
 import { createRep } from "@/server/modules/sr/service";
 import { setCustomerRep } from "@/server/modules/sr/assignments";
 import { createCustomer, updateCustomer } from "@/server/modules/customers/service";
@@ -42,7 +43,7 @@ const no: Record<string, string> = {};
 let undo: string[] = [];
 /** Runs `sql` with the user triggers of `table` off; `back` restores the row after the test. */
 async function damage(table: string, sql: string, back: string) {
-  const run = (q: string) => prisma.$transaction(async (tx) => {
+  const run = (q: string) => ownerDb.$transaction(async (tx) => {
     await tx.$executeRawUnsafe(`ALTER TABLE "${table}" DISABLE TRIGGER USER`);
     await tx.$executeRawUnsafe(q);
     await tx.$executeRawUnsafe(`ALTER TABLE "${table}" ENABLE TRIGGER USER`);
@@ -58,7 +59,7 @@ const problems = async (name: string) => {
 afterEach(async () => {
   for (const u of undo.reverse()) {
     const [table, back] = u.split("\n");
-    await prisma.$transaction(async (tx) => {
+    await ownerDb.$transaction(async (tx) => {
       await tx.$executeRawUnsafe(`ALTER TABLE "${table}" DISABLE TRIGGER USER`);
       await tx.$executeRawUnsafe(back);
       await tx.$executeRawUnsafe(`ALTER TABLE "${table}" ENABLE TRIGGER USER`);
@@ -236,18 +237,18 @@ describe("db:verify on field cash and assignments", () => {
   });
 
   it("V8: a guard switched off", async () => {
-    await prisma.$executeRawUnsafe(`ALTER TABLE "field_collections" DISABLE TRIGGER "field_collections_guard"`);
+    await ownerDb.$executeRawUnsafe(`ALTER TABLE "field_collections" DISABLE TRIGGER "field_collections_guard"`);
     const p = await problems(V.guard);
-    await prisma.$executeRawUnsafe(`ALTER TABLE "field_collections" ENABLE TRIGGER "field_collections_guard"`);
+    await ownerDb.$executeRawUnsafe(`ALTER TABLE "field_collections" ENABLE TRIGGER "field_collections_guard"`);
     expect(p).toBe("trigger field_collections_guard on field_collections is missing or disabled");
   });
 
   it.each(["field_collections", "sr_deposits", "sr_write_offs", "commission_offsets", "sr_adjustment_reversals", "customer_rep_assignments"])(
     "OD-35: TRUNCATE %s is refused, and V8 notices when that protection is off", async (table) => {
-      await expect(prisma.$executeRawUnsafe(`TRUNCATE "${table}" CASCADE`)).rejects.toThrow(new RegExp(`DMS_IMMUTABLE: ${table} cannot be truncated`));
-      await prisma.$executeRawUnsafe(`ALTER TABLE "${table}" DISABLE TRIGGER "dms_no_truncate"`);
+      await expect(ownerDb.$executeRawUnsafe(`TRUNCATE "${table}" CASCADE`)).rejects.toThrow(new RegExp(`DMS_IMMUTABLE: ${table} cannot be truncated`));
+      await ownerDb.$executeRawUnsafe(`ALTER TABLE "${table}" DISABLE TRIGGER "dms_no_truncate"`);
       const p = await problems(V.guard);
-      await prisma.$executeRawUnsafe(`ALTER TABLE "${table}" ENABLE TRIGGER "dms_no_truncate"`);
+      await ownerDb.$executeRawUnsafe(`ALTER TABLE "${table}" ENABLE TRIGGER "dms_no_truncate"`);
       expect(p).toBe(`trigger dms_no_truncate on ${table} is missing or disabled`);
     },
   );
@@ -279,14 +280,14 @@ describe("parameter-logging warning (P5-Q20)", () => {
 describe("timestamps are stored in UTC whatever the server's time zone", () => {
   it("a database set to Asia/Dhaka still stamps UTC through the application", async () => {
     const [{ db }] = await prisma.$queryRaw<{ db: string }[]>`SELECT current_database() AS db`;
-    await prisma.$executeRawUnsafe(`ALTER DATABASE "${db}" SET timezone = 'Asia/Dhaka'`);
+    await ownerDb.$executeRawUnsafe(`ALTER DATABASE "${db}" SET timezone = 'Asia/Dhaka'`);
     try {
       await prisma.$disconnect(); // new connections take the database's setting
       const [r] = await prisma.$queryRaw<{ tz: string; at: Date }[]>`SELECT current_setting('TimeZone') AS tz, clock_timestamp()::timestamp AS at`;
       expect(r.tz).toBe("UTC");
       expect(Math.abs(r.at.getTime() - Date.now())).toBeLessThan(60_000);
     } finally {
-      await prisma.$executeRawUnsafe(`ALTER DATABASE "${db}" RESET timezone`);
+      await ownerDb.$executeRawUnsafe(`ALTER DATABASE "${db}" RESET timezone`);
       await prisma.$disconnect();
     }
   });

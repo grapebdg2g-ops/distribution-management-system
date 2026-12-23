@@ -5,7 +5,8 @@
  * permissions and self-service scoping, CSV export with audit, and the database guards.
  */
 import { beforeEach, describe, expect, it } from "vitest";
-import { prisma, withTx } from "@/server/db";
+import { prisma } from "@/server/db";
+import { ownerDb, ownerTx } from "../owner-db";
 import { createRep, setRepUser, updateRep } from "@/server/modules/sr/service";
 import { setCustomerRep } from "@/server/modules/sr/assignments";
 import { createCustomer } from "@/server/modules/customers/service";
@@ -31,7 +32,7 @@ type Who = { user: { id: string }; auth: AuthContext; token: string; csrf: strin
 let keyN = 0;
 const call: typeof rawCall = (route, path, who, o = {}) => rawCall(route, path, who, o.method && o.method !== "GET" ? { idempotencyKey: `t-${Date.now()}-${++keyN}`, ...o } : o);
 const fail = async (p: Promise<unknown>) => { try { await p; } catch (e) { return (e as Error).message; } throw new Error("expected a refusal"); };
-const sqlFail = (sql: string) => fail(withTx((tx) => tx.$executeRawUnsafe(sql)));
+const sqlFail = (sql: string) => fail(ownerTx((tx) => tx.$executeRawUnsafe(sql)));
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 let admin: AuthContext;
@@ -430,14 +431,14 @@ describe("db:verify (36 → 38)", () => {
     const url = process.env.DATABASE_URL!;
     const ok = await runChecks(url);
     expect(ok.filter((r) => !r.ok)).toEqual([]);
-    expect(ok.length).toBe(58); // + 9 Phase 5 Step 6 staff / salary checks + 2 Phase 5 Step 7 messaging checks + 8 Phase 5 Step 9 field-cash, assignment and opt-out checks + 1 Step 10a commission payment reversal check
-    await prisma.$executeRawUnsafe(`ALTER TABLE "sales_targets" DISABLE TRIGGER "sales_targets_guard"`);
+    expect(ok.length).toBe(59); // + 9 Phase 5 Step 6 staff / salary checks + 2 Phase 5 Step 7 messaging checks + 8 Phase 5 Step 9 field-cash, assignment and opt-out checks + 1 Step 10a commission payment reversal check + 1 Phase 6 database role check
+    await ownerDb.$executeRawUnsafe(`ALTER TABLE "sales_targets" DISABLE TRIGGER "sales_targets_guard"`);
     try {
       const failed = (await runChecks(url)).filter((r) => !r.ok);
       expect(failed.map((r) => r.name)).toEqual(["Targets are protected by the database: freeze, no delete or truncate, month and amount checks are in place"]);
       expect(failed[0].problems).toEqual(["trigger sales_targets_guard is missing or disabled on sales_targets"]);
     } finally {
-      await prisma.$executeRawUnsafe(`ALTER TABLE "sales_targets" ENABLE TRIGGER "sales_targets_guard"`);
+      await ownerDb.$executeRawUnsafe(`ALTER TABLE "sales_targets" ENABLE TRIGGER "sales_targets_guard"`);
     }
   });
 });

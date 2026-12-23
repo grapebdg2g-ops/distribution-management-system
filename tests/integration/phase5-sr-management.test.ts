@@ -5,6 +5,7 @@
  */
 import { beforeEach, describe, expect, it } from "vitest";
 import { prisma, withTx } from "@/server/db";
+import { ownerDb } from "../owner-db";
 import { createArea, setAreaStatus, updateArea } from "@/server/modules/sr/areas";
 import { createRep, setRepUser, updateRep } from "@/server/modules/sr/service";
 import { activeRepId, assignmentHistory, setCustomerRep } from "@/server/modules/sr/assignments";
@@ -77,7 +78,7 @@ describe("areas (P5-Q3, B1)", () => {
     // The database keeps the same rules on direct SQL.
     await expect(prisma.$executeRaw`INSERT INTO "areas" ("id","name","nameKey","updatedAt") VALUES ('x1','Dhaka north','dhaka north',now())`).rejects.toThrow();
     await expect(prisma.$executeRaw`INSERT INTO "areas" ("id","name","nameKey","updatedAt") VALUES ('x2','Khulna','KHULNA',now())`).rejects.toThrow(/areas_name_key_normalised/);
-    await expect(prisma.$executeRaw`DELETE FROM "areas" WHERE "id" = ${a.id}`).rejects.toThrow(/never deleted/);
+    await expect(ownerDb.$executeRaw`DELETE FROM "areas" WHERE "id" = ${a.id}`).rejects.toThrow(/never deleted/);
     await setAreaStatus(admin, a.id, "INACTIVE", meta);
     expect((await prisma.area.findUniqueOrThrow({ where: { id: a.id } })).status).toBe("INACTIVE");
   });
@@ -119,7 +120,7 @@ describe("rep hierarchy and deactivation (P5-Q2, M1)", () => {
     await expect(prisma.salesRepresentative.update({ where: { id: d2.id }, data: { supervisorId: dsr.id } })).rejects.toThrow(/must be an active SR/);
     await expect(prisma.salesRepresentative.update({ where: { id: d2.id }, data: { supervisorId: d2.id } })).rejects.toThrow(/must be an active SR/);
     await expect(prisma.salesRepresentative.update({ where: { id: sr.id }, data: { type: "DSR" } })).rejects.toThrow(/cannot become a DSR/);
-    await expect(prisma.$executeRaw`DELETE FROM "sales_representatives" WHERE "id" = ${d2.id}`).rejects.toThrow(/never deleted/);
+    await expect(ownerDb.$executeRaw`DELETE FROM "sales_representatives" WHERE "id" = ${d2.id}`).rejects.toThrow(/never deleted/);
   });
 
   it("deactivation is refused with assigned customers, active DSRs or an SR Receivable balance", async () => {
@@ -169,7 +170,7 @@ describe("customer assignment (P5-Q4, B5)", () => {
     await expect(prisma.customerRepAssignment.create({ data: { customerId: c.id, repId: b.id, startedById: admin.user.id, startReason: "second" } })).rejects.toThrow();
     await expect(prisma.customerRepAssignment.update({ where: { id: row.id }, data: { repId: b.id } })).rejects.toThrow(/only the end/);
     await expect(prisma.customerRepAssignment.update({ where: { id: row.id }, data: { endedAt: new Date(), endedById: admin.user.id } })).rejects.toThrow(/cra_reasons/);
-    await expect(prisma.$executeRaw`DELETE FROM "customer_rep_assignments" WHERE "id" = ${row.id}`).rejects.toThrow(/never deleted/);
+    await expect(ownerDb.$executeRaw`DELETE FROM "customer_rep_assignments" WHERE "id" = ${row.id}`).rejects.toThrow(/never deleted/);
     const walkIn = await prisma.customer.findFirstOrThrow({ where: { isWalkIn: true } });
     await expect(prisma.customerRepAssignment.create({ data: { customerId: walkIn.id, repId: b.id, startedById: admin.user.id, startReason: "x" } })).rejects.toThrow(/Walk-in/);
     await setCustomerRep(admin, c.id, { repId: b.id, reason: "change" }, meta);
