@@ -88,14 +88,21 @@ describe("posting engine — journals", () => {
   });
 
   it("reverses an entry with equal & opposite lines and never deletes it", async () => {
-    const e = await withTx((tx) =>
-      postJournal(tx, {
+    const cash = await prisma.moneyAccount.findFirstOrThrow({ where: { coa: { systemKey: "CASH" } } });
+    const e = await withTx(async (tx) => {
+      const je = await postJournal(tx, {
         date: "2026-12-05", source: "SUPPLIER_PAYMENT", sourceId: "sp-1", narration: "Paid supplier", userId,
         lines: [{ account: { key: "AP" }, debit: "3000", supplierId }, { account: { key: "CASH" }, credit: "3000" }],
-      }),
-    );
+      });
+      await tx.purchasePayment.create({ data: { id: "sp-1", paymentNo: "SP-T-1", supplierId, moneyAccountId: cash.id, date: new Date("2026-12-05T00:00:00Z"), amount: "3000", journalEntryId: je.id, createdById: userId } });
+      return je;
+    });
     expect((await supplierBalance(prisma, supplierId)).toFixed(2)).toBe("5000.00");
-    const r = await withTx((tx) => reverseJournal(tx, e.id, { date: "2026-12-06", reason: "Cheque bounced", userId }));
+    const r = await withTx(async (tx) => {
+      const rev = await reverseJournal(tx, e.id, { date: "2026-12-06", reason: "Cheque bounced", userId });
+      await tx.purchasePayment.update({ where: { id: "sp-1" }, data: { status: "REVERSED" } }); // together with its document (Phase 6 Step 2)
+      return rev;
+    });
     expect(r.reversalOfId).toBe(e.id);
     expect((await prisma.journalEntry.findUniqueOrThrow({ where: { id: e.id } })).status).toBe("REVERSED");
     expect((await supplierBalance(prisma, supplierId)).toFixed(2)).toBe("8000.00");

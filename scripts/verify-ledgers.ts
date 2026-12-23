@@ -1078,6 +1078,18 @@ export const CHECKS: Check[] = [
            WHERE NOT EXISTS (SELECT 1 FROM pg_index i WHERE i.indexrelid = to_regclass('"customer_rep_assignments_one_active"') AND i.indisunique)`,
     describe: (r) => `${r.problem} is missing or disabled`,
   },
+  {
+    // Phase 6 Step 2 (OD-43): the same rule as the database's own checks at COMMIT (migration 20261224000000).
+    name: "Every reversal of a Phase 2 – 4 entry belongs to its reversed document, and nothing is reversed without its entry; guards in place",
+    sql: `WITH need(tbl, name) AS (VALUES
+              ('journal_entries', 'jes_reversal_linked'), ('journal_entries', 'jes_reversed_has_reversal'), ('purchases', 'purchases_reversed_entry'),
+              ('purchase_payments', 'purchase_payments_reversed_entry'), ('sales', 'sales_reversed_entry'), ('sales_payments', 'sales_payments_reversed_entry'))
+          SELECT problem FROM dms_unlinked_reversals()
+          UNION ALL
+          SELECT 'trigger ' || n.name || ' on ' || n.tbl || ' is missing or disabled' FROM need n
+           WHERE NOT EXISTS (SELECT 1 FROM pg_trigger g WHERE g.tgrelid = to_regclass('"' || n.tbl || '"') AND g.tgname = n.name AND g.tgenabled <> 'D')`,
+    describe: (r) => String(r.problem),
+  },
 ];
 
 const names = (t: string[]) => `ARRAY[${t.map((x) => `'${x}'`).join(", ")}]`;

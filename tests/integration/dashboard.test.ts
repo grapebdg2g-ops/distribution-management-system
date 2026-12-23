@@ -1,6 +1,8 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import { prisma, withTx } from "@/server/db";
-import { postJournal, reverseJournal } from "@/server/posting/journal";
+import { postJournal } from "@/server/posting/journal";
+import { recordExpenseIncome } from "@/server/modules/accounting/expenses";
+import { reverseDocument } from "@/server/modules/accounting/reversals";
 import { getDashboard, type DashboardData } from "@/server/modules/dashboard/queries";
 import { createCustomer } from "@/server/modules/customers/service";
 import { createSale, postSale } from "@/server/modules/sales/service";
@@ -81,8 +83,9 @@ describe("dashboard with posted records", () => {
       await postJournal(tx, { date: TODAY, source: "VOUCHER", sourceId: "CV-1", narration: "Bank deposit", userId, lines: [{ account: { id: bankCoa.id }, debit: "4000" }, { account: { key: "CASH" }, credit: "4000" }] });
     });
     // A receipt that was reversed (excluded from today's received/paid; balances net to zero)
-    const wrong = await withTx((tx) => postJournal(tx, { date: TODAY, source: "INCOME", sourceId: "INC-1", narration: "Wrong", userId, lines: [{ account: { key: "CASH" }, debit: "999" }, { account: { key: "OTHER_INCOME" }, credit: "999" }] }));
-    await withTx((tx) => reverseJournal(tx, wrong.id, { date: TODAY, reason: "Entered twice", userId }));
+    const income = await prisma.incomeCategory.findFirstOrThrow({ where: { isActive: true } });
+    const wrong = await recordExpenseIncome(admin, "INCOME", { date: TODAY, categoryId: income.id, moneyAccountId: cash.id, amount: "999" }, meta);
+    await reverseDocument(admin, "Income", wrong.id, { reason: "Entered twice" }, meta);
   });
 
   it("computes profile counts", async () => {

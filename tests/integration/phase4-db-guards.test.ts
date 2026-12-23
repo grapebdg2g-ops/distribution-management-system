@@ -119,8 +119,11 @@ describe("accounting documents: restricted accounts and approvals (D1, D9, D10, 
     await expect(withTx((tx) => reverseJournal(tx, v.journalEntryId!, { date: "2026-12-15", reason: "mistake", userId: adminA })))
       .rejects.toThrow(/DMS_APPROVAL_REQUIRED/);
     const a = await approval("REVERSAL", "Voucher", v.id, adminA, accountant);
-    const rev = await withTx((tx) => reverseJournal(tx, v.journalEntryId!, { date: "2026-12-15", reason: "mistake", userId: adminA, approvalRequestId: a.id }));
-    const done = await prisma.voucher.update({ where: { id: v.id }, data: { status: "REVERSED", reversalEntryId: rev.id, reversedAt: new Date(), reversedById: adminA, reversalReason: "mistake", reversalApprovalId: a.id } });
+    // The entry and its voucher are reversed together (Phase 6 Step 2).
+    const done = await withTx(async (tx) => {
+      const rev = await reverseJournal(tx, v.journalEntryId!, { date: "2026-12-15", reason: "mistake", userId: adminA, approvalRequestId: a.id });
+      return tx.voucher.update({ where: { id: v.id }, data: { status: "REVERSED", reversalEntryId: rev.id, reversedAt: new Date(), reversedById: adminA, reversalReason: "mistake", reversalApprovalId: a.id } });
+    });
     expect(done.status).toBe("REVERSED");
   });
 });
