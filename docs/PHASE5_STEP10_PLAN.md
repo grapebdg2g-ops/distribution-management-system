@@ -1,6 +1,6 @@
 # Phase 5 Step 10 — Final verification (all modules): plan
 
-> **Status:** PLAN, 22-12-2026. **OD-36 (a) and OD-37 (a) accepted the same day ("Accept OD, design 10a").** 10a approved 22-12-2026 ("Approve 10a, start 10b"; docs/PHASE5_STEP10A_PLAN.md). 10b approved 22-12-2026 ("Approve 10b, start 10c"; §10). **10c approved 23-12-2026 with OD-40 (a) ("Approve 10c, fix OD-40"; §11). OD-40 done, awaiting review (§11.3).**
+> **Status:** PLAN, 22-12-2026. **OD-36 (a) and OD-37 (a) accepted the same day ("Accept OD, design 10a").** 10a approved 22-12-2026 ("Approve 10a, start 10b"; docs/PHASE5_STEP10A_PLAN.md). 10b approved 22-12-2026 ("Approve 10b, start 10c"; §10). **10c approved 23-12-2026 with OD-40 (a) ("Approve 10c, fix OD-40"; §11). OD-40 approved the same day ("Approve, mark PR ready"; §11.3).** Step 10 is complete.
 >
 > **Parent plan:** `docs/PHASE5_PLAN.md` §9 (security), §11 (tests, upgrade), §12 (upgrade steps), §13 (docs), §15 row 10. Tags: **[P5-Q·]** = owner approved; **[RECOMMENDED]** = a technical way of carrying out an approved item; **[OWNER DECISION OD-·]** = §7.
 
