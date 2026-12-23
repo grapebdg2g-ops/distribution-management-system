@@ -1,6 +1,6 @@
 # Going live: plan
 
-> **Status:** PLAN, 23-12-2026, written at the owner's request ("Key বাইরে, plan লিখুন"). **Nothing is installed.** Work on the server starts only after the owner approves this plan.
+> **Status:** plan **approved** 23-12-2026, OD-51 – OD-54 accepted as recommended ("Accept OD, approve plan"). **Nothing is installed.** Stage 0 can begin; it waits for N1 – N6 (§2). Real work with the system starts only with the owner's written "go" (stage 8).
 
 How each thing is done stands in docs/DEPLOYMENT.md (called "Guide" here). This plan says what is decided, who does what, in which order, and when to stop.
 
@@ -30,6 +30,8 @@ How each thing is done stands in docs/DEPLOYMENT.md (called "Guide" here). This 
 **Never send a password, a key or the `.env` file in a chat, an e-mail or to GitHub.**
 
 ## 3. Owner decisions
+
+**All accepted as recommended, option (a), on 23-12-2026.**
 
 | # | Question | Options | Recommendation |
 |---|---|---|---|

@@ -3,7 +3,7 @@
 Project: Distribution Management System (wholesale + retail, Bangladesh, BDT)
 
 ## Current status
-**Stage:** Phase 4 (Accounting) **completed and merged into `main`** (merge commit `712fded`, 17-12-2026; both CI jobs passed). **Phase 5 (Business operations) completed and merged into `main`** (merge commit `fad05b8`, 23-12-2026; both CI jobs passed); plan: docs/PHASE5_PLAN.md. **Phase 6 (hardening, attachments, going live) completed and merged into `main`** (merge commit `8f6b098`, 23-12-2026; both CI jobs passed): Steps 1 (database roles) and 2 (linked reversals) approved; Step 2a (mirror rule) approved; Step 3 (browser protection) approved; Step 4 (attachments and their backup) approved; Step 5 (performance) approved; Step 6 (backup, restore drill, deployment guide) approved; Step 7 (upgrade test, regression, security scan) approved; docs/PHASE6_PLAN.md. **Going live: plan written, awaiting the owner's approval (docs/PRODUCTION_PLAN.md).** Nothing is deployed to production.
+**Stage:** Phase 4 (Accounting) **completed and merged into `main`** (merge commit `712fded`, 17-12-2026; both CI jobs passed). **Phase 5 (Business operations) completed and merged into `main`** (merge commit `fad05b8`, 23-12-2026; both CI jobs passed); plan: docs/PHASE5_PLAN.md. **Phase 6 (hardening, attachments, going live) completed and merged into `main`** (merge commit `8f6b098`, 23-12-2026; both CI jobs passed): Steps 1 (database roles) and 2 (linked reversals) approved; Step 2a (mirror rule) approved; Step 3 (browser protection) approved; Step 4 (attachments and their backup) approved; Step 5 (performance) approved; Step 6 (backup, restore drill, deployment guide) approved; Step 7 (upgrade test, regression, security scan) approved; docs/PHASE6_PLAN.md. **Going live: plan approved 23-12-2026; stage 0 waits for the owner's details (docs/PRODUCTION_PLAN.md).** Nothing is deployed to production.
 
 ## Phases
 | Phase | Scope | Status |
@@ -729,6 +729,7 @@ Release checklist item (any future deployment): confirm Steps 6e and 6f are comp
 | 23-12-2026 | Owner approved Phase 6 Step 7 and marking PR #5 ready for review ("Approve, mark PR ready"). Merge and production deployment are not authorized |
 | 23-12-2026 | Owner approved the merge of PR #5 ("Merge PR 5"): `8f6b098` on `main` |
 | 23-12-2026 | Owner chose Ubuntu 24.04 and Google Drive for the backup copies; the secret backup key stays away from the server ("Key বাইরে, plan লিখুন"). docs/PRODUCTION_PLAN.md written with OD-51 – OD-54; no server touched, no code changed |
+| 23-12-2026 | Owner accepted OD-51 – OD-54 as recommended and approved the plan ("Accept OD, approve plan"). The start of real work needs the owner's written "go" |
 
 ## Known environment notes
 - `prisma migrate dev` names a new migration from the clock. Until 18-12-2026 that sorts before the existing Phase 2 migrations; rename the folder as the *Migration naming rule* says (CI refuses it otherwise).
