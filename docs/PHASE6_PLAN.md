@@ -1,0 +1,180 @@
+# Phase 6 — Hardening, attachments and going live: plan
+
+> **Status:** PLAN, 23-12-2026, written at the owner's request ("Plan Phase 6"). **Nothing is built.** Decisions OD-41 – OD-49 (§10) wait for the owner. Branch `phase-6` from `main` @ `fad05b8`.
+>
+> Tags: **[RECOMMENDED]** = a technical way of carrying out an approved item; **[OD-·]** = needs the owner's decision.
+
+---
+
+## 1. Scope
+
+| # | Item | Where it was put into Phase 6 |
+|---|---|---|
+| H1 | Separate database roles | Phase 4 final review; docs/PHASE5_PLAN.md §9.2 |
+| H2 | No unlinked reversal of Phase 2 – 4 entries | docs/PHASE5_PLAN.md §9.2, §18.3 point 5 |
+| H3 | Content-Security-Policy and HSTS | Phase 1; docs/PHASE4_PLAN.md §16 |
+| H4 | Attachments and their backup | P5-Q12 |
+| H5 | Performance | docs/PHASE1_PLAN.md §2, D14 |
+| H6 | Off-site backup, restore drill, deployment guide | docs/PHASE1_PLAN.md §2 |
+
+**Not in Phase 6:** the production deployment itself (separate approval); a real SMS provider (SMS stays log-only); new accounting rules; changes to the credit limit; NID; VAT return reports; several warehouses or currencies; bank reconciliation; sign-in with a second factor.
+
+**Standing rules stay:** forward-only migrations; no existing migration edited; posted documents corrected only by reversal; no test skipped or weakened; no secrets in the public repository; `dms_dev` untouched; owner's review after every step.
+
+---
+
+## 2. State today
+
+Checked on 23-12-2026 on throw-away copies of the E2E database, deleted afterwards.
+
+| Checked | Result |
+|---|---|
+| `main` @ `fad05b8` | 43 migrations; vitest 901, E2E 92, scale 53, `db:verify` 58; CI green |
+| Role that only reads and writes rows | Cannot switch off a trigger, replace a function, truncate, drop or create a table. `db:verify` and `pg_dump` work with it |
+| **Found: roles alone are not enough** | Such a role may still create *temporary* tables, and PostgreSQL looks there first. With the write key and a temporary `salary_sheets`, the guard of OD-40 was fooled. All 126 database functions run without a fixed search path. See §3 |
+| Unlinked reversal by plain SQL | **Accepted** for a customer collection, supplier payment, voucher and opening balance; the original could then be marked reversed. **Refused** for sale, purchase, both returns and stock adjustment (stock guard), commission statement and SR/DSR deposit. Not settled: income (refused, but by the approval rule for that entry), expense (no example in the data) |
+| Backup | Database only. Uploaded files (today the company logo) are **not** in it |
+| Content-Security-Policy | One page is built as static (Next.js's own "not found" page); 4 print pages contain a style block; 3 pages and the chart library use style attributes |
+| `npm audit` | 0. Next.js 16.5.3 is available (16.5.1 in use) |
+
+No Critical or High issue is known. The temporary-table route gives nothing new today, because the application's role owns the tables and can already do more; it matters once the roles are separate.
+
+---
+
+## 3. Step 1 — Database roles (H1)
+
+**Goal:** someone who gets the application's database login can no longer switch the protection off.
+
+1. **Two roles.** The *owner* role runs migrations, the seed, key registration and restore. The *application* role runs the web server, the worker, `db:verify` and backups, and only reads and writes rows.
+2. **Two settings.** `DATABASE_URL` is the application role. New: `DATABASE_OWNER_URL`, used only by the commands above and **not needed in the running server's environment**. **[RECOMMENDED]**
+3. **`npm run db:grant`** (new, repeatable) gives the application role exactly its rights and removes the right to create temporary tables. It runs after a migration and after a restore, because a restore rebuilds the schema.
+4. **Narrow rights:** DELETE only on tables where the application really deletes (drafts, sessions and similar). Never on the audit log, journal, stock movements or approvals.
+5. **One migration:** every database function gets a fixed search path in which temporary tables come last. No rule and no row changes.
+6. **`db:verify`** gets a check: the role in use owns nothing, cannot create temporary tables, and every function has the fixed path. (58 → 59 checks.)
+7. **Tests** run the application as the application role, in integration tests, E2E and CI. Tests that prepare damaged data on purpose use the owner role for that part only.
+
+**What this does not close.** docs/PHASE5_PLAN.md §9.2 says the role separation also closes the case of someone holding **both** the application's login **and** `DMS_DB_WRITE_KEY`. That is not right: such a person can still act as an entitled user, as the application itself does. The workflow rules and the fixed history still bind them. This stays a documented limit (**[OD-42]**).
+
+---
+
+## 4. Step 2 — No unlinked reversals (H2)
+
+**Gap:** with plain SQL, a reversal journal can be added for a collection, supplier payment, voucher or opening balance without its document being reversed. The ledger and the document then disagree. No application route does this.
+
+- One migration: a check at commit, as for the Phase 5 documents (`20261220000500`). A reversal of a Phase 2 – 4 entry is accepted only when its own document is reversed by it in the same transaction. All sources are covered, also those the stock guard refuses today.
+- The migration looks at the existing data first. If it finds an unlinked reversal, it stops with a clear message and changes nothing. **[OD-43]**
+- `db:verify` gets a check for the same rule (59 → 60).
+- If a document has no field that shows which entry reversed it, the check compares document status, entry and date; no new column is planned. If one turns out to be needed, work stops and the owner is asked.
+
+---
+
+## 5. Step 3 — Browser protection (H3)
+
+- **Content-Security-Policy** with a new random value for every page: only the application's own scripts run, nothing is loaded from other sites, and no other site can show the application in a frame.
+- **One exception [OD-44]:** style *attributes* stay allowed, because the charts and progress bars need them. Scripts get no exception.
+- **HSTS** tells browsers to use HTTPS only. The application sends it in production. It starts with one day and is raised to one year after the first weeks, because a browser that has seen it cannot be told to go back to HTTP.
+- Next.js 16.5.1 → 16.5.3 (patch release), with the full regression.
+- Tests: E2E fails on any blocked resource on every page, every print page and every chart; an injected script does not run.
+
+---
+
+## 6. Step 4 — Attachments (H4)
+
+A scan or photo of the paper document, kept with its record.
+
+| Point | Proposal |
+|---|---|
+| Documents **[OD-45]** | Purchase, supplier payment, expense, income, voucher |
+| Files | PDF, JPEG, PNG, WebP, recognised by content, not by name; at most 5 MB each and 5 per document |
+| Who **[OD-46]** | See: whoever may see the document. Add: whoever may create or edit it. No new permission |
+| Removing **[OD-46]** | Only while the document is a draft. After posting, files can be added but never removed or replaced |
+| Storage | On the server's disk outside the web root, under a random name; the database keeps name, size, type and SHA-256 |
+| Download | Through the application after the permission check; never by a public link; always as a download, so that a file cannot run in the page |
+| History | Adding, removing and downloading are written to the audit log |
+
+- One migration: the prepared, still empty table `attachments` gets the SHA-256, its rules and guards.
+- `db:verify` gets a check: every file is present and unchanged (60 → 61).
+- **Backup:** database and files together, in one archive with a list of checksums; `restore.sh` restores both. Old backups (`.dump`) can still be restored.
+- No virus scanner is included; only the four file types are accepted. Salary and employee documents get no attachments.
+
+---
+
+## 7. Step 5 — Performance (H5)
+
+Measured already: every report over two years of data stays under 2.1 s, posting an invoice takes about 0.17 s (docs/PHASE5_STEP8_PLAN.md §14).
+
+Still to do:
+- **Several people at once:** 20 users posting and reading on the two-year data set.
+- The message log and audit log at large size, not measured so far.
+- **Targets [OD-47]:** 95 of 100 postings within 1 s, screens within 2 s, no failed posting, `db:verify` clean afterwards.
+- Only what misses a target is changed. An index needs a migration, so it goes to the owner first, as with OD-31.
+
+---
+
+## 8. Step 6 — Backup, drill, deployment guide (H6)
+
+**No production system is touched.** Everything is written and rehearsed on a scratch machine setup.
+
+- `docs/DEPLOYMENT.md`: one Linux server with PostgreSQL 16, the web server and worker as services that restart by themselves, and an HTTPS proxy, with ready-made example files **[OD-48]**.
+- **Backup [OD-49]:** every night, encrypted, with a copy away from the server; a warning on the backup screen when the last one is older than 26 hours.
+- **Restore drill** from an encrypted copy to an empty machine, timed, with the figures compared. The guide asks the owner to repeat it every three months.
+- **Go-live checklist:** settings, keys, first users, opening balances against the old books, trial balance, first backup, and the way back.
+- Upgrade guide from the state of `main` today, including the change to two database roles.
+
+---
+
+## 9. Order and steps
+
+| Step | Content | Migration |
+|---|---|---|
+| 1 | Database roles | 1 |
+| 2 | Unlinked reversals | 1 |
+| 3 | CSP, HSTS, Next.js patch | — |
+| 4 | Attachments and their backup | 1 |
+| 5 | Performance | — (an index only if approved) |
+| 6 | Off-site backup, drill, deployment guide | — |
+| 7 | Upgrade test from `fad05b8`, full regression, security scan, docs | — |
+
+One draft PR for the phase; CI green and the owner's review after every step. Each step ends with vitest, E2E, `db:verify`, migration order, `npm audit` and gitleaks; the scale test runs in steps 1, 2, 5 and 7. Merging and production deployment each need a separate approval.
+
+**Before real business data goes in, steps 1, 2, 3 and 6 should be done.** Attachments (4) can come later without risk.
+
+---
+
+## 10. Owner decisions
+
+| # | Question | Options | Recommendation |
+|---|---|---|---|
+| **OD-41** | Scope and order | (a) §9 as it stands. (b) Steps 1, 2, 3, 6 and 7 first, go live, attachments and load test afterwards | **(a)**; (b) if you want to start using the system sooner |
+| **OD-42** | Database roles | (a) Two roles, narrow rights, fixed search path; holding both login and write key stays a documented limit. (b) Two roles only, without the fixed path: **leaves the hole found in §2** | **(a)** |
+| **OD-43** | If the upgrade finds an unlinked reversal in existing data | (a) Stop, change nothing, show which entry. (b) Continue and only report it | **(a)**. The application cannot have made one |
+| **OD-44** | Style attributes under the CSP | (a) Allow them; scripts stay strict. (b) Forbid them too: charts and progress bars have to be rebuilt | **(a)** |
+| **OD-45** | Which documents get attachments, and limits | (a) Purchase, supplier payment, expense, income, voucher; 4 file types, 5 MB, 5 files. (b) Also sales invoices, collections and returns | **(a)**. These have paper from outside; the others are printed by the system |
+| **OD-46** | Attachment rights | (a) As the document; removable only in a draft. (b) A separate permission. (c) Admin may also remove after posting, with a reason | **(a)**. A posted document keeps its proof |
+| **OD-47** | Speed targets | (a) 20 users at once, 95 % of postings within 1 s, screens within 2 s. (b) Other figures from you | **(a)** |
+| **OD-48** | Where it will run | (a) One Linux server (Ubuntu), system services, Caddy for HTTPS. (b) Docker. (c) A hosting service you already have | **(a)**: fewest parts, certificates renew themselves. If you already have a server, tell me which system it runs |
+| **OD-49** | Backups | (a) Nightly, encrypted, 14 days on the server, 12 months away from it: at worst one day of work is lost. (b) Continuous copying: at worst minutes are lost, but more to run and watch | **(a)** to start with. You choose the place for the copies before going live; **the encryption key must also be kept away from the server** |
+
+---
+
+## 11. Risks
+
+| Risk | Impact | Answer |
+|---|---|---|
+| A right is missing for the application role | An action fails | Complete integration and E2E suites run with that role |
+| Rights are lost after a restore | The application does not start | `db:grant` is part of `restore.sh`; tested |
+| The CSP blocks something needed | Broken page | E2E over every page, print page and chart |
+| Files and database do not match after a restore | Missing proof | One archive, checksums, `db:verify` |
+| The encryption key of the backups is lost | **Backups cannot be read** | Key kept in two places; the drill uses the kept copy |
+
+---
+
+## 12. Done when
+
+1. The application's login cannot change structure, switch off a guard or shadow a table; tested.
+2. No journal entry of any document can be reversed without its document.
+3. CSP active on every page, without an exception for scripts.
+4. Attachments work, are protected after posting and come back from a backup.
+5. The speed targets are met, or the owner has decided on each miss.
+6. A restore drill has succeeded with an encrypted copy.
+7. Upgrade from `fad05b8` keeps every row; all tests pass; nothing Critical or High is open.

@@ -3,7 +3,7 @@
 Project: Distribution Management System (wholesale + retail, Bangladesh, BDT)
 
 ## Current status
-**Stage:** Phase 4 (Accounting) **completed and merged into `main`** (merge commit `712fded`, 17-12-2026; both CI jobs passed). **Phase 5 (Business operations): implementation authorized by the owner on 17-12-2026, all steps built on branch `phase-5`; all approved; PR #4 ready for review** (from `main` @ `712fded`), delivered step by step through one draft pull request with owner review after every step; **not merged** without the owner's separate approval. Plan: docs/PHASE5_PLAN.md (Final, corr. 1; decisions P5-Q1–Q21, B1–B8, C1–C3, D1–D3, E1–E2, F1; O1 confirmed).
+**Stage:** Phase 4 (Accounting) **completed and merged into `main`** (merge commit `712fded`, 17-12-2026; both CI jobs passed). **Phase 5 (Business operations) completed and merged into `main`** (merge commit `fad05b8`, 23-12-2026; both CI jobs passed); plan: docs/PHASE5_PLAN.md. **Phase 6 (hardening, attachments, going live): plan written, docs/PHASE6_PLAN.md; decisions OD-41 – OD-49 wait for the owner; nothing is built.** Nothing is deployed to production.
 
 ## Phases
 | Phase | Scope | Status |
@@ -13,8 +13,8 @@ Project: Distribution Management System (wholesale + retail, Bangladesh, BDT)
 | 2 | Products & Inventory, Purchase (landed cost), imports | ✅ Merged into `main` 15-12-2026 |
 | 3 | Sales & Customers (wholesale/retail, delivery, returns, collections, orders, counts) | ✅ Merged into `main` 16-12-2026 (merge commit `7626619`) |
 | 4 | Accounting (vouchers, expenses/income, statements, opening balances, period lock, year-end close) | ✅ Merged into `main` 17-12-2026 (merge commit `712fded`, PR #3) |
-| 5 | Business operations (SR/DSR, commission, staff & salary, SMS/email, targets, reports & exports) | 🔨 In progress on branch `phase-5` (authorized 17-12-2026; Steps 0–1 done) |
-| 6 | Hardening, performance, deployment | Pending |
+| 5 | Business operations (SR/DSR, commission, staff & salary, SMS/email, targets, reports & exports) | ✅ Complete, merged 23-12-2026 (`fad05b8`) |
+| 6 | Hardening, attachments, performance, deployment | Plan awaiting owner decisions (docs/PHASE6_PLAN.md) |
 
 ## Phase 1 — delivered
 
@@ -538,7 +538,9 @@ No Critical or High issue remains. The open limits above (table-owner role, hold
 | Backup → restore after `…001100`: audit entries, approvals and the registered key hash restored; forged audit insert still refused, the application's keyed write still accepted | ✅ |
 | `db:verify` on the E2E database after the browser run | ✅ 27 / 27 |
 
-## Phase 5 — all steps built, not merged (authorized 17-12-2026)
+## Phase 5 — completed and merged (23-12-2026)
+PR #4, merge commit `fad05b8`; both CI jobs passed on `main`. As worked:
+
 Branch `phase-5` from `main` @ `712fded`; one draft PR; owner review after every step; no step starts before both CI jobs pass on the previous one. Plan: docs/PHASE5_PLAN.md (§15 lists the steps). Not authorized: merging, Phase 6, production deployment or migration, selecting or activating an SMS provider (log-only driver in every environment).
 
 | Step | Commit | Delivered |
@@ -702,6 +704,8 @@ Release checklist item (any future deployment): confirm Steps 6e and 6f are comp
 | 22-12-2026 | Owner approved Step 10b and the start of 10c ("Approve 10b, start 10c"). 10c done; awaiting review. OD-40 (a name can be added to a salary sheet's editors by direct SQL) put to the owner; nothing changed |
 | 23-12-2026 | Owner approved Step 10c and OD-40 (a) ("Approve 10c, fix OD-40"): one migration that lets only the application record a salary sheet's editors. Done |
 | 23-12-2026 | Owner approved OD-40 and marking PR #4 ready for review ("Approve, mark PR ready"). Merge, production deployment and Phase 6 are not authorized |
+| 23-12-2026 | Owner approved the merge of PR #4 ("Merge PR 4"): merge commit `fad05b8`; both CI jobs passed on `main`. No deployment |
+| 23-12-2026 | Phase 6 plan written at the owner's request ("Plan Phase 6"): docs/PHASE6_PLAN.md, decisions OD-41 – OD-49. No code |
 
 ## Known environment notes
 - `prisma migrate dev` names a new migration from the clock. Until 18-12-2026 that sorts before the existing Phase 2 migrations; rename the folder as the *Migration naming rule* says (CI refuses it otherwise).
