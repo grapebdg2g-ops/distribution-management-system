@@ -6,6 +6,7 @@ import { prisma } from "../db";
 import { AppError } from "../errors";
 import { clientIp, trustedProxyHops } from "./client-ip";
 import { loggable } from "../log";
+import { readLimited } from "./upload";
 import { CSRF_HEADER, SESSION_COOKIE, can, safeEqual, validateSession, type AuthContext } from "../auth/session";
 import type { Action, Module } from "@/lib/permissions";
 import { SELF_SERVICE_DENIED, SELF_SERVICE_OPEN_MODULES } from "../modules/sr/scope";
@@ -120,8 +121,11 @@ export function errorResponse(err: unknown, requestId?: string) {
   );
 }
 
+/** The largest documents (hundreds of lines) need a small part of this. */
+const MAX_JSON_BYTES = 2 * 1024 * 1024;
+
 async function readBody(req: NextRequest): Promise<unknown> {
-  const text = await req.text();
+  const text = await (await readLimited(req, MAX_JSON_BYTES)).text();
   if (!text) return {};
   let body: unknown;
   try {

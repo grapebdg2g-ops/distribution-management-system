@@ -3,7 +3,7 @@ import "dotenv/config";
 import { mkdir, readdir, rm } from "node:fs/promises";
 import path from "node:path";
 import { BACKUP_NAME, backupRecipients, writeBackup } from "../src/server/files/backup-archive";
-import { copyBackups, readLastRun, writeLastRun, type LastRun } from "../src/server/files/backup-copy";
+import { copyBackups, isCopyDestination, readLastRun, writeLastRun, type LastRun } from "../src/server/files/backup-copy";
 
 const whole = (name: string, standard: number) => {
   const n = Number(process.env[name] || standard);
@@ -20,6 +20,7 @@ async function main() {
   try {
     if (!process.env.DATABASE_URL) throw new Error("DATABASE_URL is not set (put it in .env or the environment).");
     const keep = whole("BACKUP_KEEP", 14), days = whole("BACKUP_COPY_DAYS", 365), recipients = backupRecipients();
+    if (to && !isCopyDestination(to)) throw new Error("BACKUP_COPY_TO must be NAME:folder, with NAME set up by `rclone config`, or a folder starting with /. Settings such as a password do not belong into it: they would appear in the log.");
     if (to && !recipients.length) throw new Error("BACKUP_COPY_TO is set, but BACKUP_RECIPIENT is not: only encrypted backups may leave the server.");
     const b = await writeBackup({ databaseUrl: process.env.DATABASE_URL, backupDir, uploadDir: path.resolve(process.env.UPLOAD_DIR || "./storage/uploads"), recipients });
     result.problems = b.problems;

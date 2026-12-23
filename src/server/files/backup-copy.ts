@@ -6,6 +6,9 @@ import { readFile, rename, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { backupTime, run } from "./backup-archive";
 
+/** A place set up in rclone, or a folder. `:sftp,pass=…:` and `name,option=…:` carry settings, so they are refused. */
+export const isCopyDestination = (to: string) => /^(?:\/|[A-Za-z0-9_][A-Za-z0-9_ .+@-]*:)/.test(to);
+
 const COPIED = "/dms-*.tar.age";
 const COPY_NAME = /^dms-\d{8}-\d{6}\.tar\.age$/;
 /** One attempt can be long on an office line. */

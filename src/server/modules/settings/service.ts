@@ -29,9 +29,11 @@ export async function updateCompany(actor: AuthContext, input: z.input<typeof co
   });
 }
 
+export const LOGO_MAX_BYTES = 1024 * 1024;
+
 export async function updateLogo(actor: AuthContext, file: Buffer | null, meta: Meta) {
   const company = await getCompany();
-  const saved = file ? await saveImage("logo", file, 1024 * 1024) : null;
+  const saved = file ? await saveImage("logo", file, LOGO_MAX_BYTES) : null;
   const after = await withTx(async (tx) => {
     const c = await tx.company.update({ where: { id: company.id }, data: { logoPath: saved?.relPath ?? null } });
     await audit(tx, { userId: actor.user.id, action: file ? "UPLOAD_LOGO" : "REMOVE_LOGO", entity: "Company", entityId: company.id, ...meta });

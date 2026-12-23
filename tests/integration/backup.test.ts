@@ -5,7 +5,7 @@ import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { backupRecipients, backupTime } from "@/server/files/backup-archive";
-import { writeLastRun } from "@/server/files/backup-copy";
+import { isCopyDestination, writeLastRun } from "@/server/files/backup-copy";
 import { prisma } from "@/server/db";
 import { backupDir, backupNotices, createBackup, isBackupName, listBackups } from "@/server/modules/settings/backup";
 import { GET as DOWNLOAD } from "@/app/api/v1/backups/[name]/route";
@@ -181,6 +181,13 @@ describe("encryption, the copy away from the server and the warnings (Phase 6 St
     expect(r.status).toBe(1);
     expect(r.stderr).toContain("only encrypted backups may leave the server");
     expect(readdirSync(place)).toEqual(before);
+  });
+
+  it("takes no settings, and so no password, inside the destination", () => {
+    for (const ok of [place, "offsite:dms-backups", "offsite:"]) expect(isCopyDestination(ok), ok).toBe(true);
+    for (const bad of [":sftp,host=h,pass=TopSecret:x", "offsite,pass=TopSecret:x", "--config=/tmp/x", "relative/folder"]) expect(isCopyDestination(bad), bad).toBe(false);
+    const r = nightly({ BACKUP_COPY_TO: ":sftp,host=h,pass=TopSecret:x" });
+    expect([r.status, (r.stdout + r.stderr + JSON.stringify(lastRun())).includes("TopSecret")]).toEqual([1, false]);
   });
 
   it("warns on the screen: no backup, older than 26 hours, a failed night, missing files, a copy that is not up to date", async () => {

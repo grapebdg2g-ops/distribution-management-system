@@ -15,6 +15,6 @@ export const GET = handler({ permission: ["settings", "APPROVE"] }, async ({ aut
   // Sent piece by piece: with the attachments in it, an archive can be larger than the server's memory.
   const size = (await file.stat()).size;
   return new Response(Readable.toWeb(file.createReadStream()) as ReadableStream, {
-    headers: { "Content-Type": "application/octet-stream", "Content-Length": String(size), "Content-Disposition": `attachment; filename="${params.name}"` },
+    headers: { "Content-Type": "application/octet-stream", "Content-Length": String(size), "Content-Disposition": `attachment; filename="${params.name}"`, "Cache-Control": "private, no-store" },
   });
 });
