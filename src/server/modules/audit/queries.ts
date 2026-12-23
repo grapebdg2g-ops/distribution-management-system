@@ -54,10 +54,20 @@ async function maskSalaryAudit<R extends { entity: string; entityId: string | nu
     : r));
 }
 
+/**
+ * The kinds and actions that occur in the log, for the filters. PostgreSQL works them out: Prisma's own `distinct` reads every
+ * row of the log into this process, which stops all other requests meanwhile (docs/PHASE6_PLAN.md §18). The kinds come from the
+ * index, one step per kind.
+ */
 export async function auditFilterOptions() {
   const [entities, actions] = await Promise.all([
-    prisma.auditLog.findMany({ distinct: ["entity"], select: { entity: true }, orderBy: { entity: "asc" } }),
-    prisma.auditLog.findMany({ distinct: ["action"], select: { action: true }, orderBy: { action: "asc" } }),
+    prisma.$queryRaw<{ entity: string }[]>`
+      WITH RECURSIVE t AS (
+        (SELECT "entity" FROM "audit_logs" ORDER BY "entity" LIMIT 1)
+        UNION ALL
+        SELECT (SELECT a."entity" FROM "audit_logs" a WHERE a."entity" > t."entity" ORDER BY a."entity" LIMIT 1) FROM t WHERE t."entity" IS NOT NULL
+      ) SELECT "entity" FROM t WHERE "entity" IS NOT NULL ORDER BY "entity"`,
+    prisma.$queryRaw<{ action: string }[]>`SELECT DISTINCT "action" FROM "audit_logs" ORDER BY "action"`,
   ]);
   return { entities: entities.map((e) => e.entity), actions: actions.map((a) => a.action) };
 }

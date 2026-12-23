@@ -25,6 +25,7 @@
     "test:unit": "vitest run tests/unit",
     "test:integration": "vitest run tests/integration",
     "test:scale": "vitest run --config vitest.scale.config.mts",
+    "test:load": "vitest run --config vitest.load.config.mts",
     "test:e2e": "playwright test --trace off",
     "check": "npm run typecheck && npm run lint && npm run test"
   },
