@@ -349,7 +349,6 @@ The triggers above refuse every ordinary `INSERT`, `UPDATE`, `DELETE`, `TRUNCATE
   ```
 
   `auto_explain` has a setting of its own (`auto_explain.log_parameter_max_length`), which is not checked; set it to `0` too if that module is loaded.
-- `salary_sheet_editors` (who edited a salary draft, S7) refuses changes and deletes, but accepts an added row from plain SQL. An added name can only stop that person from approving. Open question OD-40 (docs/PHASE5_STEP10_PLAN.md §11.3).
 - Which tables are guarded, and why the others are not, is fixed by `tests/integration/phase5-database-protection.test.ts`: a new table must be guarded or listed there.
 - Derived values that the application recomputes (for example `purchases.paymentStatus`) may be updated by plain SQL; they are never used as balances, which are always computed from the journal.
 
@@ -364,7 +363,7 @@ So: protect the database credentials, take regular backups, and run `npm run db:
 
 The Step 11 upgrade test exercised all of this on a copy of a Phase 3 database (see DEVELOPMENT.md, "Phase 4 test results"); Phase 5 Step 10b did the same from Phase 4 (docs/PHASE5_STEP10_PLAN.md §10).
 
-## 12. Phase 5 changes (migrations `20261220000000` … `20261222000600`)
+## 12. Phase 5 changes (migrations `20261220000000` … `20261222000700`)
 Plan: docs/PHASE5_PLAN.md. Forward-only; the 23 Phase 1–4 migrations are unchanged (`npm run db:check-migrations`). This section grows with each implementation step.
 
 | Migration | Contents |
@@ -388,6 +387,7 @@ Plan: docs/PHASE5_PLAN.md. Forward-only; the 23 Phase 1–4 migrations are uncha
 | `20261222000400_phase5_no_truncate` | OD-35 (docs/PHASE5_STEP9_PLAN.md §11). Statement trigger `dms_no_truncate` on `field_collections`, `sr_deposits`, `sr_write_offs`, `commission_offsets`, `sr_adjustment_reversals`, `customer_rep_assignments`. No data or rule changes. |
 | `20261222000500_phase5_commission_payment_reversal_enum` | Enum value only: approval type `COMMISSION_PAYMENT_REVERSAL` (OD-36). |
 | `20261222000600_phase5_commission_payment_reversals` | OD-36, OD-38, OD-39 (docs/PHASE5_STEP10A_PLAN.md). New table **`commission_payment_reversals`** (payment, approval and journal each unique; reason of 5 characters or more; rep and amount are the payment's). Guard: insert only; `sr:APPROVE` and `accounting:APPROVE`; never the payment's recorder; the rep is active; above the threshold an approved request not decided by the recorder. Commit check: the exact mirror journal. `dms_check_commission_not_reversed` replaced: a payment's journal is reversed only through this document, a statement's never. `dms_may_decide` replaced: one type added. No existing row changes. |
+| `20261222000700_phase5_salary_editor_guard` | OD-40 (docs/PHASE5_STEP10_PLAN.md §11.3). `salary_sheet_editors_guard` now also covers INSERT: an editor is recorded only with the application's write key (`DMS_APP_ONLY`), as the acting user and on a draft. Plain SQL therefore cannot change a draft's lines either. No data changes. |
 
 **Seed (idempotent, additive):** account **6860 SR/DSR Cash Shortage Write-off** (expense, under 6000, system key `SR_SHORTAGE_WRITE_OFF`, B7); if code 6860 is already used by a Settings-created account the seed stops with a message instead of using it. New permission modules `salary` (VIEW, CREATE, POST, APPROVE, EXPORT, PRINT) and `field_collections` (CREATE). A permission key that did not exist before the run is granted once to the existing system roles whose default matrix holds it — `salary:*` to Admin and Accountant, `field_collections:CREATE` to Admin, Accountant and Sales Representative (Super Admin holds everything) — and no other grant is added or removed; a later edit in Settings → Roles is respected.
 

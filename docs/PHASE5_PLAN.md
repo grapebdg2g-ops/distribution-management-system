@@ -567,7 +567,7 @@ Open items (unchanged): reversal of a posted commission payment (G7) — **built
 
 ## 21. Phase 5 as built (22-12-2026)
 
-All modules in scope (M1 – M7, M10) are built. Every decision with its code and tests: docs/PHASE5_STEP10_PLAN.md §11.5. 19 migrations (42 in all), 58 `db:verify` checks.
+All modules in scope (M1 – M7, M10) are built. Every decision with its code and tests: docs/PHASE5_STEP10_PLAN.md §11.5. 20 migrations (43 in all), 58 `db:verify` checks.
 
 **Different from, or added to, this plan — each approved by the owner:**
 
@@ -583,5 +583,6 @@ All modules in scope (M1 – M7, M10) are built. Every decision with its code an
 | Six indexes for document lines | Added in Step 8 | OD-31 |
 | Client address | Taken from the right of `X-Forwarded-For` (`TRUSTED_PROXY_HOPS`) | OD-17 |
 | Opt-out | Checked again just before sending | OD-32 |
+| Editors of a salary sheet | Recorded only with the write key (Step 10c) | OD-40 |
 
-**Acceptance criteria (§16):** 1 – 11 are met. 12: nothing Critical or High is open; the limits of §9.2 stay open for Phase 6; OD-40 (low) waits for the owner. 13: the PR stays Draft until the owner approves the merge.
+**Acceptance criteria (§16):** 1 – 11 are met. 12: nothing Critical or High is open; the limits of §9.2 stay open for Phase 6. 13: the PR stays Draft until the owner approves the merge.

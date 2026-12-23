@@ -1,6 +1,6 @@
 # Phase 5 Step 10 — Final verification (all modules): plan
 
-> **Status:** PLAN, 22-12-2026. **OD-36 (a) and OD-37 (a) accepted the same day ("Accept OD, design 10a").** 10a approved 22-12-2026 ("Approve 10a, start 10b"; docs/PHASE5_STEP10A_PLAN.md). 10b approved 22-12-2026 ("Approve 10b, start 10c"; §10). **10c done, awaiting review (§11), with one question: OD-40 (§11.3).**
+> **Status:** PLAN, 22-12-2026. **OD-36 (a) and OD-37 (a) accepted the same day ("Accept OD, design 10a").** 10a approved 22-12-2026 ("Approve 10a, start 10b"; docs/PHASE5_STEP10A_PLAN.md). 10b approved 22-12-2026 ("Approve 10b, start 10c"; §10). **10c approved 23-12-2026 with OD-40 (a) ("Approve 10c, fix OD-40"; §11). OD-40 done, awaiting review (§11.3).**
 >
 > **Parent plan:** `docs/PHASE5_PLAN.md` §9 (security), §11 (tests, upgrade), §12 (upgrade steps), §13 (docs), §15 row 10. Tags: **[P5-Q·]** = owner approved; **[RECOMMENDED]** = a technical way of carrying out an approved item; **[OWNER DECISION OD-·]** = §7.
 
@@ -189,7 +189,7 @@ None is weaker.
 
 ## 11. Results of 10c (22-12-2026)
 
-No migration, permission or business rule was added or changed.
+No permission or business rule was added or changed. The one migration is that of OD-40 (§11.3), added after the review.
 
 ### 11.1 Security scan
 
@@ -198,7 +198,7 @@ No migration, permission or business rule was added or changed.
 | API routes | 209 route files. Every method declares its permission, except the sign-in, health and own-account routes, the company logo (any signed-in user) and four that check inside the handler (`accounting/reports/[report]`, `areas/options`, `sales/products`, `sr/options`). Existing walk: no session, no rights, SR self-service on every GET. **New:** every changing route refuses a request without the CSRF token, and an account without permission; the SR reaches only orders, new customers (a Phase 1 grant), own field collections and own notifications (`endpoint-refusals`) |
 | Pages | **New:** every page in the file tree is opened over HTTP: without a session it leads to sign-in; Data Entry and the SR open only a fixed list (`e2e/phase5zzzzzz-pages`) |
 | Writes | Same origin and CSRF in one place (`handler.ts`). Every posting, payment, reversal and decision needs an idempotency key. Without one: drafts, master data, imports before approval, reminders (duplicate keys and repeat window) and message retry (only from FAILED) |
-| Database | **New:** `phase5-database-protection` lists every table: guarded against UPDATE, DELETE and TRUNCATE, or named with the reason why not; a table added later without protection fails it. **New:** `e2e/phase5zzzzzz-database-protection` attacks 23 Phase 5 tables on real documents: each column of each state, delete, truncate, forged copy. All refused except what is editable by design (current targets) and OD-40. Tables that were empty there (`commission_offsets`, `salary_sheet_reversals`, `employee_p2_legacy_inactive`) are attacked in the integration tests; missing attacks were added |
+| Database | **New:** `phase5-database-protection` lists every table: guarded against UPDATE, DELETE and TRUNCATE, or named with the reason why not; a table added later without protection fails it. **New:** `e2e/phase5zzzzzz-database-protection` attacks 23 Phase 5 tables on real documents: each column of each state, delete, truncate, forged copy. All refused except what is editable by design (current targets); OD-40 was found here and is closed. Tables that were empty there (`commission_offsets`, `salary_sheet_reversals`, `employee_p2_legacy_inactive`) are attacked in the integration tests; missing attacks were added |
 | `canDecide` ↔ `dms_may_decide` | Equal for all 21 approval types and all roles. The test now fails if a type is not in its list |
 | Injection | Raw SQL: fixed text or bound values only. No raw HTML output. CSV / Excel formulas and placeholders: existing tests. **New:** a line break in a mail subject adds no header; an address with a line break is refused |
 | Secrets | `gitleaks`: no leak in the history or the tracked files; only `.env.example` is tracked; synthetic data only |
@@ -212,19 +212,18 @@ No migration, permission or business rule was added or changed.
 | Prisma's validation error repeats the whole query, and unexpected errors were logged whole | Only if a programming error sent an invalid query: values such as a password hash or mobile number in the server's log. Never sent to the browser | `src/server/log.ts`: the log keeps what was wrong and the stack, not the values | `phase5-log-content` |
 | A nonsense filter (unknown status, a day such as 99-99, the NUL character) ended in "An unexpected error occurred" (500) | Refused, nothing shown or changed, but logged as a server fault | Now "Check the filter values" (422), in `handler.ts` for every route | `phase5-bad-input` (every filter of every GET route) |
 
-### 11.3 Question for the owner
+### 11.3 OD-40 — DECIDED (a) and carried out, 23-12-2026
 
-**OD-40 [OWNER DECISION] — the list of a salary sheet's editors (S7) accepts a new name by direct SQL.** `salary_sheet_editors` refuses changes, deletes and truncation, but not an insert, although docs/PHASE5_STEP6_PLAN.md §4 says it cannot be bypassed. Tried on a scratch copy: someone with the **database login** (no application route does this) can
+**Found.** `salary_sheet_editors`, the list of a sheet's editors (S7), refused changes, deletes and truncation, but not an added row, although docs/PHASE5_STEP6_PLAN.md §4.3 says it cannot be bypassed. With the **database login** (no application route does this) someone could stop a person from approving an open sheet, or make `db:verify` report a posted sheet for good. It never let anyone approve, changed no amount and showed nothing.
 
-- add an approver to an open sheet: that person can then not approve it;
-- add the approver of a posted sheet: `db:verify` then reports the sheet for good, because the row cannot be removed.
+**Decided** by the owner ("Approve 10c, fix OD-40"): (a), one small forward-only migration; not (b), wait for Phase 6.
 
-An added name never lets anyone approve, changes no amount and shows nothing.
+**Built:** `20261222000700_phase5_salary_editor_guard`. An editor is recorded only in a transaction that carries the application's write key, only as the acting user, and only while the sheet is a draft.
 
-| Option | |
-|---|---|
-| **(a)** One small forward-only migration: an editor is added only by the line, component and sheet guards. No data or rule changes | **[RECOMMENDED]** |
-| (b) Leave it, and close it in Phase 6 with the separate database roles | |
+- The option spoke of "only by the line, component and sheet guards". The application also records an editor directly when a sheet is recalculated or submitted (OD-2), so the write key is the test instead; this is what the Step 6 plan describes.
+- As a result, plain SQL can no longer change the lines of a draft either, because each such change records its editor. The application works as before.
+- No row and no permission changes. Applied to a filled copy: the list was identical before and after, the forged row was refused, `db:verify` passed.
+- Tests: `phase5-salary-sheets` ("OD-40"), and `e2e/phase5zzzzzz-database-protection` no longer has an exception for this table.
 
 ### 11.4 Known limits, still open
 
@@ -238,7 +237,7 @@ An added name never lets anyone approve, changes no amount and shows nothing.
 
 ### 11.5 Decisions compared with the code
 
-Every decision was compared with the code and its tests; **no difference except OD-40**. Paths are under `src/server/modules/` unless they start with another folder; tests are in `tests/integration/` unless marked `unit/`, `e2e/` or `scale/`.
+Every decision was compared with the code and its tests; **no difference except OD-40, now closed**. Paths are under `src/server/modules/` unless they start with another folder; tests are in `tests/integration/` unless marked `unit/`, `e2e/` or `scale/`.
 
 **Scope and policy**
 
@@ -316,7 +315,8 @@ Every decision was compared with the code and its tests; **no difference except 
 | S3, P7, C1 (salary) | Journal on the last day; approval from the next month's 1st | `salary/sheets.ts`, `src/lib/salary-calc.ts` | `unit/salary-calc`, `phase5-salary-foundation`, `phase5-salary-sheets` |
 | S5 | Eligibility and "Not included" list | `salary/sheets.ts`, `src/lib/salary-calc.ts` | `unit/salary-calc`, `phase5-salary-sheets` |
 | S5-pay, S6 | Part payments, one line, never above unpaid | `salary/payments.ts`, `…000900_phase5_staff_salary` (migration) | `phase5-salary-payments` |
-| S7, P4 | No maker approves; approval and posting are one transaction | `salary/sheets.ts`, `…000900_phase5_staff_salary` (migration) | `phase5-salary-foundation`, `phase5-salary-sheets` (§11.3: OD-40) |
+| S7, P4 | No maker approves; approval and posting are one transaction | `salary/sheets.ts`, `…000900_phase5_staff_salary` (migration) | `phase5-salary-foundation`, `phase5-salary-sheets` |
+| OD-40 | Editors recorded only by the application | `…000700_phase5_salary_editor_guard` (migration) | `phase5-salary-sheets`, `e2e/phase5zzzzzz-database-protection` |
 | S8, P1, P3, C2 (salary) | Whole-sheet reversal; never after a payment | `salary/reversals.ts`, `…000100_phase5_salary_payment_sheet_lock` (migration) | `phase5-salary-sheets`, `phase5-salary-payments` |
 | S9, S10, P5, Q1, Q3, C3 (salary) | Payment reversal: never by the recorder or the payee | `salary/payment-reversals.ts` | `phase5-salary-payments`, `phase5-salary-foundation` |
 | S10b | Nobody approves or pays own salary | `salary/shared.ts`, `…000900_phase5_staff_salary` (migration) | `phase5-salary-foundation`, `phase5-salary-payments` |
@@ -360,10 +360,10 @@ Every decision was compared with the code and its tests; **no difference except 
 
 | Check | Result |
 |---|---|
-| vitest | **900 / 900** (87 files) |
-| E2E | **92 / 92** |
-| Scale test | **53 / 53** |
+| vitest | **900 / 900** (87 files); with OD-40 **901 / 901** |
+| E2E | **92 / 92**; again with OD-40 |
+| Scale test | **53 / 53**; again with OD-40 |
 | `tsc`, `eslint`, build, `npm audit` | Clean; 0 vulnerabilities |
 | `db:verify` on the E2E database | 58 / 58 |
-| Migrations | 42 in order; none new; the first 23 unchanged from `main` |
+| Migrations | 43 in order (one new: OD-40); the first 23 unchanged from `main` |
 | CI on `c28a4c6` | Both jobs passed |
