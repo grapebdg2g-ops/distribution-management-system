@@ -199,7 +199,7 @@ Run it as a second, always-on process next to `npm start` (for example a second 
 - Keep `DMS_DB_WRITE_KEY` only in the server's environment, separate from anyone who has database access; rotate it if it may have leaked.
 - Run the worker as its own always-on process, and restart it together with the server after an update or a change in `.env`.
 - Run the server and the worker with the application's role only (*Two database roles*); `npm run db:verify` fails when `DATABASE_URL` is the owner.
-- The full list of known limits: docs/PHASE5_STEP10_PLAN.md §11.4.
+- The full list of known limits: docs/PHASE6_PLAN.md §20.
 - Keep `.env`, `storage/` and `backups/` out of version control and readable only by the app user.
 - Posted financial records cannot be edited or deleted, even directly in SQL: database triggers refuse it. Corrections are made by reversal entries.
 

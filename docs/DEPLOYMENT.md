@@ -148,7 +148,7 @@ sudo -u dms rclone config
 sudo -u dms rclone lsd NAME:
 ```
 
-Put the destination into `BACKUP_COPY_TO`, for example `NAME:dms-backups`. For a disk mounted on the server use a folder on it, and tell the service with `sudo systemctl edit dms-backup`; `AssertPathIsMountPoint` makes the backup fail loudly when the disk is not there, instead of writing beside it:
+Put the destination into `BACKUP_COPY_TO`, for example `NAME:dms-backups`. Only a name made with `rclone config`, or a folder: settings written into the line itself (`:sftp,pass=…:`) are refused, because the password would reach the log. For a disk mounted on the server use a folder on it, and tell the service with `sudo systemctl edit dms-backup`; `AssertPathIsMountPoint` makes the backup fail loudly when the disk is not there, instead of writing beside it:
 
 ```ini
 [Unit]

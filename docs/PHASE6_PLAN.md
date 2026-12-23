@@ -1,6 +1,6 @@
 # Phase 6 — Hardening, attachments and going live: plan
 
-> **Status:** OD-41 – OD-49 accepted as recommended (23-12-2026). **Steps 1 (§13), 2 (§14) and 2a (§15) approved 23-12-2026; OD-50 accepted as (a). Step 3 (§16) approved 23-12-2026. Step 4 (§17) approved 23-12-2026. Step 5 (§18) approved 23-12-2026. Step 6 is done and awaits the owner's review (§19).** Branch `phase-6` from `main` @ `fad05b8`.
+> **Status:** OD-41 – OD-49 accepted as recommended (23-12-2026). **Steps 1 (§13), 2 (§14) and 2a (§15) approved 23-12-2026; OD-50 accepted as (a). Step 3 (§16) approved 23-12-2026. Step 4 (§17) approved 23-12-2026. Step 5 (§18) approved 23-12-2026. Step 6 (§19) approved 23-12-2026. Step 7 is done and awaits the owner's review (§20).** Branch `phase-6` from `main` @ `fad05b8`.
 >
 > Tags: **[RECOMMENDED]** = a technical way of carrying out an approved item; **[OD-·]** = needs the owner's decision.
 
@@ -454,3 +454,84 @@ The books were small (43 journal entries, 3 files). A person needs longer than t
 | vitest | **990 / 990** (93 files) |
 | E2E | **101 / 101** |
 | `tsc`, `eslint`, build, migration order, `npm audit` | Clean; 0 vulnerabilities |
+
+---
+
+## 20. Implementation record — Step 7 (23-12-2026)
+
+No migration, no new permission, no changed business rule. **No production system was touched.**
+
+### 20.1 Upgrade from `fad05b8`
+
+The old version was built from `main` @ `fad05b8` and filled its own databases; the README's steps were then followed with the new version.
+
+| What | Small books (left by the old version's 92 browser tests) | Two years of data (11 712 invoices, 72 513 journal lines, 142 MB) |
+|---|---|---|
+| Migrations 43 → 47, rights and seed | 2 s for the migrations and rights | 4 s with the seed |
+| Every row of every table before and after | Identical | Identical |
+| `db:verify` | 58 / 58 before, 62 / 62 after | 62 / 62 after |
+| Reports and statements, old program against new | 105 answers identical (6 of them the same refusal for a missing choice) | Not compared; the rows are identical |
+| Second seed | Changes nothing | — |
+| Schema against the migrations | No difference | — |
+| Browser, with the old users and passwords | 13 / 13 (roles, attachments, backup, every page) | — |
+| Encrypted backup with copy | — | 3.7 s, 13.2 MB |
+| Restore from the copy into an empty database | — | 11.5 s; every row identical, 62 / 62, all 17 figures equal |
+
+The last two lines close the gap "restore of large books" of §19.
+
+**Refused upgrades.** Three old databases were damaged on purpose: a document not marked reversed while its entry was; a reversal that is not the opposite; a row in the unused attachments table. Each upgrade stopped with a message naming the problem, and every row stayed as it was. After one of them the backup of the old version was restored with the old `restore.sh`: identical, 58 / 58, and the upgrade then succeeded.
+
+**Way back to the old version:** the old `restore.sh` knows one role only and stops with "must be owner of schema public" unless `DATABASE_URL` holds the owner's connection again. Now in README and docs/DEPLOYMENT.md.
+
+**Old rows under attack** (direct SQL on the upgraded copy, as the application and as the owner of the tables): changing journal lines, stock movements, audit entries or a reversed document, deleting posted records, marking an entry reversed alone, adding an attachment without the key: all refused. As the application also refused: switching off triggers, `session_replication_role`, new or temporary tables, functions, dropping a table.
+
+### 20.2 Security scan
+
+| Area | Result |
+|---|---|
+| Routes, permissions, uploads, headers, backup, migrations, roles: all Phase 6 code read again | One defect, below |
+| Raw SQL | Only fixed text with bound values |
+| Dependencies | `npm audit`: 0. New direct dependency `fflate` 0.8.4 (MIT), already installed through another package |
+| Secrets | gitleaks over the whole history: none |
+| Older tests changed in Phase 6 | None removed, skipped or weakened. Attacks that ran as the application now run as the owner of the tables, who can do more; the number of checks went from 58 to 62 |
+
+**Found and fixed: a file could stop the server (High).** Any signed-in user allowed to import could upload an Excel file of 1 – 400 KB that unpacks to hundreds of megabytes or names a cell a million rows down. The server then answered nobody for more than 20 – 60 s. Now the file is unpacked only up to 60 MB and read in a thread of its own, one at a time, for at most 10 s and 512 MB; other requests go on. The largest allowed file (5 000 rows, 20 columns) takes 0.6 s.
+
+Also corrected:
+
+- JSON (2 MB), sign-in (16 KB), import and logo requests are cut off as soon as they are too large. Before, only the proxy's 6 MB limit did that.
+- Backup downloads are marked not to be cached.
+- `BACKUP_COPY_TO` with rclone settings inside is refused: a password there would have reached the log.
+
+### 20.3 Tests
+
+| Check | Result |
+|---|---|
+| New: `phase6-input-limits.test.ts` (8), one in `backup.test.ts`, browser test `phase6-import-limits.spec.ts` | Pass |
+| vitest | **999 / 999** (94 files) |
+| E2E | **102 / 102** |
+| Scale, two years of data | **53 / 53** |
+| 20 users at once | 95 % of postings within 0.20 s, 95 % of screens within 0.21 s, slowest screen 1.1 s, no failed request, books right afterwards |
+| `tsc`, `eslint`, build, migration order, first 43 migrations unchanged, `npm audit` | Clean; 0 vulnerabilities |
+
+### 20.4 "Done when" (§12)
+
+| # | Condition | State |
+|---|---|---|
+| 1 | The application's login cannot change structure, switch off a guard or shadow a table | Met (§13; again on upgraded rows, above) |
+| 2 | No entry reversed without its document | Met (§14, §15) |
+| 3 | CSP on every page, no exception for scripts | Met (§16) |
+| 4 | Attachments work, protected after posting, come back from a backup | Met (§17, §19) |
+| 5 | Speed targets | Met (§18; measured again above) |
+| 6 | Restore drill with an encrypted copy | Met (§19; large books above) |
+| 7 | Upgrade keeps every row; all tests pass; nothing Critical or High open | Met; the one High finding is fixed |
+
+### 20.5 Known limits, still open
+
+1. Whoever holds both the application's database login and `DMS_DB_WRITE_KEY` can act as an entitled user (accepted, OD-42).
+2. The owner of the tables can switch a guard off. The application never uses that login; it is kept in `.env.owner`.
+3. The account that runs the application can also reach the copies of the backups. Someone who takes over the server could delete them. Turn on versioning at the storage (docs/DEPLOYMENT.md §6).
+4. PostgreSQL must be set not to log query parameters; until then the server, the worker and `db:verify` warn.
+5. The client address is right only behind a reverse proxy set up as in the README.
+6. Not tried, because it needs the real server: a certificate from the internet, real cloud storage, the firewall, a separate disk for copies (docs/DEPLOYMENT.md §11).
+7. Accepted earlier: a day with one salary payment shows its amount as the total (Q4); refunds by journal voucher do not count in commission or targets.
