@@ -205,14 +205,17 @@ describe("other bypass paths", () => {
   });
 
   it("switching triggers off for a session needs a superuser (a superuser can: documented limitation)", async () => {
-    const { rolsuper } = await one<{ rolsuper: boolean }>(`SELECT rolsuper FROM pg_roles WHERE rolname = current_user`);
+    // The application's role: always refused (OD-42).
+    await expect(prisma.$executeRawUnsafe(`SET session_replication_role = replica`)).rejects.toThrow(/permission denied/);
+    // The owner of the tables: refused unless it is a superuser.
+    const [{ rolsuper }] = await ownerDb.$queryRaw<{ rolsuper: boolean }[]>`SELECT rolsuper FROM pg_roles WHERE rolname = current_user`;
     const attempt = ownerDb.$transaction(async (tx) => {
       await tx.$executeRawUnsafe(`SET LOCAL session_replication_role = replica`);
       await tx.$executeRawUnsafe(`UPDATE "purchases" SET "grandTotal" = 1 WHERE "id" = $1`, ids.posted);
       throw new Error("ROLLBACK_PROBE"); // never keep the change
     });
     if (!rolsuper) {
-      // the application's role in a normal installation (README): refused
+      // the owner in a normal installation (README): refused
       await expect(attempt).rejects.toThrow(/permission denied/);
     } else {
       // CI's database user is a superuser: it bypasses the triggers, as docs/DATABASE.md §11 states
