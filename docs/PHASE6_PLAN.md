@@ -1,6 +1,6 @@
 # Phase 6 — Hardening, attachments and going live: plan
 
-> **Status:** OD-41 – OD-49 accepted as recommended (23-12-2026). **Steps 1 (§13), 2 (§14) and 2a (§15) approved 23-12-2026; OD-50 accepted as (a). Step 3 (§16) approved 23-12-2026. Step 4 is built and awaits the owner's review (§17).** Branch `phase-6` from `main` @ `fad05b8`.
+> **Status:** OD-41 – OD-49 accepted as recommended (23-12-2026). **Steps 1 (§13), 2 (§14) and 2a (§15) approved 23-12-2026; OD-50 accepted as (a). Step 3 (§16) approved 23-12-2026. Step 4 (§17) approved 23-12-2026. Step 5 is done and awaits the owner's review (§18).** Branch `phase-6` from `main` @ `fad05b8`.
 >
 > Tags: **[RECOMMENDED]** = a technical way of carrying out an approved item; **[OD-·]** = needs the owner's decision.
 
@@ -365,3 +365,38 @@ An SR / DSR self-service login gets nothing. Someone who may not see the documen
 | `tsc`, `eslint`, build, migration order, `npm audit` | Clean; 0 vulnerabilities |
 
 The browser tests now run with a UTF-8 locale; without one, Chromium on Linux names a file with a Bengali name "download". The scale test belongs to steps 1, 2, 5 and 7; it was not run here.
+
+## 18. Implementation record — Step 5 (23-12-2026)
+
+No migration, no index, no new permission, no changed business rule.
+
+**The test.** `npm run test:load` (`tests/scale/users.load.ts`), after `npm run build` and `npm run test:scale`, on the two-year database of the latter (about 11,000 invoices). It adds logs of many years: 1,000,000 audit entries, 300,000 messages, 100,000 sign-ins, 100,000 notifications. Then 20 signed-in users work over HTTP against the production build: 6 invoice, 4 receive money and enter expenses, 2 buy and pay suppliers, 2 enter orders, 2 are SRs with their own login, and 4 open every list, every report and the logs with their filters, again and again.
+
+- **Busy day:** a pause of 1 – 3 s after every click, faster than people work. The targets of OD-47 are measured here.
+- **Rush:** no pause at all, for correctness under the heaviest use. Reported, not measured against the targets.
+
+**Found and fixed.** Opening Settings → Audit logs stopped the whole application for 2 – 3 s, for everybody. To fill two filter lists it read the entire log into the server's memory, twice. PostgreSQL now works the lists out (`auditFilterOptions`). The larger the log, the worse it would have become.
+
+| Busy day | Target | Before | After |
+|---|---|---|---|
+| Postings, 95 of 100 within | 1 s | 2.7 s | **0.31 s** (half within 0.10 s; slowest 0.58 s) |
+| Screens, slowest | 2 s | 4.5 s | **1.2 s** (95 of 100 within 0.24 s) |
+| Failed requests | 0 | 0 | **0** |
+| `db:verify` afterwards | clean | clean | **62 / 62** |
+
+The slowest screen is the text search over all 1,000,000 audit entries. **No index is needed**, so none is proposed.
+
+**Rush (after the fix):** no failed request, books right. Half of the postings took up to 1.6 s, 95 of 100 up to 4.7 s, the slowest 7.3 s; every screen stayed under 1.6 s. Postings wait for each other here, because they lock the same stock, accounts and number series; that is what keeps the figures right.
+
+**Limits of the measurement.** One machine (4 processors, 15 GB) ran the application, the database and the 20 users. Network time to the office is not included. Uploading files and imports were not part of it.
+
+**Tests**
+
+| Check | Result |
+|---|---|
+| New: `tests/scale/users.load.ts` | 3 / 3; it failed before the fix |
+| New: `tests/integration/phase6-performance.test.ts` | 1 / 1 |
+| Scale test | **53 / 53** (on the version before the fix, which concerns the audit page only) |
+| vitest | **985 / 985** (93 files) |
+| E2E | **101 / 101** |
+| `tsc`, `eslint`, build, migration order, `npm audit` | Clean; 0 vulnerabilities |
