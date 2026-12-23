@@ -6,6 +6,7 @@
  */
 import { beforeAll, describe, expect, it } from "vitest";
 import { prisma, withTx } from "@/server/db";
+import { ownerDb } from "../owner-db";
 import { createPurchase, postPurchase, recordSupplierPayment, reversePurchase, reverseSupplierPayment, updatePurchase, deletePurchase } from "@/server/modules/purchases/service";
 import { createPurchaseReturn, postPurchaseReturn } from "@/server/modules/purchases/returns";
 import { createAdjustment, decideAdjustment, submitAdjustment, updateAdjustment, deleteAdjustment } from "@/server/modules/stock/service";
@@ -25,7 +26,7 @@ const ids = {} as Record<
   "posted" | "posted2" | "s2Purchase" | "draft" | "payment" | "ret" | "adj" | "draftAdj" | "count" | "countNoVar" | "draftCount", string
 >;
 
-const sql = (q: string, ...v: unknown[]) => prisma.$executeRawUnsafe(q, ...v);
+const sql = (q: string, ...v: unknown[]) => ownerDb.$executeRawUnsafe(q, ...v);
 const refused = (q: string, re: RegExp, ...v: unknown[]) => expect(sql(q, ...v)).rejects.toThrow(re);
 const one = async <T,>(q: string, ...v: unknown[]) => (await prisma.$queryRawUnsafe<T[]>(q, ...v))[0];
 const IMM = /DMS_IMMUTABLE/;
@@ -204,14 +205,17 @@ describe("other bypass paths", () => {
   });
 
   it("switching triggers off for a session needs a superuser (a superuser can: documented limitation)", async () => {
-    const { rolsuper } = await one<{ rolsuper: boolean }>(`SELECT rolsuper FROM pg_roles WHERE rolname = current_user`);
-    const attempt = prisma.$transaction(async (tx) => {
+    // The application's role: always refused (OD-42).
+    await expect(prisma.$executeRawUnsafe(`SET session_replication_role = replica`)).rejects.toThrow(/permission denied/);
+    // The owner of the tables: refused unless it is a superuser.
+    const [{ rolsuper }] = await ownerDb.$queryRaw<{ rolsuper: boolean }[]>`SELECT rolsuper FROM pg_roles WHERE rolname = current_user`;
+    const attempt = ownerDb.$transaction(async (tx) => {
       await tx.$executeRawUnsafe(`SET LOCAL session_replication_role = replica`);
       await tx.$executeRawUnsafe(`UPDATE "purchases" SET "grandTotal" = 1 WHERE "id" = $1`, ids.posted);
       throw new Error("ROLLBACK_PROBE"); // never keep the change
     });
     if (!rolsuper) {
-      // the application's role in a normal installation (README): refused
+      // the owner in a normal installation (README): refused
       await expect(attempt).rejects.toThrow(/permission denied/);
     } else {
       // CI's database user is a superuser: it bypasses the triggers, as docs/DATABASE.md §11 states

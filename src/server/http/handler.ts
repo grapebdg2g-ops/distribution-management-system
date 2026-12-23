@@ -6,6 +6,7 @@ import { prisma } from "../db";
 import { AppError } from "../errors";
 import { clientIp, trustedProxyHops } from "./client-ip";
 import { loggable } from "../log";
+import { readLimited } from "./upload";
 import { CSRF_HEADER, SESSION_COOKIE, can, safeEqual, validateSession, type AuthContext } from "../auth/session";
 import type { Action, Module } from "@/lib/permissions";
 import { SELF_SERVICE_DENIED, SELF_SERVICE_OPEN_MODULES } from "../modules/sr/scope";
@@ -95,7 +96,7 @@ export function toAppError(err: unknown): AppError {
   if (targetImmutable) return new AppError("CONFLICT", targetImmutable[1].trim().replace(/^./, (c) => c.toUpperCase()));
   // Phase 3 sales rules (walk-in, below-cost, returns...) and Phase 4 accounting rules carry user-facing text:
   // show it. Other DMS_ errors (integrity alarms, whose text names internal ids) stay INTERNAL, so they are logged.
-  const dbRule = /DMS_(?:SALE_INVALID|WALKIN|BELOW_COST|CREDIT_OVERRIDE|RETURN_INVALID|RETURN_EXCEEDS|ALLOCATION_INVALID|ACCOUNT_RESTRICTED|ACCOUNT_PROTECTED|ACCOUNT_INVALID|CATEGORY_INVALID|APPROVAL_REQUIRED|ADMIN_ONLY|FY_CLOSED_FINAL|FY_PROTECTED|ROLE_PROTECTED|LOCK_BLOCKED|CLOSE_INCOMPLETE|SR_INVALID|COMMISSION_ORDER|COMMISSION_STALE|COMMISSION_USED_PERIOD|COMMISSION_OVERLAP|TARGET_FROZEN|TARGET_REP_INACTIVE|TARGET_INVALID|FORBIDDEN): ([^\n"]+)/.exec(msg);
+  const dbRule = /DMS_(?:SALE_INVALID|WALKIN|BELOW_COST|CREDIT_OVERRIDE|RETURN_INVALID|RETURN_EXCEEDS|ALLOCATION_INVALID|ACCOUNT_RESTRICTED|ACCOUNT_PROTECTED|ACCOUNT_INVALID|CATEGORY_INVALID|APPROVAL_REQUIRED|ADMIN_ONLY|FY_CLOSED_FINAL|FY_PROTECTED|ROLE_PROTECTED|LOCK_BLOCKED|CLOSE_INCOMPLETE|SR_INVALID|COMMISSION_ORDER|COMMISSION_STALE|COMMISSION_USED_PERIOD|COMMISSION_OVERLAP|TARGET_FROZEN|TARGET_REP_INACTIVE|TARGET_INVALID|ATTACHMENT|FORBIDDEN): ([^\n"]+)/.exec(msg);
   if (dbRule) {
     const text = dbRule[1].trim().replace(/^./, (c) => c.toUpperCase());
     if (/DMS_(?:ADMIN_ONLY|ROLE_PROTECTED|FORBIDDEN)/.test(msg)) return new AppError("FORBIDDEN", text);
@@ -120,8 +121,11 @@ export function errorResponse(err: unknown, requestId?: string) {
   );
 }
 
+/** The largest documents (hundreds of lines) need a small part of this. */
+const MAX_JSON_BYTES = 2 * 1024 * 1024;
+
 async function readBody(req: NextRequest): Promise<unknown> {
-  const text = await req.text();
+  const text = await (await readLimited(req, MAX_JSON_BYTES)).text();
   if (!text) return {};
   let body: unknown;
   try {

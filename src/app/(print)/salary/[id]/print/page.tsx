@@ -22,8 +22,7 @@ export default async function SalarySheetPrintPage({ params }: { params: Promise
   const company = await getCompany();
   const sum = (k: "gross" | "allowances" | "deductions") => moneyStr(s.lines.reduce((a, l) => a.plus(dec(l[k])), new D(0)));
   return (
-    <div className="mx-auto max-w-6xl p-6 text-xs text-black print:p-0">
-      <style>{"@page { size: A4 landscape; margin: 12mm; } @media print { body { background: #fff; } }"}</style>
+    <div className="paper-a4-landscape mx-auto max-w-6xl p-6 text-xs text-black print:p-0">
       <PrintControls />
       <div data-testid="salary-sheet-print">
         <header className="mb-3 flex items-end justify-between border-b border-zinc-400 pb-2">

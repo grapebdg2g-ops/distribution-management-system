@@ -4,6 +4,7 @@
  */
 import { beforeAll, describe, expect, it } from "vitest";
 import { prisma, withTx } from "@/server/db";
+import { ownerDb } from "../owner-db";
 import { POST as lockRoute } from "@/app/api/v1/financial-years/[id]/lock/route";
 import { POST as unlockRoute } from "@/app/api/v1/financial-years/[id]/unlock-requests/route";
 import { POST as closeRoute } from "@/app/api/v1/financial-years/[id]/close-requests/route";
@@ -67,7 +68,7 @@ describe("Phase 4 endpoints: CSRF, origin and sign-in", () => {
 describe("protected tables refuse TRUNCATE", () => {
   it.each(["audit_logs", "journal_entries", "journal_entry_lines", "stock_movements", "approval_requests", "financial_year_unlocks", "financial_years", "transactions", "expenses", "incomes", "sales", "customers"])(
     "%s", async (table) => {
-      await expect(prisma.$executeRawUnsafe(`TRUNCATE "${table}" CASCADE`)).rejects.toThrow(new RegExp(`DMS_IMMUTABLE: ${table} cannot be truncated`));
+      await expect(ownerDb.$executeRawUnsafe(`TRUNCATE "${table}" CASCADE`)).rejects.toThrow(new RegExp(`DMS_IMMUTABLE: ${table} cannot be truncated`));
     },
   );
 
@@ -75,8 +76,8 @@ describe("protected tables refuse TRUNCATE", () => {
     await withTx((tx) => tx.auditLog.create({ data: { userId: accountant.user.id, action: "PERIOD_LOCK", entity: "FinancialYear", entityId: fyId } }));
     const n = await prisma.auditLog.count();
     expect(n).toBeGreaterThan(0);
-    await expect(prisma.$executeRawUnsafe(`DELETE FROM "audit_logs"`)).rejects.toThrow(/DMS_IMMUTABLE/);
-    await expect(prisma.$executeRawUnsafe(`UPDATE "audit_logs" SET "action" = 'X'`)).rejects.toThrow(/DMS_IMMUTABLE/);
+    await expect(ownerDb.$executeRawUnsafe(`DELETE FROM "audit_logs"`)).rejects.toThrow(/DMS_IMMUTABLE/);
+    await expect(ownerDb.$executeRawUnsafe(`UPDATE "audit_logs" SET "action" = 'X'`)).rejects.toThrow(/DMS_IMMUTABLE/);
     expect(await prisma.auditLog.count()).toBe(n);
   });
 });

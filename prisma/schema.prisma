@@ -406,6 +406,7 @@ model User {
   messagesReceived    MessageLog[]            @relation("MessageRecipientUser")
   messageBatches      MessageBatch[]
   templatesUpdated    MessageTemplate[]
+  attachments         Attachment[]
 
   @@map("users")
 }
@@ -510,15 +511,19 @@ model IdempotencyKey {
   @@map("idempotency_keys")
 }
 
+/// Phase 6 Step 4 (H4, OD-45, OD-46): files kept with a document. Never changed; removed only while the document is a
+/// draft. Rules and guards: migration 20261226000000. The file itself is in UPLOAD_DIR under `storagePath`.
 model Attachment {
   id          String   @id @default(cuid())
-  entity      String // EXPENSE, INCOME, PURCHASE, VOUCHER ...
+  entity      String // PURCHASE, SUPPLIER_PAYMENT, EXPENSE, INCOME, VOUCHER (src/lib/attachments.ts)
   entityId    String
-  fileName    String
-  storagePath String
+  fileName    String // as the user named it, cleaned; only shown and used for the download
+  storagePath String   @unique
   mimeType    String
   sizeBytes   Int
-  uploadedBy  String?
+  sha256      String
+  uploadedBy  String
+  uploader    User     @relation(fields: [uploadedBy], references: [id], onDelete: Restrict)
   createdAt   DateTime @default(now())
 
   @@index([entity, entityId])

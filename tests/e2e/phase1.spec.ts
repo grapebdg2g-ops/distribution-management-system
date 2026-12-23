@@ -1,4 +1,4 @@
-import { test, expect, type Page } from "@playwright/test";
+import { test, expect, type Page } from "./test";
 
 const NEW_ADMIN_PASSWORD = "Admin@67890xyz";
 
@@ -146,9 +146,12 @@ test.describe.serial("Phase 1 foundation", () => {
     await page.goto("/settings/backup");
     await page.getByRole("button", { name: "Back up now" }).click();
     // Wait for the outcome either way, so a failure reports the server's message instead of a timeout.
-    const outcome = page.getByRole("alert").or(page.getByText(/Backup dms-\d{8}-\d{6}\.dump created/)).first();
+    const outcome = page.getByRole("alert").or(page.getByText(/Backup dms-\d{8}-\d{6}\.tar created/)).first();
     await expect(outcome).toBeVisible({ timeout: 90_000 });
-    await expect(outcome).toHaveText(/Backup dms-\d{8}-\d{6}\.dump created/);
+    await expect(outcome).toHaveText(/Backup dms-\d{8}-\d{6}\.tar created/);
+    // The warning goes with the new backup; the note stays as long as no key is set.
+    await expect(page.getByText(/There is no backup yet|The last backup is older than 26 hours/)).toHaveCount(0);
+    await expect(page.getByText("Backups are not encrypted")).toBeVisible();
   });
 
   test("logout ends the session", async ({ page }) => {

@@ -37,6 +37,6 @@ export async function registerWriteKey(
   if (current !== null && !(previous && sha256(previous) === current)) {
     throw new Error("A different DMS_DB_WRITE_KEY is registered in this database. To rotate it, set DMS_DB_WRITE_KEY_PREVIOUS to the key in use and run `npm run db:register-write-key` again.");
   }
-  await query(`CREATE OR REPLACE FUNCTION dms_app_key_hash() RETURNS TEXT AS $$ SELECT '${hash}'::text $$ LANGUAGE sql STABLE`);
+  await query(`CREATE OR REPLACE FUNCTION dms_app_key_hash() RETURNS TEXT AS $$ SELECT '${hash}'::text $$ LANGUAGE sql STABLE SET search_path = public, pg_temp`);
   return current === null ? "registered" : "rotated";
 }

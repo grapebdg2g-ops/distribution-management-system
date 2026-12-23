@@ -1,31 +1,13 @@
 #!/usr/bin/env bash
-# Database backup: pg_dump (custom, compressed format) into BACKUP_DIR, keeping the newest BACKUP_KEEP files.
+# Backup of the database and the uploaded files into one archive in BACKUP_DIR, keeping the newest BACKUP_KEEP.
+# With BACKUP_RECIPIENT it is encrypted; with BACKUP_COPY_TO it is also copied away from this server (.env.example).
 #
-#   scripts/backup.sh                  # uses DATABASE_URL from .env / environment
+#   scripts/backup.sh                  # DATABASE_URL, UPLOAD_DIR, BACKUP_DIR and BACKUP_KEEP from .env / environment
 #   BACKUP_KEEP=30 scripts/backup.sh
 #
-# Schedule nightly, e.g. crontab:  30 2 * * *  cd /path/to/dms && scripts/backup.sh >> backups/backup.log 2>&1
-# Files are named dms-YYYYMMDD-HHMMSS.dump (UTC), the same as backups made from Settings → Backup.
+# Schedule it nightly: deploy/dms-backup.timer (docs/DEPLOYMENT.md).
+# Files are named dms-YYYYMMDD-HHMMSS.tar or .tar.age (UTC), the same as backups made from Settings → Backup.
+# Exit code: 0 = complete; 3 = written, but a stored file is missing or changed, or the copy failed (see the output); 1 = no backup.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-
-while IFS='=' read -r -d '' key value; do export "$key=$value"; done < <(node scripts/pg-env.mjs)
-
-BACKUP_DIR="${BACKUP_DIR:-./backups}"
-BACKUP_KEEP="${BACKUP_KEEP:-14}"
-mkdir -p "$BACKUP_DIR"
-chmod 700 "$BACKUP_DIR"
-
-file="$BACKUP_DIR/dms-$(date -u +%Y%m%d-%H%M%S).dump"
-tmp="$file.partial"
-trap 'rm -f "$tmp"' EXIT
-
-pg_dump --format=custom --no-owner --file "$tmp"
-pg_restore --list "$tmp" > /dev/null   # proves the archive is readable before it counts as a backup
-mv "$tmp" "$file"
-chmod 600 "$file"
-echo "Backup written: $file ($(du -h "$file" | cut -f1))"
-
-# Retention: keep the newest $BACKUP_KEEP backups (names sort chronologically).
-mapfile -t old < <(ls -1 "$BACKUP_DIR" | grep -E '^dms-[0-9]{8}-[0-9]{6}\.dump$' | sort -r | tail -n +"$((BACKUP_KEEP + 1))")
-for f in "${old[@]}"; do rm -f -- "$BACKUP_DIR/$f"; echo "Removed old backup: $f"; done
+exec node_modules/.bin/tsx scripts/backup.ts

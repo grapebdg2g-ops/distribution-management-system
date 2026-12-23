@@ -2,6 +2,7 @@ import "server-only";
 import { randomUUID } from "node:crypto";
 import { prisma, withTx, Prisma, type Db, type Tx } from "../../db";
 import { AppError, notFound, rule } from "../../errors";
+import { removeAllAttachments, removeFiles, type RemovedFile } from "../attachments/service";
 import { audit } from "../../audit";
 import { parseInput } from "../../validate";
 import type { AuthContext } from "../../auth/session";
@@ -214,14 +215,18 @@ export async function updatePurchase(actor: AuthContext, id: string, raw: unknow
 }
 
 export async function deletePurchase(actor: AuthContext, id: string, meta: Meta) {
-  return withTx(async (tx) => {
+  let files: RemovedFile[] = [];
+  const result = await withTx(async (tx) => {
     const before = await lockDraft(tx, id);
     if (before.status !== "DRAFT") throw rule("Posted purchases are never deleted. Use a purchase return or reverse the purchase.");
     await tx.approvalRequest.updateMany({ where: { entity: "Purchase", entityId: id, status: "PENDING" }, data: { status: "CANCELLED", decisionNote: "Draft deleted" } });
+    files = await removeAllAttachments(tx, "PURCHASE", id);
     await tx.purchase.delete({ where: { id } });
-    await audit(tx, { userId: actor.user.id, action: "DELETE", entity: "Purchase", entityId: id, before, ...meta });
+    await audit(tx, { userId: actor.user.id, action: "DELETE", entity: "Purchase", entityId: id, before: { ...before, attachments: files.map((f) => f.fileName) }, ...meta });
     return { id };
   });
+  await removeFiles(files);
+  return result;
 }
 
 // ───────────────────────────── Posting ─────────────────────────────

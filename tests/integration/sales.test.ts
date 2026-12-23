@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { prisma } from "@/server/db";
+import { ownerDb } from "../owner-db";
 import { createSale, getSale, postSale, requestSaleApproval, reverseSale, setDeliveryStatus, updateSale, withdrawSaleApprovals, deleteSale } from "@/server/modules/sales/service";
 import { decide } from "@/server/modules/approvals/decide";
 import { createCustomer } from "@/server/modules/customers/service";
@@ -332,10 +333,10 @@ describe("posted invoices are immutable; corrections by reversal", () => {
     await expect(updateSale(admin, s.id, draft(), meta)).rejects.toThrow(/Only draft/);
     await expect(deleteSale(admin, s.id, meta)).rejects.toThrow(/never deleted/);
     await expect(prisma.sale.update({ where: { id: s.id }, data: { grandTotal: "1" } })).rejects.toThrow(/DMS_IMMUTABLE/);
-    await expect(prisma.sale.delete({ where: { id: s.id } })).rejects.toThrow(/DMS_IMMUTABLE/);
+    await expect(ownerDb.sale.delete({ where: { id: s.id } })).rejects.toThrow(/DMS_IMMUTABLE/);
     const item = await prisma.saleItem.findFirstOrThrow({ where: { saleId: s.id } });
     await expect(prisma.saleItem.update({ where: { id: item.id }, data: { qty: "1" } })).rejects.toThrow(/DMS_IMMUTABLE/);
-    await expect(prisma.saleItem.delete({ where: { id: item.id } })).rejects.toThrow(/DMS_IMMUTABLE/);
+    await expect(ownerDb.saleItem.delete({ where: { id: item.id } })).rejects.toThrow(/DMS_IMMUTABLE/);
     const wh = await prisma.warehouse.findFirstOrThrow();
     await expect(prisma.sale.create({ data: { invoiceNo: "X-1", date: new Date(), channel: "RETAIL", customerId: dealer.id, warehouseId: wh.id, subtotal: "0", grandTotal: "0", status: "POSTED", createdById: admin.user.id } })).rejects.toThrow(/DMS_SALE_INVALID/);
   });

@@ -6,6 +6,7 @@
  */
 import { beforeAll, describe, expect, it } from "vitest";
 import { prisma, withTx } from "@/server/db";
+import { ownerDb } from "../owner-db";
 import { createStructure } from "@/server/modules/salary/structures";
 import { generateSheet, getSheet, listSheets, employeeSalaryLines, salaryApprovals, submitSheet } from "@/server/modules/salary/sheets";
 import { reverseSheet } from "@/server/modules/salary/reversals";
@@ -685,7 +686,7 @@ describe("concurrency", () => {
 
 // ---------------------------------------------------------------------------------------------------------------
 describe("db:verify", () => {
-  const tamper = (table: string, sql: string) => prisma.$transaction(async (tx) => {
+  const tamper = (table: string, sql: string) => ownerDb.$transaction(async (tx) => {
     await tx.$executeRawUnsafe(`ALTER TABLE "${table}" DISABLE TRIGGER USER`);
     await tx.$executeRawUnsafe(sql);
     await tx.$executeRawUnsafe(`ALTER TABLE "${table}" ENABLE TRIGGER USER`);
@@ -721,6 +722,6 @@ describe("db:verify", () => {
   it("every check passes after the whole workflow", async () => {
     const results = await runChecks(url);
     expect(results.filter((r) => !r.ok)).toEqual([]);
-    expect(results.length).toBe(58); // + 2 Phase 5 Step 7 messaging checks + 8 Phase 5 Step 9 field-cash, assignment and opt-out checks + 1 Step 10a commission payment reversal check
+    expect(results.length).toBe(62); // + 1 Phase 6 attachment check + 2 Phase 6 reversal checks // + 2 Phase 5 Step 7 messaging checks + 8 Phase 5 Step 9 field-cash, assignment and opt-out checks + 1 Step 10a commission payment reversal check + 1 Phase 6 database role check
   });
 });

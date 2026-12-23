@@ -5,6 +5,7 @@
  */
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { prisma } from "@/server/db";
+import { ownerDb } from "../owner-db";
 import { createCustomer, updateCustomer } from "@/server/modules/customers/service";
 import { createSale, postSale } from "@/server/modules/sales/service";
 import { createCollection } from "@/server/modules/sales/collections";
@@ -125,15 +126,15 @@ describe("payment received (office and field collections)", () => {
 
   it("a failure while queueing never fails the collection", async () => {
     await on(["notify.smsPayment"]);
-    await prisma.$executeRawUnsafe(`ALTER TABLE "sms_logs" DISABLE TRIGGER USER`);
-    await prisma.$executeRawUnsafe(`ALTER TABLE "sms_logs" ADD CONSTRAINT "t_block" CHECK ("event" <> 'PAYMENT_RECEIVED') NOT VALID`);
+    await ownerDb.$executeRawUnsafe(`ALTER TABLE "sms_logs" DISABLE TRIGGER USER`);
+    await ownerDb.$executeRawUnsafe(`ALTER TABLE "sms_logs" ADD CONSTRAINT "t_block" CHECK ("event" <> 'PAYMENT_RECEIVED') NOT VALID`);
     try {
       const c = await createCollection(admin, { date: TODAY, customerId: dealer.id, moneyAccountId: cashId, amount: "5" }, meta);
       expect(await prisma.salesPayment.count({ where: { id: c.id } })).toBe(1);
       expect(await prisma.messageLog.count({ where: { entityId: c.id } })).toBe(0);
     } finally {
-      await prisma.$executeRawUnsafe(`ALTER TABLE "sms_logs" DROP CONSTRAINT "t_block"`);
-      await prisma.$executeRawUnsafe(`ALTER TABLE "sms_logs" ENABLE TRIGGER USER`);
+      await ownerDb.$executeRawUnsafe(`ALTER TABLE "sms_logs" DROP CONSTRAINT "t_block"`);
+      await ownerDb.$executeRawUnsafe(`ALTER TABLE "sms_logs" ENABLE TRIGGER USER`);
     }
     await ledgersOk();
   });
@@ -247,9 +248,9 @@ describe("due reminders", () => {
     expect(again.lines.find((l) => l.customerId === late.id)).toMatchObject({ status: "skip", reason: "reminded recently" });
     expect(await fail(queueReminders(admin, { channels: ["SMS"], minDue: "100" }, meta))).toMatch(/No customer in this selection/);
     await updateSettings(admin, { "messaging.reminderRepeatDays": 1 }, meta);
-    await prisma.$executeRawUnsafe(`ALTER TABLE "sms_logs" DISABLE TRIGGER USER`);
+    await ownerDb.$executeRawUnsafe(`ALTER TABLE "sms_logs" DISABLE TRIGGER USER`);
     await prisma.$executeRawUnsafe(`UPDATE "sms_logs" SET "createdAt" = now() - interval '2 days' WHERE "batchId" = '${r.id}'`);
-    await prisma.$executeRawUnsafe(`ALTER TABLE "sms_logs" ENABLE TRIGGER USER`);
+    await ownerDb.$executeRawUnsafe(`ALTER TABLE "sms_logs" ENABLE TRIGGER USER`);
     expect((await previewReminders(admin, { channels: ["SMS"], minDue: "100" })).lines.find((l) => l.customerId === late.id)!.status).toBe("send");
     await updateSettings(admin, { "messaging.reminderRepeatDays": 7 }, meta);
     await ledgersOk();

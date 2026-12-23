@@ -26,8 +26,7 @@ export default async function ReportPrintPage({ params, searchParams }: { params
     : null;
   const s = await reportStamp(auth);
   return (
-    <div className="mx-auto max-w-6xl p-6 text-xs text-black print:max-w-none print:p-0">
-      <style>{`@page { size: A4 ${t && t.columns.length > 6 ? "landscape" : "portrait"}; margin: 12mm; } @media print { body { background: #fff; } }`}</style>
+    <div className={`${t && t.columns.length > 6 ? "paper-a4-landscape" : "paper-a4-portrait"} mx-auto max-w-6xl p-6 text-xs text-black print:max-w-none print:p-0`}>
       <PrintControls />
       {!t && <p role="alert">{problem}</p>}
       {t && (

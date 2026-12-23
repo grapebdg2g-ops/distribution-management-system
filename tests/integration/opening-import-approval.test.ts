@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { prisma } from "@/server/db";
+import { ownerDb } from "../owner-db";
 import { cancelImport, commitImport, getImport, submitImport, uploadImport } from "@/server/modules/imports/service";
 import { decide } from "@/server/modules/approvals/decide";
 import { createPurchase, postPurchase } from "@/server/modules/purchases/service";
@@ -145,13 +146,13 @@ describe("independence, re-validation and protection of posted opening imports",
     await decide(accountant, (await pending(sup.id)).id, "APPROVED", null, meta);
 
     const line = await prisma.journalLine.findFirstOrThrow({ where: { journalEntry: { sourceId: stock.id } } });
-    await expect(prisma.journalLine.update({ where: { id: line.id }, data: { memo: "edited" } })).rejects.toThrow();
+    await expect(ownerDb.journalLine.update({ where: { id: line.id }, data: { memo: "edited" } })).rejects.toThrow();
     const mv = await prisma.stockMovement.findFirstOrThrow({ where: { sourceId: stock.id } });
-    await expect(prisma.stockMovement.update({ where: { id: mv.id }, data: { qty: "99" } })).rejects.toThrow();
+    await expect(ownerDb.stockMovement.update({ where: { id: mv.id }, data: { qty: "99" } })).rejects.toThrow();
     await expect(prisma.supplier.update({ where: { id: supplierId }, data: { openingBalance: "0" } })).rejects.toThrow(/DMS_OPENING_BALANCE_POSTED/);
     await expect(prisma.supplier.update({ where: { id: supplierId }, data: { contactPerson: "Abdul" } })).resolves.toBeTruthy(); // other fields still editable
     await expect(prisma.importJob.update({ where: { id: stock.id }, data: { validRows: 5 } })).rejects.toThrow(/DMS_IMPORT_COMMITTED/);
-    await expect(prisma.importJob.delete({ where: { id: stock.id } })).rejects.toThrow(/DMS_IMPORT_COMMITTED/);
+    await expect(ownerDb.importJob.delete({ where: { id: stock.id } })).rejects.toThrow(/DMS_IMPORT_COMMITTED/);
     await expect(cancelImport(uploader, stock.id, meta)).rejects.toMatchObject({ code: "BUSINESS_RULE" });
     await ledgersOk();
   });

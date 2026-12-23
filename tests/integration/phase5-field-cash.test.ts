@@ -5,6 +5,7 @@
  */
 import { beforeEach, describe, expect, it } from "vitest";
 import { prisma, withTx } from "@/server/db";
+import { ownerDb } from "../owner-db";
 import { createRep, setRepUser } from "@/server/modules/sr/service";
 import { setCustomerRep } from "@/server/modules/sr/assignments";
 import { createCustomer } from "@/server/modules/customers/service";
@@ -186,7 +187,7 @@ describe("field collection entry and posting (B3, C2)", () => {
     expect(await fail(postFieldCollection(poster.auth, fc.id, meta))).toMatch(/cancelled/);
     // Cancelled is final; the row is never deleted.
     await expect(prisma.$executeRaw`UPDATE "field_collections" SET "status" = 'PENDING' WHERE "id" = ${fc.id}`).rejects.toThrow(/DMS_IMMUTABLE/);
-    await expect(prisma.$executeRaw`DELETE FROM "field_collections" WHERE "id" = ${fc.id}`).rejects.toThrow(/never deleted/);
+    await expect(ownerDb.$executeRaw`DELETE FROM "field_collections" WHERE "id" = ${fc.id}`).rejects.toThrow(/never deleted/);
     const fc2 = await createFieldCollection(entry.auth, { date: TODAY, customerId: rahim.id, amount: "20" }, meta);
     await cancelFieldCollection(poster.auth, fc2.id, { reason: "Wrong customer" }, meta);
   });
@@ -214,7 +215,7 @@ describe("database guards (direct SQL)", () => {
     // Deposits only by an sr:POST user, never deleted.
     await collect(rahim.id, "30");
     const d = await createDeposit(poster.auth, { date: TODAY, repId: kamal.id, moneyAccountId: cashId, amount: "30" }, meta);
-    await expect(prisma.$executeRaw`DELETE FROM "sr_deposits" WHERE "id" = ${d.id}`).rejects.toThrow(/never deleted/);
+    await expect(ownerDb.$executeRaw`DELETE FROM "sr_deposits" WHERE "id" = ${d.id}`).rejects.toThrow(/never deleted/);
     await expect(prisma.$executeRaw`UPDATE "sr_deposits" SET "amount" = 1 WHERE "id" = ${d.id}`).rejects.toThrow(/DMS_IMMUTABLE/);
   });
 });
@@ -352,8 +353,8 @@ describe("shortage write-offs and commission offsets (B3)", () => {
     expect((await repBalance(prisma, kamal.id, "COMMISSION_PAYABLE")).toFixed(2)).toBe("20.00");
     // A decided document is final; documents are never deleted.
     await expect(prisma.$executeRaw`UPDATE "commission_offsets" SET "status" = 'PENDING' WHERE "id" = ${off2.id}`).rejects.toThrow(/DMS_IMMUTABLE/);
-    await expect(prisma.$executeRaw`DELETE FROM "sr_write_offs" WHERE "id" = ${w.id}`).rejects.toThrow(/never deleted/);
-    await expect(prisma.$executeRaw`DELETE FROM "commission_offsets" WHERE "id" = ${off2.id}`).rejects.toThrow(/never deleted/);
+    await expect(ownerDb.$executeRaw`DELETE FROM "sr_write_offs" WHERE "id" = ${w.id}`).rejects.toThrow(/never deleted/);
+    await expect(ownerDb.$executeRaw`DELETE FROM "commission_offsets" WHERE "id" = ${off2.id}`).rejects.toThrow(/never deleted/);
     await expect(prisma.$executeRaw`UPDATE "commission_offsets" SET "amount" = "amount" + 1 WHERE "id" = ${off2.id}`).rejects.toThrow(/DMS_IMMUTABLE/);
     // Direct SQL cannot post a pending request without the approval.
     const pend = await requestAdjustment(poster.auth, "writeOff", { date: TODAY, repId: nasir.id, amount: "0.01", reason: "x".repeat(6) }, meta).catch((e: Error) => e.message);

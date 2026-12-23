@@ -1,6 +1,7 @@
 import { execFileSync } from "node:child_process";
-import { test, expect, type Page } from "@playwright/test";
+import { test, expect, type Page } from "./test";
 import { testWriteKey } from "../test-write-key";
+import { appUrl } from "../app-url";
 import { signIn } from "./session";
 
 /**
@@ -20,7 +21,7 @@ let batchUrl = "";
 
 function runWorker(): { sent: number; retried: number; failed: number } {
   const out = execFileSync("npx", ["tsx", "--conditions=react-server", "tests/e2e/run-worker.ts"], {
-    env: { ...process.env, DATABASE_URL: E2E_DB, DMS_DB_WRITE_KEY: testWriteKey(E2E_DB), SMS_DRIVER: "log", SMTP_HOST: "smtp.e2e.invalid", SMTP_FROM: "no-reply@e2e.invalid", SMTP_USER: "", SMTP_PASSWORD: "" },
+    env: { ...process.env, DATABASE_URL: appUrl(E2E_DB), DMS_DB_WRITE_KEY: testWriteKey(E2E_DB), SMS_DRIVER: "log", SMTP_HOST: "smtp.e2e.invalid", SMTP_FROM: "no-reply@e2e.invalid", SMTP_USER: "", SMTP_PASSWORD: "" },
     encoding: "utf8",
   });
   return JSON.parse(out.match(/^RESULT (.*)$/m)![1]);

@@ -5,7 +5,8 @@
  * were (Q2) and listed once in employee_p2_legacy_inactive. No NID and no salary on a profile (S13, B2).
  */
 import { beforeAll, describe, expect, it } from "vitest";
-import { prisma, withTx } from "@/server/db";
+import { prisma } from "@/server/db";
+import { ownerDb, ownerTx } from "../owner-db";
 import { createEmployee, employeeHistory, getEmployee, setEmployeeUser, updateEmployee } from "@/server/modules/staff/service";
 import { createRep, getRep, updateRep } from "@/server/modules/sr/service";
 import { runChecks } from "../../scripts/verify-ledgers";
@@ -23,7 +24,7 @@ let viewer: Who; // staff: VIEW only (Accountant)
 
 const fail = async (p: Promise<unknown>) => { try { await p; } catch (e) { return (e as Error).message; } throw new Error("expected a refusal"); };
 const fieldErrors = async (p: Promise<unknown>) => { try { await p; } catch (e) { return (e as { details?: { fieldErrors?: Record<string, string[]> } }).details?.fieldErrors ?? {}; } throw new Error("expected a refusal"); };
-const sqlFail = (sql: string) => fail(prisma.$executeRawUnsafe(sql));
+const sqlFail = (sql: string) => fail(ownerDb.$executeRawUnsafe(sql));
 const d = (iso: string) => new Date(`${iso}T00:00:00.000Z`);
 const url = process.env.DATABASE_URL!;
 
@@ -39,7 +40,7 @@ async function edit(id: string, patch: Record<string, unknown>, by: Who = manage
 }
 /** A row as one from before migration 20261220001000 would be: inactive without an exit date (test database only). */
 async function legacyInactive(id: string, listed: boolean) {
-  await withTx(async (tx) => {
+  await ownerTx(async (tx) => {
     await tx.$executeRawUnsafe(`ALTER TABLE "employees" DISABLE TRIGGER "employees_guard"`);
     await tx.$executeRawUnsafe(`UPDATE "employees" SET "status" = 'INACTIVE', "exitDate" = NULL WHERE "id" = '${id}'`);
     await tx.$executeRawUnsafe(`ALTER TABLE "employees" ENABLE TRIGGER "employees_guard"`);

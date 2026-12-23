@@ -20,8 +20,11 @@ concurrency:
 env:
   NODE_VERSION: "22"
   NEXT_TELEMETRY_DISABLED: "1"
-  DATABASE_URL: postgresql://postgres@localhost:5432/dms_ci
+  DATABASE_URL: postgresql://dms_app@localhost:5432/dms_ci
+  DATABASE_OWNER_URL: postgresql://postgres@localhost:5432/dms_ci
   TEST_DATABASE_URL: postgresql://postgres@localhost:5432/dms_test
+  # The application runs as its own ordinary role, never as the owner of the tables (OD-42).
+  TEST_APP_USER: dms_app
   APP_URL: http://localhost:3000
   UPLOAD_DIR: ./storage/uploads
   BACKUP_DIR: ./storage/ci-backups
@@ -49,6 +52,8 @@ jobs:
           cache: npm
       - name: Install dependencies
         run: npm ci
+      - name: Programs that encrypt and copy backups
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq age rclone
 
       # Prisma applies migrations in folder-name order. A new migration must sort after every
       # migration that already exists on the target branch, and existing migrations must not be
@@ -63,7 +68,7 @@ jobs:
         run: npx prisma generate
       - name: Create databases
         run: |
-          psql -h localhost -U postgres -c "CREATE DATABASE dms_ci" -c "CREATE DATABASE dms_test"
+          psql -h localhost -U postgres -c "CREATE ROLE dms_app LOGIN" -c "CREATE DATABASE dms_ci" -c "CREATE DATABASE dms_test"
           echo "SEED_ADMIN_PASSWORD=ci-$(openssl rand -hex 16)" >> "$GITHUB_ENV"
           # The application's database write key (migration 20261219001100), new for every run.
           echo "DMS_DB_WRITE_KEY=ci-$(openssl rand -hex 32)" >> "$GITHUB_ENV"
@@ -81,7 +86,7 @@ jobs:
       # schema.prisma, seed twice (the seed must be idempotent), then run the ledger checks.
       - name: Migrations on a fresh database
         run: |
-          npx prisma migrate deploy
+          npm run db:migrate
           npx prisma migrate status
           npx prisma migrate diff --from-config-datasource --to-schema prisma/schema.prisma --exit-code
           npm run db:seed
@@ -117,6 +122,8 @@ jobs:
         run: echo "DMS_DB_WRITE_KEY=ci-$(openssl rand -hex 32)" >> "$GITHUB_ENV"
       - name: Install Chromium for Playwright
         run: npx playwright install --with-deps chromium
+      - name: Application's database role
+        run: psql -h localhost -U postgres -c "CREATE ROLE dms_app LOGIN"
       - name: Production build
         run: npm run build
       - name: End-to-end tests

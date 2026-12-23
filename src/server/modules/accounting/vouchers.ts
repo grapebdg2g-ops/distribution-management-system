@@ -1,6 +1,7 @@
 import "server-only";
 import { prisma, withTx, Prisma, type Tx } from "../../db";
 import { AppError, forbidden, notFound, rule } from "../../errors";
+import { removeAllAttachments, removeFiles, type RemovedFile } from "../attachments/service";
 import { audit } from "../../audit";
 import { parseInput } from "../../validate";
 import { can, type AuthContext } from "../../auth/session";
@@ -150,13 +151,17 @@ export async function updateVoucher(actor: AuthContext, id: string, raw: unknown
 }
 
 export async function deleteVoucher(actor: AuthContext, id: string, meta: Meta) {
-  return withTx(async (tx) => {
+  let files: RemovedFile[] = [];
+  const result = await withTx(async (tx) => {
     const v = await lockVoucher(tx, id);
     if (v.status !== "DRAFT") throw rule("Only a draft voucher can be deleted; reverse a posted one");
+    files = await removeAllAttachments(tx, "VOUCHER", id);
     await tx.voucher.delete({ where: { id } });
-    await audit(tx, { userId: actor.user.id, action: "DELETE", entity: "Voucher", entityId: id, before: { type: v.type, date: dbDateToISO(v.date), amount: v.amount.toString() }, ...meta });
+    await audit(tx, { userId: actor.user.id, action: "DELETE", entity: "Voucher", entityId: id, before: { type: v.type, date: dbDateToISO(v.date), amount: v.amount.toString(), attachments: files.map((f) => f.fileName) }, ...meta });
     return { id, deleted: true };
   });
+  await removeFiles(files);
+  return result;
 }
 
 // ───────────────────────────── Posting ─────────────────────────────

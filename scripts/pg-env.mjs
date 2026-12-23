@@ -1,8 +1,9 @@
-// Prints libpq connection variables (NUL-separated KEY=VALUE) parsed from DATABASE_URL.
+// Prints libpq connection variables (NUL-separated KEY=VALUE) parsed from DATABASE_URL,
+// or with --owner from the owner's connection (scripts/owner-env.mjs).
 // Used by backup.sh / restore.sh so the password travels in the environment, never on a command line.
-import "dotenv/config";
+import { ownerUrl } from "./owner-env.mjs";
 
-const raw = process.argv[2] || process.env.DATABASE_URL;
+const raw = process.argv[2] === "--owner" ? ownerUrl() : process.argv[2] || process.env.DATABASE_URL;
 if (!raw) {
   console.error("DATABASE_URL is not set (put it in .env or the environment).");
   process.exit(1);

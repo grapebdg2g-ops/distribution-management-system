@@ -93,7 +93,7 @@ erDiagram
 | accounts, chart_of_accounts | `accounts` = money accounts (Cash/Bank/bKash/Nagad) each linked 1:1 to a COA leaf | |
 | journal_entries, journal_entry_lines | same | the single source of financial truth |
 | transactions | `transactions` = manual vouchers (Receipt/Payment/Contra/Journal) | |
-| expenses, incomes | same + `expense_categories`, `income_categories` (each → COA account), `attachments` | |
+| expenses, incomes | same + `expense_categories`, `income_categories` (each → COA account); `attachments`: §15 | |
 | employees, sales_representatives, commissions | same + `rep_customer_assignments`, `sales_targets`, `commission_rules` | |
 | notifications, sms_logs | same (`sms_logs` holds SMS **and** email history, column `channel`; from Phase 5 Step 7 also the outbox) + `message_templates`, `message_batches` | |
 | audit_logs, system_settings | same + `company`, `financial_years`, `document_sequences`, `idempotency_keys` | |
@@ -334,12 +334,12 @@ Phase 1–2 (8), Phase 3 (9) and Phase 4 (10). The Phase 4 checks:
 
 Each failure names the records it found. The year-end close check runs all 27 checks and refuses to close while any fails.
 
-### Limits of the database protection (until Phase 6)
+### Limits of the database protection
 The triggers above refuse every ordinary `INSERT`, `UPDATE`, `DELETE`, `TRUNCATE` and `COPY` that would change a posted record, whatever program sends it, and the application's database role cannot switch them off for its session (`session_replication_role` needs a superuser; tested both ways: refused for the normal application role, while CI's superuser test database shows that a superuser can). They are **not tamper-proof**:
 
-- The application connects as the role that **owns** the tables (README: the database is created `OWNER dms`). An owner can `ALTER TABLE … DISABLE TRIGGER`, drop or replace a trigger function, or drop a table. Anyone holding the application's database credentials, or a PostgreSQL superuser, can therefore still change posted data. Phase 6 (deployment) will separate a migration-owner role from a runtime role that has only data privileges.
+- **Closed in Phase 6 Step 1 (OD-42):** the application used to connect as the role that owns the tables. It now has its own role that only reads and writes rows (section 13), so its login can no longer disable a trigger, replace a function or drop a table. The **owner's** login and a PostgreSQL superuser still can: keep `.env.owner` away from the running server.
 - Approval requests and audit entries need the application's write key (migration `…001100`). Without it, plain SQL can neither insert an approval request (pending or decided), nor decide, cancel, change or delete one, nor add an audit entry. With it — that is, for anyone who holds **both** the application server's environment (`DMS_DB_WRITE_KEY`) and the database login — the workflow rules still hold (pending first, a second entitled and active person decides, decided requests never change), but such a person can act in the name of any entitled user, as the application itself does after checking the session. The database checks who decides; it cannot check that that user really pressed the button. Keep the key only in the server's environment, never in the repository, and rotate it if it may have leaked (`.env.example`).
-- The owner role can also replace `dms_app_key_hash()` (registering a key of its own) with DDL, the same class of change as disabling a trigger above; Phase 6's separate roles close this too.
+- The owner's role can also replace `dms_app_key_hash()` (registering a key of its own); the application's role cannot.
 - The key travels to PostgreSQL as a bound parameter, so it does not appear in `pg_stat_activity` or in statement logs; a server configured to log bind parameters (`log_parameter_max_length`, `auto_explain` with parameters) would record it, so do not enable that in production. The web server and the worker at their start, and `db:verify`, warn for each of `log_parameter_max_length` and `log_parameter_max_length_on_error` that is not `0` or cannot be read (P5-Q20). PostgreSQL's own default for the first is `-1`, so **set both once on every production server**, as the PostgreSQL superuser:
 
   ```sql
@@ -359,7 +359,7 @@ So: protect the database credentials, take regular backups, and run `npm run db:
 
 1. `scripts/backup.sh` (or Settings → Backup) immediately before the upgrade, with the application stopped.
 2. Set `DMS_DB_WRITE_KEY` in the server's environment (`openssl rand -hex 32`; at least 32 characters). `npx prisma migrate deploy`, then `npm run db:seed` (idempotent: safe to run again; it also registers the write key — or run `npm run db:register-write-key`) and `npm run db:verify` (every check must pass: 27 at the end of Phase 4, 58 at the end of Phase 5). Start the application only after the key is registered: until then the database refuses every approval and audit write, and the application refuses to open a transaction without the key.
-3. If a migration fails: do not edit the migration and do not mark it applied. Run `scripts/restore.sh <backup>`: inside one transaction it empties the schema and restores the backup, so the half-applied objects are removed and, if anything goes wrong, the database is left as it was. After restoring, the script applies pending migrations again, runs the seed when the backup is from an older version (Phase 5 Step 10b; it needs `DMS_DB_WRITE_KEY` and `SEED_ADMIN_PASSWORD` as in an upgrade) and runs `db:verify`. A migration that refuses old data (`DMS_…_MIGRATION`) stops the upgrade after the earlier migrations, so this restore is needed there too; if the cause is still there the same migration fails again and the database is again restorable. Fix the cause (for example a conflicting object created by hand), restore, and deploy again.
+3. If a migration fails: do not edit the migration and do not mark it applied. Run `scripts/restore.sh <backup>`: inside one transaction it empties the schema and restores the backup, so the half-applied objects are removed and, if anything goes wrong, the database is left as it was. After restoring, the script applies pending migrations again, runs the seed when the backup is from an older version (Phase 5 Step 10b; it needs `DMS_DB_WRITE_KEY` as in an upgrade, and `SEED_ADMIN_PASSWORD` only when there is no Super Admin yet) and runs `db:verify`. A migration that refuses old data (`DMS_…_MIGRATION`) stops the upgrade after the earlier migrations, so this restore is needed there too; if the cause is still there the same migration fails again and the database is again restorable. Fix the cause (for example a conflicting object created by hand), restore, and deploy again.
 
 The Step 11 upgrade test exercised all of this on a copy of a Phase 3 database (see DEVELOPMENT.md, "Phase 4 test results"); Phase 5 Step 10b did the same from Phase 4 (docs/PHASE5_STEP10_PLAN.md §10).
 
@@ -392,3 +392,49 @@ Plan: docs/PHASE5_PLAN.md. Forward-only; the 23 Phase 1–4 migrations are uncha
 **Seed (idempotent, additive):** account **6860 SR/DSR Cash Shortage Write-off** (expense, under 6000, system key `SR_SHORTAGE_WRITE_OFF`, B7); if code 6860 is already used by a Settings-created account the seed stops with a message instead of using it. New permission modules `salary` (VIEW, CREATE, POST, APPROVE, EXPORT, PRINT) and `field_collections` (CREATE). A permission key that did not exist before the run is granted once to the existing system roles whose default matrix holds it — `salary:*` to Admin and Accountant, `field_collections:CREATE` to Admin, Accountant and Sales Representative (Super Admin holds everything) — and no other grant is added or removed; a later edit in Settings → Roles is respected.
 
 **Salary masking (Step 6e; S11, P6, Q4; no migration).** Readers without `salary:VIEW` never receive salary identity or document data; the classification is the 6a function `dms_is_salary_entry(entry_id)` (source `SALARY` / `SALARY_PAYMENT`, or a `REVERSAL` of one), applied in the services (`src/server/modules/salary/masking.ts`) before rows reach a page, the API or a CSV. General Ledger and Cashbook: all salary lines of the account on one date become one row `Salary — restricted` with that date's debit and credit totals (no entry number, document, memo, party or employee); running balances, opening, closing and totals equal the unmasked figures. Dashboard recent transactions: salary entries collapsed per date and source. Audit-logs viewer: for salary entities and `JournalEntry` entries of salary journals, record id and before / after read `Salary — restricted` (OD-13); entries are never hidden. Account totals (trial balance, P&L, balance sheet, cash position, cash flow) are unchanged; cash flow shows salary payments as operating "Salaries paid" (OD-11). **Accepted residual risk (Q4):** when an account and date hold a single salary payment, its aggregated row equals that payment; identity and document data stay hidden. Backups contain the whole database, as for every table (not a report). Step 6f (no migration) added an endpoint-walk test: every `GET` API route, called as Manager, Sales Manager and an accounting-only custom role on salary test data, returns no salary identity or document data.
+
+## 13. Database roles and search path (Phase 6 Step 1, OD-42)
+
+Migration `20261223000000_phase6_function_search_path`; rights: `prisma/seed/app-role.ts`, set by `npm run db:grant`.
+
+| Right of the application's role | Tables |
+|---|---|
+| SELECT | All |
+| INSERT | All except `_prisma_migrations` |
+| UPDATE | All except `_prisma_migrations`, `audit_logs`, `journal_entry_lines`, `login_history`, `stock_movements` |
+| DELETE | Only the tables the application deletes from (`DELETE_TABLES`; a test compares the list with the source). The guards still refuse it for posted documents |
+| TRUNCATE, structure, temporary tables, `setval` | None |
+
+- **Fixed search path.** Every function has `SET search_path = public, pg_temp`. Otherwise PostgreSQL looks among the session's temporary tables first, and a temporary table named like a real one could mislead a guard. **A migration that creates or replaces a function must add this line**; `CREATE OR REPLACE` drops the setting. `db:verify` names any function without it.
+- **Backups** are made with the application's role and contain no rights (`--no-privileges`); a restore needs the owner and sets the rights again.
+- **`db:verify`** has one check more (59 with Step 1). It belongs to the installation, not to the books, so the year-end close does not run it.
+- **Remaining limit:** whoever holds the application's login **and** `DMS_DB_WRITE_KEY` can act as an entitled user, as the application does. The workflow rules and the fixed history still bind them.
+
+## 14. Linked reversals (Phase 6 Step 2, OD-43)
+
+Migration `20261224000000_phase6_linked_reversals`. Rule by document type: docs/PHASE6_PLAN.md §14.
+
+| Object | Purpose |
+|---|---|
+| `dms_reversal_problem(entry)` | What is wrong with an entry as a reversal; NULL when nothing is |
+| `dms_unlinked_reversals()` | Every place where the rule is broken; used by the migration itself and by `db:verify` |
+| `jes_reversal_linked` (at commit) | A reversal entry needs its reversed document |
+| `jes_reversed_has_reversal` (at commit) | An entry marked reversed needs its reversal entry |
+| `purchases_reversed_entry`, `purchase_payments_reversed_entry`, `sales_reversed_entry`, `sales_payments_reversed_entry` (at commit) | A document marked reversed needs its reversed entry |
+
+A new document type whose entry can be reversed must be added to `dms_reversal_problem`; until then its reversals are refused.
+
+**Mirror rule (Step 2a, OD-50).** Migration `20261225000000_phase6_mirror_reversals`: `jes_reversal_mirror` (at commit) refuses any reversal entry whose lines are not the exact opposite of the original's; `dms_is_mirror(reversal, original)` compares them. It applies to every document type, present and future.
+
+## 15. Attachments (Phase 6 Step 4, OD-45, OD-46)
+
+Migration `20261226000000_phase6_attachments`. `attachments` belongs to a document by `entity` (PURCHASE, SUPPLIER_PAYMENT, EXPENSE, INCOME, VOUCHER) and `entityId`; the file itself is in `UPLOAD_DIR` under `storagePath` (`attachments/<32 hex>.<type>`).
+
+| Object | Purpose |
+|---|---|
+| CHECK constraints | Kind, size 1 – 5,242,880, SHA-256, file name, and a storage path that agrees with the type; `storagePath` is unique; `uploadedBy` is a user |
+| `attachments_guard` | No update; writes only by the application; the document must exist; at most 5 per document; removal only while it is a draft. It locks the document, so posting and removing cannot cross |
+| `dms_no_truncate` | The table cannot be emptied |
+| `purchases_files`, `transactions_files` | A draft purchase or voucher cannot be deleted while files belong to it |
+
+The database cannot see the disk. `db:verify` reads every file and compares its SHA-256.

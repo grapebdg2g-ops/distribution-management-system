@@ -22,8 +22,7 @@ export default async function ReceiptPage({ params }: { params: Promise<{ id: st
   const n = (v: { toString(): string } | string) => formatNumber(v.toString(), 2);
   const due = s.due ? Number(s.due.due) : 0;
   return (
-    <div className="mx-auto p-4 print:p-0" style={{ width: "80mm" }}>
-      <style>{"@page { size: 80mm auto; margin: 3mm; } @media print { body { background: #fff; } }"}</style>
+    <div className="paper-receipt mx-auto p-4 print:p-0" style={{ width: "80mm" }}>
       <PrintControls />
       <div className="receipt font-mono text-[11px] leading-snug text-black" data-testid="receipt">
         <div className="text-center">

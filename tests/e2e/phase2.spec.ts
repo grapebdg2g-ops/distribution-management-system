@@ -1,4 +1,4 @@
-import { test, expect, type Page } from "@playwright/test";
+import { test, expect, type Page } from "./test";
 
 /** Runs after phase1.spec.ts, which sets these passwords and creates "rina" (Data Entry Operator). */
 const ADMIN = { username: "superadmin", password: "Admin@67890xyz" };

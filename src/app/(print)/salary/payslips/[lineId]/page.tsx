@@ -22,8 +22,7 @@ export default async function PayslipPage({ params }: { params: Promise<{ lineId
   const allowances = p.components.filter((c) => c.type === "ALLOWANCE");
   const deductions = p.components.filter((c) => c.type === "DEDUCTION");
   return (
-    <div className="mx-auto max-w-3xl p-6 text-sm text-black print:p-0">
-      <style>{"@page { size: A4; margin: 15mm; } @media print { body { background: #fff; } }"}</style>
+    <div className="paper-payslip mx-auto max-w-3xl p-6 text-sm text-black print:p-0">
       <PrintControls><a href={`/api/v1/salary/payslips/${p.lineId}?format=pdf`} className="rounded-md border border-zinc-300 px-3 py-1.5 text-sm text-zinc-700 hover:bg-zinc-50">Download PDF</a></PrintControls>
       <div data-testid="payslip">
         <header className="mb-4 border-b border-zinc-300 pb-3 text-center">

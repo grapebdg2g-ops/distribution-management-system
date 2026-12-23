@@ -10,6 +10,7 @@ import { readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { beforeAll, describe, expect, it } from "vitest";
 import { prisma, withTx, type Tx } from "@/server/db";
+import { ownerDb, ownerTx } from "../owner-db";
 import { canDecide, decideApprovalIn, requestApprovalIn } from "@/server/modules/approvals/service";
 import { createRep, getRep, listReps, setRepUser, updateRep } from "@/server/modules/sr/service";
 import { postJournal, reverseJournal } from "@/server/posting/journal";
@@ -284,8 +285,8 @@ describe("6100 / 2410 accounts, seed and posting rules (S1 accounts, S12, C5)", 
 describe("employees guard (S13, never deleted)", () => {
   it("refuses delete, truncate, a code change and any legacy NID / salary value; stamps the time", async () => {
     const e = await makeEmployee("guard");
-    await expect(prisma.$executeRawUnsafe(`DELETE FROM "employees" WHERE "id" = '${e}'`)).rejects.toThrow(/DMS_EMPLOYEE_IMMUTABLE/);
-    await expect(prisma.$executeRawUnsafe(`TRUNCATE "employees" CASCADE`)).rejects.toThrow(/DMS_|truncat/i);
+    await expect(ownerDb.$executeRawUnsafe(`DELETE FROM "employees" WHERE "id" = '${e}'`)).rejects.toThrow(/DMS_EMPLOYEE_IMMUTABLE/);
+    await expect(ownerDb.$executeRawUnsafe(`TRUNCATE "employees" CASCADE`)).rejects.toThrow(/DMS_|truncat/i);
     await expect(prisma.$executeRawUnsafe(`UPDATE "employees" SET "code" = 'X-1' WHERE "id" = '${e}'`)).rejects.toThrow(/DMS_EMPLOYEE_IMMUTABLE/);
     await expect(prisma.$executeRawUnsafe(`UPDATE "employees" SET "nid" = 'DUMMY-NID-0001' WHERE "id" = '${e}'`)).rejects.toThrow(/DMS_EMPLOYEE_LEGACY_FIELD/);
     await expect(prisma.$executeRawUnsafe(`UPDATE "employees" SET "salary" = 1 WHERE "id" = '${e}'`)).rejects.toThrow(/DMS_EMPLOYEE_LEGACY_FIELD/);
@@ -309,7 +310,7 @@ describe("salary structures (S2, S4, Q2)", () => {
     await expect(structure(e, "2026-07-15", "20000")).rejects.toThrow(/ess_month_start/);
     await expect(structure(e, "2026-07-01", "20000", [{ name: "House rent", type: "ALLOWANCE", amount: "0" }])).rejects.toThrow(/essc_amount/);
     const s = await structure(e, "2026-07-01", "20000", [{ name: "House rent", type: "ALLOWANCE", amount: "2000" }]);
-    await expect(prisma.$executeRawUnsafe(`DELETE FROM "employee_salary_structures" WHERE "id" = '${s.id}'`)).rejects.toThrow(/never deleted/);
+    await expect(ownerDb.$executeRawUnsafe(`DELETE FROM "employee_salary_structures" WHERE "id" = '${s.id}'`)).rejects.toThrow(/never deleted/);
     await expect(prisma.$executeRawUnsafe(`UPDATE "employee_salary_structures" SET "employeeId" = '${emp.guard}' WHERE "id" = '${s.id}'`)).rejects.toThrow(/DMS_IMMUTABLE/);
     await expect(prisma.$executeRawUnsafe(`UPDATE "employee_salary_structures" SET "gross" = 21000 WHERE "id" = '${s.id}'`)).rejects.toThrow(/salary:CREATE/);
     await prisma.$executeRawUnsafe(`UPDATE "employee_salary_structures" SET "gross" = 21000, "updatedById" = '${maker2.user.id}' WHERE "id" = '${s.id}'`);
@@ -319,7 +320,7 @@ describe("salary structures (S2, S4, Q2)", () => {
     const e = await makeEmployee("q2");
     // A legacy-style inactive row without an exit date: since 6b the P2 guard refuses making one, so the test DB (only)
     // creates it with the guard briefly off, as a row from before migration 20261220001000 would be.
-    await prisma.$transaction(async (tx) => {
+    await ownerDb.$transaction(async (tx) => {
       await tx.$executeRawUnsafe(`ALTER TABLE "employees" DISABLE TRIGGER "employees_guard"`);
       await tx.$executeRawUnsafe(`UPDATE "employees" SET "status" = 'INACTIVE' WHERE "id" = '${e}'`);
       await tx.$executeRawUnsafe(`ALTER TABLE "employees" ENABLE TRIGGER "employees_guard"`);
@@ -375,9 +376,9 @@ describe("salary sheets: drafts, submission, approval and posting (S3, S5, S7, S
     await act(maker2.user.id, (tx) => addLine(tx, sheet.id, { employeeId: e, structureId: s.id, gross: "30000", comps: [{ name: "Transport", type: "ALLOWANCE", amount: "1500" }] }));
     const editors = await prisma.salarySheetEditor.findMany({ where: { sheetId: sheet.id } });
     expect(editors.map((x) => x.userId)).toEqual([maker2.user.id]);
-    await expect(prisma.$executeRawUnsafe(`DELETE FROM "salary_sheet_editors" WHERE "sheetId" = '${sheet.id}'`)).rejects.toThrow(/never removed/);
+    await expect(ownerDb.$executeRawUnsafe(`DELETE FROM "salary_sheet_editors" WHERE "sheetId" = '${sheet.id}'`)).rejects.toThrow(/never removed/);
     await expect(prisma.$executeRawUnsafe(`UPDATE "salary_sheet_editors" SET "userId" = '${maker1.user.id}' WHERE "sheetId" = '${sheet.id}'`)).rejects.toThrow(/never changes/);
-    await expect(prisma.$executeRawUnsafe(`DELETE FROM "salary_sheets" WHERE "id" = '${sheet.id}'`)).rejects.toThrow(/never deleted/);
+    await expect(ownerDb.$executeRawUnsafe(`DELETE FROM "salary_sheets" WHERE "id" = '${sheet.id}'`)).rejects.toThrow(/never deleted/);
   });
 
   it("submission needs the sheet's own pending request, a line with pay and up-to-date structures; the structure is then locked", async () => {
@@ -404,7 +405,7 @@ describe("salary sheets: drafts, submission, approval and posting (S3, S5, S7, S
     await submit(stale.id);
     // Locked once submitted: no change to the structure or its components, no line change.
     await expect(prisma.$executeRawUnsafe(`UPDATE "employee_salary_structures" SET "gross" = 1, "updatedById" = '${maker1.user.id}' WHERE "id" = '${s.id}'`)).rejects.toThrow(/DMS_SALARY_STRUCTURE_LOCKED/);
-    await expect(prisma.$executeRawUnsafe(`DELETE FROM "employee_salary_structure_components" WHERE "structureId" = '${s.id}'`)).rejects.toThrow(/DMS_SALARY_STRUCTURE_LOCKED/);
+    await expect(ownerDb.$executeRawUnsafe(`DELETE FROM "employee_salary_structure_components" WHERE "structureId" = '${s.id}'`)).rejects.toThrow(/DMS_SALARY_STRUCTURE_LOCKED/);
     // No new structure in force on or before the submitted month either (S4).
     await expect(structure(e, "2026-02-01", "26000")).rejects.toThrow(/DMS_SALARY_STRUCTURE_LOCKED/);
     await structure(e, "2026-05-01", "26000"); // a later month is fine
@@ -520,7 +521,7 @@ describe("payments, payment reversals and sheet reversals (S5-pay, S6, S8, S9, S
     await pay(l.id, "10000");
     await expect(pay(l.id, "0.01")).rejects.toThrow(/DMS_SALARY_OVERPAID/);
     await expect(prisma.$executeRawUnsafe(`UPDATE "salary_payments" SET "amount" = 1 WHERE "id" = '${p1.id}'`)).rejects.toThrow(/never changed or deleted/);
-    await expect(prisma.$executeRawUnsafe(`DELETE FROM "salary_payments" WHERE "id" = '${p1.id}'`)).rejects.toThrow(/never changed or deleted/);
+    await expect(ownerDb.$executeRawUnsafe(`DELETE FROM "salary_payments" WHERE "id" = '${p1.id}'`)).rejects.toThrow(/never changed or deleted/);
   });
 
   it("P5, Q3: the recorder and the payee's login never reverse a payment; another salary:APPROVE user may, at or below the threshold", async () => {
@@ -603,15 +604,15 @@ describe("payments, payment reversals and sheet reversals (S5-pay, S6, S8, S9, S
     expect((await prisma.salarySheet.findUniqueOrThrow({ where: { id: sheet.id } })).status).toBe("REVERSED");
   });
 
-  it("db:verify passes on all of this and its count is fixed at 58", async () => {
+  it("db:verify passes on all of this and its count is fixed at 62", async () => {
     const results = await runChecks(process.env.DATABASE_URL!);
-    expect(results.length).toBe(58); // + 2 Phase 5 Step 7 messaging checks + 8 Phase 5 Step 9 field-cash, assignment and opt-out checks + 1 Step 10a commission payment reversal check
+    expect(results.length).toBe(62); // + 1 Phase 6 attachment check + 2 Phase 6 reversal checks // + 2 Phase 5 Step 7 messaging checks + 8 Phase 5 Step 9 field-cash, assignment and opt-out checks + 1 Step 10a commission payment reversal check + 1 Phase 6 database role check
     const failed = results.filter((r) => !r.ok);
     expect(failed, JSON.stringify(failed, null, 2)).toEqual([]);
   });
 
   it("db:verify reports a forged salary line by document number and employee code, never by amount", async () => {
-    const forge = (delta: string) => withTx(async (tx) => {
+    const forge = (delta: string) => ownerTx(async (tx) => {
       await tx.$executeRawUnsafe(`ALTER TABLE "salary_sheet_lines" DISABLE TRIGGER USER`);
       await tx.$executeRawUnsafe(`UPDATE "salary_sheet_lines" SET "gross" = "gross" + ${delta}, "net" = "net" + ${delta} WHERE "id" = '${lineOf(small).id}'`);
       await tx.$executeRawUnsafe(`ALTER TABLE "salary_sheet_lines" ENABLE TRIGGER USER`);
@@ -631,7 +632,7 @@ describe("payments, payment reversals and sheet reversals (S5-pay, S6, S8, S9, S
   it("every new table refuses TRUNCATE", async () => {
     for (const t of ["employee_salary_structures", "employee_salary_structure_components", "salary_sheets", "salary_sheet_editors", "salary_sheet_lines",
       "salary_sheet_line_components", "salary_payments", "salary_sheet_reversals", "salary_payment_reversals"]) {
-      await expect(prisma.$executeRawUnsafe(`TRUNCATE "${t}" CASCADE`), t).rejects.toThrow();
+      await expect(ownerDb.$executeRawUnsafe(`TRUNCATE "${t}" CASCADE`), t).rejects.toThrow();
     }
   });
 });
@@ -724,7 +725,7 @@ describe("S13: the legacy NID and salary columns are never read", () => {
     const before = { detail: await getRep(rep.id), list: (await listReps({ page: 1, pageSize: 100, sort: "name", dir: "asc", search: "Legacy Rep" } as never)).rows };
     const repRow = await prisma.salesRepresentative.findUniqueOrThrow({ where: { id: rep.id } });
     // Synthetic legacy values (test database only): the guard refuses new values, so it is switched off for this one statement.
-    await withTx(async (tx) => {
+    await ownerTx(async (tx) => {
       await tx.$executeRawUnsafe(`ALTER TABLE "employees" DISABLE TRIGGER "employees_guard"`);
       await tx.$executeRawUnsafe(`UPDATE "employees" SET "nid" = '${DUMMY_NID}', "salary" = ${DUMMY_SAL} WHERE "id" = '${repRow.employeeId}'`);
       await tx.$executeRawUnsafe(`ALTER TABLE "employees" ENABLE TRIGGER "employees_guard"`);

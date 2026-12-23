@@ -7,8 +7,11 @@
  * Uses DATABASE_URL (or the first CLI argument as a connection string).
  */
 import "dotenv/config";
+import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { Client } from "pg";
+import { sha256OfFile } from "../src/server/files/backup-archive";
+import { APPEND_ONLY_TABLES, DELETE_TABLES, READ_ONLY_TABLES } from "../prisma/seed/app-role";
 import { PARAMETER_LOG_SQL, parameterLoggingWarnings, type ParameterLogValues } from "../src/lib/parameter-logging";
 
 type Check = {
@@ -29,7 +32,7 @@ const limitAt = (at: string) => `COALESCE((SELECT CASE WHEN (a."before"->'postin
 
 /** Values that must never be stored in a message: the passwords and keys of this server's environment, 8 characters or more. */
 export function storedSecrets(env: Record<string, string | undefined> = process.env): string[] {
-  const passwords = [env.DATABASE_URL, env.TEST_DATABASE_URL].map((u) => {
+  const passwords = [env.DATABASE_URL, env.DATABASE_OWNER_URL, env.TEST_DATABASE_URL].map((u) => {
     try {
       return u ? decodeURIComponent(new URL(u).password) : undefined;
     } catch {
@@ -1077,6 +1080,85 @@ export const CHECKS: Check[] = [
            WHERE NOT EXISTS (SELECT 1 FROM pg_index i WHERE i.indexrelid = to_regclass('"customer_rep_assignments_one_active"') AND i.indisunique)`,
     describe: (r) => `${r.problem} is missing or disabled`,
   },
+  {
+    // Phase 6 Step 2 (OD-43): the same rule as the database's own checks at COMMIT (migration 20261224000000).
+    name: "Every reversal of a Phase 2 – 4 entry belongs to its reversed document, and nothing is reversed without its entry; guards in place",
+    sql: `WITH need(tbl, name) AS (VALUES
+              ('journal_entries', 'jes_reversal_linked'), ('journal_entries', 'jes_reversed_has_reversal'), ('purchases', 'purchases_reversed_entry'),
+              ('purchase_payments', 'purchase_payments_reversed_entry'), ('sales', 'sales_reversed_entry'), ('sales_payments', 'sales_payments_reversed_entry'))
+          SELECT problem FROM dms_unlinked_reversals()
+          UNION ALL
+          SELECT 'trigger ' || n.name || ' on ' || n.tbl || ' is missing or disabled' FROM need n
+           WHERE NOT EXISTS (SELECT 1 FROM pg_trigger g WHERE g.tgrelid = to_regclass('"' || n.tbl || '"') AND g.tgname = n.name AND g.tgenabled <> 'D')`,
+    describe: (r) => String(r.problem),
+  },
+  {
+    // Phase 6 Step 2a (OD-50): written out here, so it does not rest on the function the guard uses.
+    name: "Every reversal entry is the exact opposite of the entry it reverses (accounts, parties, amounts); guard in place",
+    sql: `WITH l AS (SELECT r."id" rid, x."accountId" a, x."customerId" c, x."supplierId" s, x."salesRepId" p, x."employeeId" e, x."debit" dr, x."credit" cr, 1 n
+                       FROM "journal_entries" r JOIN "journal_entry_lines" x ON x."journalEntryId" = r."id" WHERE r."reversalOfId" IS NOT NULL
+                     UNION ALL
+                     SELECT r."id", x."accountId", x."customerId", x."supplierId", x."salesRepId", x."employeeId", x."credit", x."debit", -1
+                       FROM "journal_entries" r JOIN "journal_entry_lines" x ON x."journalEntryId" = r."reversalOfId"),
+               bad AS (SELECT DISTINCT rid FROM (SELECT rid FROM l GROUP BY rid, a, c, s, p, e, dr, cr HAVING SUM(n) <> 0) z)
+          SELECT r."entryNo" || ': not the exact opposite of ' || o."entryNo" AS problem
+            FROM bad JOIN "journal_entries" r ON r."id" = bad.rid JOIN "journal_entries" o ON o."id" = r."reversalOfId"
+          UNION ALL
+          SELECT 'trigger jes_reversal_mirror on journal_entries is missing or disabled'
+           WHERE NOT EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid = 'journal_entries'::regclass AND tgname = 'jes_reversal_mirror' AND tgenabled <> 'D')
+          ORDER BY 1`,
+    describe: (r) => String(r.problem),
+  },
+];
+
+async function attachmentFiles(db: Client): Promise<string[]> {
+  const root = path.resolve(/*turbopackIgnore: true*/ process.env.UPLOAD_DIR ?? "./storage/uploads"), found: string[] = [];
+  for (const a of (await db.query(`SELECT "id", "entity", "entityId", "storagePath", "sha256" FROM "attachments" ORDER BY "createdAt", "id"`)).rows) {
+    const sum = await sha256OfFile(path.join(/*turbopackIgnore: true*/ root, a.storagePath)).catch(() => null);
+    if (sum !== a.sha256) found.push(`attachment ${a.id} (${a.entity} ${a.entityId}): its file is ${sum ? "changed" : "missing"}; restore it from a backup`);
+  }
+  return found;
+}
+
+const names = (t: string[]) => `ARRAY[${t.map((x) => `'${x}'`).join(", ")}]`;
+
+/**
+ * Checks of the installation rather than of the books: part of db:verify, not of the year-end close (OD-42).
+ * They look at the role that runs them, so db:verify must use the application's DATABASE_URL, and at this server's UPLOAD_DIR.
+ */
+export const INSTALLATION_CHECKS: Check[] = [
+  {
+    name: "The application's database role only reads and writes rows, and every database function has a fixed search path",
+    sql: `WITH me AS (SELECT r.rolname, r.rolsuper OR r.rolcreaterole OR r.rolbypassrls OR r.rolreplication AS strong,
+                             EXISTS (SELECT 1 FROM pg_class c WHERE c.relnamespace = 'public'::regnamespace AND pg_has_role(r.oid, c.relowner, 'MEMBER')) AS owner
+                        FROM pg_roles r WHERE r.rolname = current_user),
+               t AS (SELECT c.oid, c.relname::text AS name FROM pg_class c WHERE c.relnamespace = 'public'::regnamespace AND c.relkind IN ('r', 'p'))
+          SELECT 'the role ' || rolname || ' owns the tables or has administrator rights: the application needs its own role (README, "Two database roles")' AS problem FROM me WHERE strong OR owner
+          UNION ALL SELECT 'the role ' || rolname || ' may create temporary tables or schemas: run npm run db:grant' FROM me
+            WHERE NOT (strong OR owner) AND (has_database_privilege(current_database(), 'TEMP') OR has_database_privilege(current_database(), 'CREATE') OR has_schema_privilege('public', 'CREATE'))
+          UNION ALL SELECT 'the role ' || rolname || ' has more rights on ' || t.name || ' than it needs: run npm run db:grant' FROM me, t
+            WHERE NOT (strong OR owner) AND (has_table_privilege(t.oid, 'TRUNCATE') OR has_table_privilege(t.oid, 'TRIGGER') OR has_table_privilege(t.oid, 'REFERENCES')
+               OR (has_table_privilege(t.oid, 'DELETE') AND t.name <> ALL (${names(DELETE_TABLES)}))
+               OR (has_table_privilege(t.oid, 'UPDATE') AND t.name = ANY (${names([...APPEND_ONLY_TABLES, ...READ_ONLY_TABLES])}))
+               OR (has_table_privilege(t.oid, 'INSERT') AND t.name = ANY (${names(READ_ONLY_TABLES)})))
+          UNION ALL SELECT 'the function ' || p.oid::regprocedure || ' has no fixed search path' FROM pg_proc p
+            WHERE p.pronamespace = 'public'::regnamespace AND p.prokind = 'f' AND NOT ('search_path=public, pg_temp' = ANY (COALESCE(p.proconfig, '{}')))
+              AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.classid = 'pg_proc'::regclass AND d.objid = p.oid AND d.deptype = 'e')
+          ORDER BY 1`,
+    describe: (r) => String(r.problem),
+  },
+  {
+    name: "Every attachment belongs to a document, and its file is present and unchanged",
+    sql: `SELECT a."id", a."entity", a."entityId" FROM "attachments" a
+           WHERE NOT EXISTS (SELECT 1 FROM "purchases" d WHERE a."entity" = 'PURCHASE' AND d."id" = a."entityId")
+             AND NOT EXISTS (SELECT 1 FROM "purchase_payments" d WHERE a."entity" = 'SUPPLIER_PAYMENT' AND d."id" = a."entityId")
+             AND NOT EXISTS (SELECT 1 FROM "expenses" d WHERE a."entity" = 'EXPENSE' AND d."id" = a."entityId")
+             AND NOT EXISTS (SELECT 1 FROM "incomes" d WHERE a."entity" = 'INCOME' AND d."id" = a."entityId")
+             AND NOT EXISTS (SELECT 1 FROM "transactions" d WHERE a."entity" = 'VOUCHER' AND d."id" = a."entityId")
+           ORDER BY 1`,
+    describe: (r) => `attachment ${r.id}: its document (${r.entity} ${r.entityId}) does not exist`,
+    also: attachmentFiles,
+  },
 ];
 
 export type CheckResult = { name: string; ok: boolean; problems: string[] };
@@ -1088,7 +1170,7 @@ export async function runChecks(connectionString: string): Promise<CheckResult[]
   try {
     await db.query("BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY");
     const results: CheckResult[] = [];
-    for (const c of CHECKS) {
+    for (const c of [...CHECKS, ...INSTALLATION_CHECKS]) {
       const { rows } = await db.query(c.sql);
       const problems = [...rows.map(c.describe), ...(c.also ? await c.also(db) : [])];
       results.push({ name: c.name, ok: problems.length === 0, problems });

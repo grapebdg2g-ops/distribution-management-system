@@ -5,6 +5,7 @@
  */
 import { beforeEach, describe, expect, it } from "vitest";
 import { prisma, withTx, type Tx } from "@/server/db";
+import { ownerDb } from "../owner-db";
 import { createRep, setRepUser, updateRep } from "@/server/modules/sr/service";
 import { setCustomerRep } from "@/server/modules/sr/assignments";
 import { createCustomer } from "@/server/modules/customers/service";
@@ -247,6 +248,8 @@ describe("database guards (direct SQL)", () => {
         lines: [{ account: { key: "CAPITAL" }, debit: "20" }, { account: { key: "COMMISSION_PAYABLE" }, credit: "20", salesRepId: kamal.id }] });
       await tx.journalEntry.update({ where: { id: p.journalEntryId }, data: { status: "REVERSED" } });
       await tx.$executeRaw`INSERT INTO "commission_payment_reversals" ("id","reversalNo","date","paymentId","reason","createdById","journalEntryId") VALUES ('w3','W-3',${TODAY}::date,${small.id},'forged reversal',${second.user.id},${e.id})`;
+      // Ask this document's own guard first: since Phase 6 Step 2a the general mirror check would answer before it.
+      await tx.$executeRaw`SET CONSTRAINTS "commission_payment_reversals_journal" IMMEDIATE`;
     }))).toMatch(/is Dr the payment's money account/);
 
     // A request approved for the big payment cannot be used for another one.
@@ -260,8 +263,8 @@ describe("database guards (direct SQL)", () => {
 
     const rev = await prisma.commissionPaymentReversal.findUniqueOrThrow({ where: { paymentId: big.id } });
     expect(await fail(prisma.$executeRaw`UPDATE "commission_payment_reversals" SET "reason" = 'changed reason' WHERE "id" = ${rev.id}`)).toMatch(/never changed or deleted/);
-    expect(await fail(prisma.$executeRaw`DELETE FROM "commission_payment_reversals" WHERE "id" = ${rev.id}`)).toMatch(/never changed or deleted/);
-    expect(await fail(prisma.$executeRawUnsafe(`TRUNCATE "commission_payment_reversals"`))).toMatch(/truncate/i);
+    expect(await fail(ownerDb.$executeRaw`DELETE FROM "commission_payment_reversals" WHERE "id" = ${rev.id}`)).toMatch(/never changed or deleted/);
+    expect(await fail(ownerDb.$executeRawUnsafe(`TRUNCATE "commission_payment_reversals"`))).toMatch(/truncate/i);
     expect(await fail(prisma.$executeRaw`UPDATE "commission_payments" SET "amount" = 1 WHERE "id" = ${big.id}`)).toMatch(/never changed or deleted/);
   });
 });
@@ -272,7 +275,7 @@ describe("db:verify", () => {
     const p = await pay("20");
     await reverseCommissionPayment(second.auth, p.id, REASON, meta);
     const rev = await prisma.commissionPaymentReversal.findUniqueOrThrow({ where: { paymentId: p.id } });
-    const off = (table: string, ...sql: string[]) => prisma.$transaction([`ALTER TABLE "${table}" DISABLE TRIGGER USER`, ...sql, `ALTER TABLE "${table}" ENABLE TRIGGER USER`].map((q) => prisma.$executeRawUnsafe(q)));
+    const off = (table: string, ...sql: string[]) => ownerDb.$transaction([`ALTER TABLE "${table}" DISABLE TRIGGER USER`, ...sql, `ALTER TABLE "${table}" ENABLE TRIGGER USER`].map((q) => ownerDb.$executeRawUnsafe(q)));
     const bad = async () => (await runChecks(process.env.DATABASE_URL!)).filter((r) => !r.ok);
     const T = "commission_payment_reversals";
 
@@ -292,9 +295,9 @@ describe("db:verify", () => {
     expect(await bad()).toEqual([]);
 
     // A guard switched off; then the document gone, which the payment, the payable and the statement checks notice.
-    await prisma.$executeRawUnsafe(`ALTER TABLE "${T}" DISABLE TRIGGER "commission_payment_reversals_guard"`);
+    await ownerDb.$executeRawUnsafe(`ALTER TABLE "${T}" DISABLE TRIGGER "commission_payment_reversals_guard"`);
     expect((await bad())[0].problems).toEqual([`trigger commission_payment_reversals_guard on ${T} is missing or disabled`]);
-    await prisma.$executeRawUnsafe(`ALTER TABLE "${T}" ENABLE TRIGGER "commission_payment_reversals_guard"`);
+    await ownerDb.$executeRawUnsafe(`ALTER TABLE "${T}" ENABLE TRIGGER "commission_payment_reversals_guard"`);
     await off(T, `DELETE FROM "${T}" WHERE "id" = '${rev.id}'`);
     expect((await bad()).map((r) => r.name)).toEqual([expect.stringContaining("Every commission payment has one matching journal"), expect.stringContaining("Commission Payable (2300) per SR / DSR")]);
   });

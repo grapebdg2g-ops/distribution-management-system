@@ -1,6 +1,7 @@
 import { handler } from "@/server/http/handler";
 import { AppError } from "@/server/errors";
-import { getCompany, updateLogo } from "@/server/modules/settings/service";
+import { readUploadForm } from "@/server/http/upload";
+import { getCompany, LOGO_MAX_BYTES, updateLogo } from "@/server/modules/settings/service";
 import { readStored } from "@/server/files/storage";
 
 /** Any signed-in user may view the logo (top bar, printed documents). */
@@ -12,8 +13,8 @@ export const GET = handler({ allowDuringPasswordChange: true }, async () => {
 });
 
 export const POST = handler({ permission: ["settings", "EDIT"] }, async ({ req, auth, meta }) => {
-  const form = await req.formData().catch(() => null);
-  const file = form?.get("file");
+  const form = await readUploadForm(req, LOGO_MAX_BYTES);
+  const file = form.get("file");
   if (!(file instanceof File)) throw new AppError("VALIDATION_ERROR", "Choose an image file");
   const c = await updateLogo(auth, Buffer.from(await file.arrayBuffer()), meta);
   return { logoPath: c.logoPath };

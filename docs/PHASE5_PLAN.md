@@ -350,7 +350,7 @@ Illustrative figures only (rates are examples, not proposed values). Customer **
 
 ### 9.2 Phase 6 (unchanged decisions; still **open** limits)
 - Table-owner privilege separation; migration-owner vs runtime database roles.
-- The holder of both the database login and `DMS_DB_WRITE_KEY` can act as an entitled user (closed by the role separation).
+- The holder of both the database login and `DMS_DB_WRITE_KEY` can act as an entitled user. *(Correction 23-12-2026: the role separation does not close this; docs/PHASE6_PLAN.md §3.)*
 - CSP (nonces) and HSTS (at the HTTPS reverse proxy).
 - Attachments and their storage with the backup / restore design (P5-Q12); performance; drills; deployment.
 - **Unlinked raw reversals of Phase 2–3 document entries** (R1 §18.3 point 5): the database accepts a `REVERSAL` journal of, for example, an office collection, invoice, purchase or supplier-payment entry that is not recorded by its document (no application route does this). Closed in Phase 5 only for the Phase 5 documents (migration `20261220000500`); the Phase 2–3 equivalent is a Phase 6 open item.

@@ -30,3 +30,6 @@ storage/*
 .vscode/
 .idea/
 *.bundle
+
+# Encrypted backups
+*.age
