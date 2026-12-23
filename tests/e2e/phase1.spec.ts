@@ -1,4 +1,4 @@
-import { test, expect, type Page } from "@playwright/test";
+import { test, expect, type Page } from "./test";
 
 const NEW_ADMIN_PASSWORD = "Admin@67890xyz";
 

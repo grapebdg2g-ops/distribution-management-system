@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { test, expect, type Page } from "@playwright/test";
+import { test, expect, type Page } from "./test";
 import { testWriteKey } from "../test-write-key";
 import { appUrl } from "../app-url";
 import { signIn } from "./session";

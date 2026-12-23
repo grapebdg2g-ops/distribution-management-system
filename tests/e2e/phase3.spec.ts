@@ -1,4 +1,4 @@
-import { test, expect, type Page } from "@playwright/test";
+import { test, expect, type Page } from "./test";
 import { signIn } from "./session";
 
 /** Runs after phase1/phase2 specs: users rina (Data Entry Operator) and salma (Accountant), product "Mango Juice 250ml" in stock. */

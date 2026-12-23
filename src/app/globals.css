@@ -34,3 +34,15 @@ body { @apply bg-zinc-50 text-zinc-900 antialiased; font-feature-settings: "tnum
   .no-print { display: none !important; }
   body { background: white; }
 }
+
+/* Paper of the print pages, chosen by a class on the page's outer element. Kept here and not in a <style> on the page:
+   the browser runs no style block that a later navigation brings in (Content-Security-Policy, src/proxy.ts).
+   The receipt sets only its margin: its paper is the printer's roll. */
+@page receipt { margin: 3mm; }
+@page payslip { size: A4; margin: 15mm; }
+@page a4-portrait { size: A4 portrait; margin: 12mm; }
+@page a4-landscape { size: A4 landscape; margin: 12mm; }
+.paper-receipt { page: receipt; }
+.paper-payslip { page: payslip; }
+.paper-a4-portrait { page: a4-portrait; }
+.paper-a4-landscape { page: a4-landscape; }
