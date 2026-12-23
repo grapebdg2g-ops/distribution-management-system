@@ -11,7 +11,7 @@ For the person who sets up and looks after the server (OD-48, OD-49). One Ubuntu
 | A place for backup copies outside this building: cloud storage, or a computer reachable by SFTP | If the server burns or is stolen, its own backups are gone too |
 | A safe place **away from the server** for three secrets (§6) | Without them a backup cannot be used |
 
-Commands start with `sudo` where they need it. Values in capital letters are yours to replace.
+**Work as root:** type `sudo -i` first, after every sign-in to the server. The program's folder `/opt/dms` is closed to ordinary accounts, so `cd /opt/dms` fails without it ("Permission denied"). The commands still say `sudo -u …` where another account must do the work. Values in capital letters are yours to replace.
 
 ---
 
