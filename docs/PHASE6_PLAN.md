@@ -1,6 +1,6 @@
 # Phase 6 — Hardening, attachments and going live: plan
 
-> **Status:** OD-41 – OD-49 accepted as recommended (23-12-2026). **Steps 1 (§13), 2 (§14) and 2a (§15) approved 23-12-2026; OD-50 accepted as (a). Step 3 is built and awaits the owner's review (§16).** Branch `phase-6` from `main` @ `fad05b8`.
+> **Status:** OD-41 – OD-49 accepted as recommended (23-12-2026). **Steps 1 (§13), 2 (§14) and 2a (§15) approved 23-12-2026; OD-50 accepted as (a). Step 3 (§16) approved 23-12-2026. Step 4 is built and awaits the owner's review (§17).** Branch `phase-6` from `main` @ `fad05b8`.
 >
 > Tags: **[RECOMMENDED]** = a technical way of carrying out an approved item; **[OD-·]** = needs the owner's decision.
 
@@ -93,7 +93,7 @@ A scan or photo of the paper document, kept with its record.
 | History | Adding, removing and downloading are written to the audit log |
 
 - One migration: the prepared, still empty table `attachments` gets the SHA-256, its rules and guards.
-- `db:verify` gets a check: every file is present and unchanged (60 → 61).
+- `db:verify` gets a check: every file is present and unchanged (61 → 62; Step 2a had added one).
 - **Backup:** database and files together, in one archive with a list of checksums; `restore.sh` restores both. Old backups (`.dump`) can still be restored.
 - No virus scanner is included; only the four file types are accepted. Salary and employee documents get no attachments.
 
@@ -320,3 +320,48 @@ Answers of the API are data, pictures and files. Opened on their own they may lo
 | `tsc`, `eslint`, build, migration order, `npm audit` | Clean; 0 vulnerabilities |
 
 The scale test belongs to steps 1, 2, 5 and 7; it was not run here (no change in the database or in a query).
+
+## 17. Implementation record — Step 4 (23-12-2026)
+
+One migration, `20261226000000_phase6_attachments`. No new permission.
+
+**Where.** A card "Attachments" on the page of a purchase, a voucher, an expense and an income. Supplier payments have no page of their own: their list has a "Files" column. The cards are not printed.
+
+**Who (OD-46 (a)), as built**
+
+| Document | See and download | Add | Remove (draft only) |
+|---|---|---|---|
+| Purchase | purchases VIEW | purchases CREATE or EDIT | purchases EDIT |
+| Voucher | accounting VIEW | accounting CREATE or EDIT | accounting EDIT |
+| Supplier payment | purchases VIEW | purchases POST (the right that records a payment) | never: it has no draft |
+| Expense, income | accounting VIEW | accounting CREATE and POST (the rights that record one) | never: it has no draft |
+
+An SR / DSR self-service login gets nothing. Someone who may not see the document gets the same answer as for a file that does not exist.
+
+**Rules held by the database too:** the document exists; at most 5 files, also when they arrive together; at most 5 MB; one of the four types; a row is never changed; it is removed only while the document is a draft, also against a posting at the same moment; the table cannot be emptied; a draft cannot be deleted while files belong to it. The migration stops, and changes nothing, if the until now unused table holds rows.
+
+**Decisions within the approved rules, for the owner's review**
+1. Files can be added to posted **and** reversed documents (the paper for a reversal belongs there).
+2. Deleting a draft deletes its files; their names stay in the audit log.
+3. A file that is missing or changed does not stop a backup. Everything else is saved, the file is named, and `backup.sh` ends with exit code 3. A backup that refused to run would be worse.
+4. `restore.sh` adds files and never deletes one. A file in `UPLOAD_DIR` that the backup does not know stays.
+5. The new check of `db:verify` is about this installation's disk, so a missing scan does not stop a year-end close (which runs 60 of the 62 checks).
+
+**Backup.** `dms-….tar` holds `database.dump`, `files/` (attachments and the company logo) and `SHA256SUMS`. Database and file list come from one moment. `restore.sh` accepts only the expected names, checks every checksum before anything is changed, and still restores a `.dump`.
+
+**Defect found and fixed.** `scripts/backup.sh` did not read `BACKUP_DIR` and `BACKUP_KEEP` from `.env`, although `.env.example` offers them there. The nightly backup went to `./backups` and kept 14 whatever was set. An installation that had set them will find new backups in the folder it named, and the retention now works there.
+
+**Tests**
+
+| Check | Result |
+|---|---|
+| New: `tests/integration/phase6-attachments.test.ts` (16) | All pass: rights of five roles on five kinds, page and service agree; types by content; hostile and Bengali names; limits; an endless upload is cut off; posting against removing; direct SQL; changed and missing files |
+| `backup.test.ts`, `restore-script.test.ts` | Archive with files, problems, retention; full round trip; six damaged or foreign archives refused with nothing changed; `.dump` still works |
+| New: `tests/e2e/phase6-attachments.spec.ts` (3) | All pass; nothing blocked by the browser policy |
+| Upgrade of a filled copy of the previous version (1,442 rows) | Every row identical; `db:verify` 62 / 62 |
+| Upgrade with a row in the unused table | Stops; nothing changed |
+| vitest | **984 / 984** (92 files) |
+| E2E | **101 / 101** |
+| `tsc`, `eslint`, build, migration order, `npm audit` | Clean; 0 vulnerabilities |
+
+The browser tests now run with a UTF-8 locale; without one, Chromium on Linux names a file with a Bengali name "download". The scale test belongs to steps 1, 2, 5 and 7; it was not run here.

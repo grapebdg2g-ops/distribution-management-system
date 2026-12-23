@@ -93,7 +93,7 @@ erDiagram
 | accounts, chart_of_accounts | `accounts` = money accounts (Cash/Bank/bKash/Nagad) each linked 1:1 to a COA leaf | |
 | journal_entries, journal_entry_lines | same | the single source of financial truth |
 | transactions | `transactions` = manual vouchers (Receipt/Payment/Contra/Journal) | |
-| expenses, incomes | same + `expense_categories`, `income_categories` (each → COA account), `attachments` | |
+| expenses, incomes | same + `expense_categories`, `income_categories` (each → COA account); `attachments`: §15 | |
 | employees, sales_representatives, commissions | same + `rep_customer_assignments`, `sales_targets`, `commission_rules` | |
 | notifications, sms_logs | same (`sms_logs` holds SMS **and** email history, column `channel`; from Phase 5 Step 7 also the outbox) + `message_templates`, `message_batches` | |
 | audit_logs, system_settings | same + `company`, `financial_years`, `document_sequences`, `idempotency_keys` | |
@@ -425,3 +425,16 @@ Migration `20261224000000_phase6_linked_reversals`. Rule by document type: docs/
 A new document type whose entry can be reversed must be added to `dms_reversal_problem`; until then its reversals are refused.
 
 **Mirror rule (Step 2a, OD-50).** Migration `20261225000000_phase6_mirror_reversals`: `jes_reversal_mirror` (at commit) refuses any reversal entry whose lines are not the exact opposite of the original's; `dms_is_mirror(reversal, original)` compares them. It applies to every document type, present and future.
+
+## 15. Attachments (Phase 6 Step 4, OD-45, OD-46)
+
+Migration `20261226000000_phase6_attachments`. `attachments` belongs to a document by `entity` (PURCHASE, SUPPLIER_PAYMENT, EXPENSE, INCOME, VOUCHER) and `entityId`; the file itself is in `UPLOAD_DIR` under `storagePath` (`attachments/<32 hex>.<type>`).
+
+| Object | Purpose |
+|---|---|
+| CHECK constraints | Kind, size 1 – 5,242,880, SHA-256, file name, and a storage path that agrees with the type; `storagePath` is unique; `uploadedBy` is a user |
+| `attachments_guard` | No update; writes only by the application; the document must exist; at most 5 per document; removal only while it is a draft. It locks the document, so posting and removing cannot cross |
+| `dms_no_truncate` | The table cannot be emptied |
+| `purchases_files`, `transactions_files` | A draft purchase or voucher cannot be deleted while files belong to it |
+
+The database cannot see the disk. `db:verify` reads every file and compares its SHA-256.

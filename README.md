@@ -82,6 +82,8 @@ npm run db:verify
 
 If step 2 or 3 is forgotten, `db:migrate` applies the migrations and then stops with a message that says so. No data is changed by this update.
 
+If it stops with `DMS_ATTACHMENTS_NOT_EMPTY`, the until now unused table `attachments` holds rows that this application did not write. Nothing was changed; find out where they come from first.
+
 If `db:migrate` stops with `DMS_UNLINKED_REVERSAL` or `DMS_REVERSAL_NOT_MIRROR`, the books hold a reversal that does not agree with its document or its original entry. The migration that stopped changed nothing. Do not repair it by hand; see docs/PHASE6_PLAN.md §14 and §15.
 
 **From Phase 4 to Phase 5** (tested on a filled Phase 4 database, docs/PHASE5_STEP10_PLAN.md §10):
@@ -116,8 +118,9 @@ If Playwright cannot find its browser, install it with `npx playwright install c
 
 ## Backup & restore
 
-- **From the app:** Settings → Backup → *Back up now* (needs the `settings:APPROVE` permission). Files go to `BACKUP_DIR` (default `./backups`).
-- **Nightly:** schedule `scripts/backup.sh`. It keeps the newest `BACKUP_KEEP` (default 14) backups and checks that each archive is readable.
+- **From the app:** Settings → Backup → *Back up now* (needs the `settings:APPROVE` permission). Backups go to `BACKUP_DIR` (default `./backups`).
+- **Contents:** one archive `dms-….tar` with the database, the uploaded files (attachments, logo) and a list of checksums.
+- **Nightly:** schedule `scripts/backup.sh`. It keeps the newest `BACKUP_KEEP` (default 14) backups and checks that each archive is readable. Exit code 0: complete. 3: written, but a stored file is missing or changed; the output names it. 1: no backup.
   ```bash
   # crontab -e   (02:30 every night)
   30 2 * * *  cd /path/to/dms && scripts/backup.sh >> backups/backup.log 2>&1
@@ -126,9 +129,10 @@ If Playwright cannot find its browser, install it with `npx playwright install c
 - **Copy backups off the machine** (external disk or cloud drive). A backup on the same disk does not protect against disk failure.
 - **Restore** replaces all data, so it is not available in the browser. Stop the app, then run:
   ```bash
-  scripts/restore.sh backups/dms-YYYYMMDD-HHMMSS.dump
+  scripts/restore.sh backups/dms-YYYYMMDD-HHMMSS.tar
   ```
-  The script asks you to type the database name to confirm. It restores in a single transaction (all or nothing), applies any pending migrations and runs the ledger checks.
+  The script asks you to type the database name to confirm. It checks the archive against its checksums before anything changes, puts the files into `UPLOAD_DIR` (existing other files stay), restores the database in a single transaction (all or nothing), applies any pending migrations and runs the ledger checks. Older backups ending in `.dump` hold the database only and can still be restored.
+- **Uploaded files** are in `UPLOAD_DIR` (default `./storage/uploads`). Keep it outside the web root and never empty it: `db:verify` reports every missing or changed file. A reverse proxy in front must accept request bodies of 6 MB.
 - Database passwords are passed to `pg_dump`/`pg_restore` through environment variables, never on the command line.
 
 ## Loading your existing data
@@ -199,7 +203,7 @@ Run it as a second, always-on process next to `npm start` (for example a second 
 ```
 docs/            design: architecture, database & ERD, workflows, phase plan
 prisma/          schema, migrations (incl. integrity triggers), seed
-scripts/         backup.sh, restore.sh, verify-ledgers.ts
+scripts/         backup.sh (backup.ts), restore.sh, verify-ledgers.ts
 src/app/         pages (App Router) and REST API under /api/v1
 src/server/      server-only code: auth, http handler, posting engine, modules
 src/components/  UI components
