@@ -52,6 +52,8 @@ jobs:
           cache: npm
       - name: Install dependencies
         run: npm ci
+      - name: Programs that encrypt and copy backups
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq age rclone
 
       # Prisma applies migrations in folder-name order. A new migration must sort after every
       # migration that already exists on the target branch, and existing migrations must not be

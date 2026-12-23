@@ -1,0 +1,9 @@
+# /etc/caddy/Caddyfile. Put your own name in place of dms.example.com; it must already point to this server.
+# Caddy gets the HTTPS certificate and renews it by itself, and sends plain HTTP on to HTTPS.
+# It adds no security headers: the application sends its own, and they must arrive unchanged.
+dms.example.com {
+	request_body {
+		max_size 6MB
+	}
+	reverse_proxy 127.0.0.1:3000
+}

@@ -1,0 +1,34 @@
+# Web server of DMS (docs/DEPLOYMENT.md). It listens only on this machine; Caddy is in front of it.
+[Unit]
+Description=DMS web server
+After=network-online.target postgresql.service
+Wants=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+ExecStart=/usr/local/bin/node node_modules/next/dist/bin/next start -H 127.0.0.1 -p 3000
+Restart=always
+RestartSec=5
+TimeoutStopSec=30
+User=dms
+Group=dms
+WorkingDirectory=/opt/dms
+Environment=NODE_ENV=production NEXT_TELEMETRY_DISABLED=1 HOME=/var/lib/dms
+UMask=0077
+# It may write only to its own folders, and sees nothing of the rest of the machine it does not need.
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+CapabilityBoundingSet=
+InaccessiblePaths=-/opt/dms/.env.owner
+ReadWritePaths=/var/lib/dms /var/backups/dms
+
+[Install]
+WantedBy=multi-user.target

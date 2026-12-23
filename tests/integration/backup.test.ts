@@ -1,10 +1,13 @@
-import { beforeAll, describe, expect, it } from "vitest";
+import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import path from "node:path";
+import { backupRecipients, backupTime } from "@/server/files/backup-archive";
+import { writeLastRun } from "@/server/files/backup-copy";
 import { prisma } from "@/server/db";
-import { backupDir, createBackup, isBackupName, listBackups } from "@/server/modules/settings/backup";
+import { backupDir, backupNotices, createBackup, isBackupName, listBackups } from "@/server/modules/settings/backup";
 import { GET as DOWNLOAD } from "@/app/api/v1/backups/[name]/route";
 import { addAttachment, removeAttachment } from "@/server/modules/attachments/service";
 import { createPurchase } from "@/server/modules/purchases/service";
@@ -56,12 +59,12 @@ describe("database backup", () => {
 
     const b = await createBackup(sa.auth, meta);
     expect(b).toMatchObject({ files: 3, problems: [] });
-    expect(contents(b.name)).toEqual(["SHA256SUMS", "database.dump", `files/${g}`, `files/${k}`, `files/${logo}`].sort());
+    expect(contents(b.name)).toEqual(["SHA256SUMS", "database.dump", "figures.json", `files/${g}`, `files/${k}`, `files/${logo}`].sort());
     expect(statSync(path.join(backupDir(), b.name)).mode & 0o777).toBe(0o600);
     const dir = path.join(backupDir(), "open");
     mkdirSync(dir);
     execFileSync("tar", ["-xf", path.join(backupDir(), b.name), "-C", dir]);
-    expect(execFileSync("sha256sum", ["--check", "--strict", "SHA256SUMS"], { cwd: dir, encoding: "utf8" }).match(/: OK/g)).toHaveLength(4);
+    expect(execFileSync("sha256sum", ["--check", "--strict", "SHA256SUMS"], { cwd: dir, encoding: "utf8" }).match(/: OK/g)).toHaveLength(5);
     rmSync(dir, { recursive: true });
     expect(readdirSync(backupDir()).filter((n) => n.startsWith("."))).toEqual([]); // nothing half-made is left
 
@@ -77,7 +80,7 @@ describe("database backup", () => {
     await new Promise((r) => setTimeout(r, 1100));
     const c = await createBackup(sa.auth, meta);
     expect(c.problems).toEqual([`attachment ${kept.id} (PURCHASE ${p.id}): the file was changed after it was added`, "company logo: the file is missing"]);
-    expect(contents(c.name)).toEqual(["SHA256SUMS", "database.dump", `files/${k}`].sort());
+    expect(contents(c.name)).toEqual(["SHA256SUMS", "database.dump", "figures.json", `files/${k}`].sort());
 
     // scripts/backup.sh: the same archive, settings from the environment, retention over old and new names, exit code 3.
     writeFileSync(path.join(backupDir(), "dms-20200101-000000.dump"), "old");
@@ -98,7 +101,109 @@ describe("database backup", () => {
   it("only accepts generated backup file names (no path tricks)", () => {
     expect(isBackupName("dms-20261215-071121.dump")).toBe(true);
     expect(isBackupName("dms-20261215-071121.tar")).toBe(true);
+    expect(isBackupName("dms-20261215-071121.tar.age")).toBe(true);
+    expect(isBackupName("dms-20261215-071121.tar.age.x")).toBe(false);
     expect(isBackupName("../.env")).toBe(false);
     expect(isBackupName("dms-20261215-071121.dump/../../x")).toBe(false);
+  });
+});
+
+describe("encryption, the copy away from the server and the warnings (Phase 6 Step 6)", () => {
+  const box = mkdtempSync(path.join(tmpdir(), "dms-copy-")), key = path.join(box, "test.key"), place = path.join(box, "place");
+  execFileSync("age-keygen", ["-o", key], { stdio: "pipe" });
+  const recipient = execFileSync("age-keygen", ["-y", key], { encoding: "utf8" }).trim();
+  const nightly = (env: Record<string, string>) => spawnSync("bash", ["scripts/backup.sh"], { env: { ...process.env, BACKUP_KEEP: "14", BACKUP_RECIPIENT: recipient, BACKUP_COPY_TO: place, ...env }, encoding: "utf8" });
+  const lastRun = () => JSON.parse(readFileSync(path.join(backupDir(), "last-run.json"), "utf8"));
+  beforeAll(async () => { await freshDb(); });
+  afterEach(() => { delete process.env.BACKUP_RECIPIENT; delete process.env.BACKUP_COPY_TO; });
+
+  it("takes only public keys, and a wrong one stops the backup", async () => {
+    expect(backupRecipients("")).toEqual([]);
+    expect(backupRecipients(` ${recipient} , ${recipient}`)).toEqual([recipient, recipient]);
+    expect(() => backupRecipients("age1abc")).toThrow("must be a public key");
+    expect(() => backupRecipients(`${recipient},--output=/tmp/x`)).toThrow("must be a public key");
+    const secret = /AGE-SECRET-KEY-\S+/.exec(readFileSync(key, "utf8"))![0];
+    expect(() => backupRecipients(secret)).toThrow("holds a secret key");
+    const r = nightly({ BACKUP_RECIPIENT: secret });
+    expect([r.status, (r.stdout + r.stderr).includes(secret)]).toEqual([1, false]);
+    expect(lastRun().error).toContain("holds a secret key");
+  });
+
+  it("encrypts every backup, sends all that are missing, never overwrites one, and removes only copies past their time", async () => {
+    await rm(backupDir(), { recursive: true, force: true });
+    // Made in the application: encrypted too. The key opens it; the readable archive is not left behind.
+    process.env.BACKUP_RECIPIENT = recipient;
+    const a = await createBackup((await superAdmin()).auth, meta);
+    expect(a.name).toMatch(/\.tar\.age$/);
+    const file = path.join(backupDir(), a.name);
+    expect(readFileSync(file).subarray(0, 21).toString()).toBe("age-encryption.org/v1");
+    expect(statSync(file).mode & 0o777).toBe(0o600);
+    expect(readdirSync(backupDir())).toEqual([a.name]);
+    execFileSync("age", ["-d", "-i", key, "-o", path.join(box, "open.tar"), file]);
+    expect(execFileSync("tar", ["-tf", path.join(box, "open.tar")], { encoding: "utf8" })).toContain("figures.json");
+    await new Promise((r) => setTimeout(r, 1100));
+
+    // The place cannot be reached: the backup is made, exit code 3, and the reason is kept for the screen.
+    writeFileSync(path.join(box, "blocked"), "");
+    const failed = nightly({ BACKUP_COPY_TO: path.join(box, "blocked", "x") });
+    expect(failed.status, failed.stderr).toBe(3);
+    expect(lastRun()).toMatchObject({ error: null, copy: { lastOk: null } });
+    expect(lastRun().copy.error).toBeTruthy();
+    await new Promise((r) => setTimeout(r, 1100));
+
+    // The next night: all three arrive. Of the old copies only the one past 365 days goes, and nothing that is not a backup.
+    mkdirSync(place);
+    const day = (n: number) => `dms-${new Date(Date.now() - n * 86_400_000).toISOString().slice(0, 10).replaceAll("-", "")}-000000.tar.age`;
+    for (const n of [day(370), day(300), "other-file.txt"]) writeFileSync(path.join(place, n), "x");
+    writeFileSync(path.join(backupDir(), "dms-20200101-000000.dump"), "not encrypted: stays here");
+    const ok = nightly({});
+    expect(ok.status, ok.stderr).toBe(0);
+    const here = readdirSync(backupDir()).filter((n) => n.endsWith(".age"));
+    expect(here).toHaveLength(3);
+    expect(readdirSync(place).sort()).toEqual([...here, day(300), "other-file.txt"].sort());
+    expect(lastRun().copy).toMatchObject({ error: null, lastOk: expect.any(String) });
+
+    // A copy that was changed there is reported, not overwritten, and then nothing is removed.
+    const sent = path.join(place, here[0]), size = statSync(sent).size;
+    writeFileSync(sent, Buffer.alloc(size));
+    writeFileSync(path.join(place, day(371)), "x");
+    await new Promise((r) => setTimeout(r, 1100));
+    const changed = nightly({});
+    expect(changed.status).toBe(3);
+    expect(readFileSync(sent).equals(Buffer.alloc(size))).toBe(true);
+    expect(readdirSync(place)).toContain(day(371));
+    expect(lastRun().copy.lastOk).not.toBeNull();
+  }, 90_000);
+
+  it("never sends an unencrypted backup away", async () => {
+    const before = readdirSync(place);
+    const r = nightly({ BACKUP_RECIPIENT: "" });
+    expect(r.status).toBe(1);
+    expect(r.stderr).toContain("only encrypted backups may leave the server");
+    expect(readdirSync(place)).toEqual(before);
+  });
+
+  it("warns on the screen: no backup, older than 26 hours, a failed night, missing files, a copy that is not up to date", async () => {
+    await rm(backupDir(), { recursive: true, force: true });
+    const warnings = async (now?: Date) => (await backupNotices(now)).filter((n) => n.tone === "warning").map((n) => n.text);
+    expect(await warnings()).toEqual(["There is no backup yet."]);
+    expect((await backupNotices()).filter((n) => n.tone === "info")).toHaveLength(2); // no place for copies, not encrypted
+    process.env.BACKUP_RECIPIENT = recipient;
+    const b = await createBackup((await superAdmin()).auth, meta), at = backupTime(b.name)!.getTime(), h = 3600_000;
+    expect(await warnings(new Date(at + 26 * h))).toEqual([]);
+    expect(await warnings(new Date(at + 26 * h + 1000))).toEqual([expect.stringContaining("older than 26 hours")]);
+
+    process.env.BACKUP_COPY_TO = place;
+    const now = new Date(at + h), run = { at: new Date(at).toISOString(), error: null, problems: [] };
+    expect(await warnings(now)).toEqual([expect.stringContaining("not up to date (last one: none)")]);
+    await writeLastRun(backupDir(), { ...run, copy: { error: null, lastOk: new Date(at).toISOString() } });
+    expect(await backupNotices(now)).toEqual([]);
+    await writeLastRun(backupDir(), { ...run, copy: { error: null, lastOk: new Date(at - 26 * h).toISOString() } });
+    expect(await warnings(now)).toHaveLength(1);
+    await writeLastRun(backupDir(), { ...run, copy: { error: "rclone: no route", lastOk: new Date(at).toISOString() } });
+    expect(await warnings(now)).toEqual([expect.stringContaining("rclone: no route")]);
+    await writeLastRun(backupDir(), { ...run, error: "disk full", problems: ["company logo: the file is missing"], copy: { error: null, lastOk: new Date(at).toISOString() } });
+    expect(await warnings(now)).toEqual([expect.stringContaining("disk full"), expect.stringContaining("company logo: the file is missing")]);
+    rmSync(box, { recursive: true });
   });
 });

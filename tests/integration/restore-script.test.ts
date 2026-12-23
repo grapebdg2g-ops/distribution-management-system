@@ -30,7 +30,7 @@ async function sql(connectionString: string, ...statements: string[]) {
 }
 const admin = base.replace(/\/[^/?]+(\?|$)/, "/postgres$1");
 const dump = (file: string) => execFileSync("pg_dump", ["--format=custom", "--no-owner", "--file", file, "--dbname", url], { stdio: "pipe" });
-const restore = (file: string) => spawnSync("bash", ["scripts/restore.sh", file, "--yes"], { env, encoding: "utf8" });
+const restore = (file: string, ...more: string[]) => spawnSync("bash", ["scripts/restore.sh", file, "--yes", ...more], { env, encoding: "utf8" });
 
 describe("restore.sh", () => {
   beforeAll(async () => { await sql(admin, `DROP DATABASE IF EXISTS "${name}"`, `CREATE DATABASE "${name}"`); });
@@ -89,7 +89,7 @@ describe("restore.sh", () => {
     await wipe();
 
     const open = path.join(dir, "open");
-    const repack = (name: string, change: () => void, args: string[] = ["SHA256SUMS", "database.dump", "files"]) => {
+    const repack = (name: string, change: () => void, args: string[] = ["SHA256SUMS", "database.dump", "figures.json", "files"]) => {
       rmSync(open, { recursive: true, force: true }); mkdirSync(open);
       execFileSync("tar", ["-xf", archive, "-C", open]);
       change();
@@ -101,7 +101,7 @@ describe("restore.sh", () => {
       extra: repack("extra.tar", () => writeFileSync(path.join(open, "files", "attachments", "x.pdf"), PDF)),
       fewer: repack("fewer.tar", () => rmSync(path.join(open, "files", file))),
       link: repack("link.tar", () => { rmSync(path.join(open, "files", file)); symlinkSync("/etc/passwd", path.join(open, "files", file)); }),
-      outside: repack("outside.tar", () => writeFileSync(path.join(dir, "evil.pdf"), "x"), ["SHA256SUMS", "database.dump", "files", "../evil.pdf"]),
+      outside: repack("outside.tar", () => writeFileSync(path.join(dir, "evil.pdf"), "x"), ["SHA256SUMS", "database.dump", "figures.json", "files", "../evil.pdf"]),
       garbage: path.join(dir, "garbage.tar"),
     };
     writeFileSync(bad.garbage, "not a tar");
@@ -119,5 +119,48 @@ describe("restore.sh", () => {
     expect(await rows()).toEqual([{ id: "a1" }]);
     expect(readFileSync(path.join(uploads, file)).equals(PDF)).toBe(true);
     expect(readdirSync(uploads).sort()).toEqual(["attachments", "other.txt"]);
+    expect(r.stdout).toMatch(/All 17 key figures are the same[^]*Suppliers +1\n[^]*Attachments +1\n/);
+
+    // An archive of Step 4 has no figures: restored without the comparison. Other figures than the books': an error that names them.
+    const sums = (change: (s: string) => string) => writeFileSync(path.join(open, "SHA256SUMS"), change(readFileSync(path.join(open, "SHA256SUMS"), "utf8")));
+    const older = restore(repack("step4.tar", () => { rmSync(path.join(open, "figures.json")); sums((s) => s.replace(/.*figures\.json\n/, "")); }, ["SHA256SUMS", "database.dump", "files"]));
+    expect([older.status, older.stdout.includes("key figures")], older.stderr).toEqual([0, false]);
+    const wrong = restore(repack("wrong.tar", () => {
+      const f = path.join(open, "figures.json");
+      writeFileSync(f, readFileSync(f, "utf8").replace('"Suppliers": "1"', '"Suppliers": "2"'));
+      sums((s) => s.replace(/.*(  figures\.json)/, `${createHash("sha256").update(readFileSync(f)).digest("hex")}$1`));
+    }));
+    expect(wrong.status).toBe(1);
+    expect(wrong.stderr).toContain("Suppliers: 2 in the backup, 1 now");
+  }, 120_000);
+
+  it("an encrypted archive is restored with its key only; without it, with another one, or damaged, nothing changes", async () => {
+    const [key, other, backups] = [path.join(dir, "a.key"), path.join(dir, "b.key"), path.join(dir, "encrypted")];
+    for (const k of [key, other]) execFileSync("age-keygen", ["-o", k], { stdio: "pipe" });
+    const recipient = execFileSync("age-keygen", ["-y", key], { encoding: "utf8" }).trim();
+    const made = spawnSync("bash", ["scripts/backup.sh"], { env: { ...env, BACKUP_DIR: backups, BACKUP_RECIPIENT: recipient }, encoding: "utf8" });
+    expect(made.status, made.stderr).toBe(0);
+    const archive = path.join(backups, readdirSync(backups).find((n) => n.endsWith(".tar.age"))!);
+    const damaged = path.join(dir, "damaged.tar.age"), bytes = readFileSync(archive);
+    bytes[bytes.length - 100] ^= 1;
+    writeFileSync(damaged, bytes);
+
+    await sql(url, `UPDATE "suppliers" SET "companyName" = 'Changed since'`);
+    const name = async () => (await sql(url, `SELECT "companyName" AS n FROM "suppliers"`))[0].n;
+    for (const [what, r, says] of [["no key", restore(archive), "This backup is encrypted"], ["other key", restore(archive, "--key", other), "could not be opened"],
+      ["damaged", restore(damaged, "--key", key), "could not be opened"]] as const) {
+      expect([what, r.status]).toEqual([what, 1]);
+      expect(r.stderr, what).toContain(says);
+      expect(await name(), what).toBe("Changed since");
+      expect(readdirSync(env.UPLOAD_DIR!).filter((n) => n.startsWith(".")), what).toEqual([]);
+    }
+    const r = restore(archive, "--key", key);
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.stdout).toContain("All 17 key figures are the same");
+    expect(await name()).toBe("Karim");
+
+    // An update runs the seed again; the first administrator's password need not stay in .env for that.
+    const again = spawnSync("npx", ["tsx", "prisma/seed/index.ts"], { env: { ...env, SEED_ADMIN_PASSWORD: "" }, encoding: "utf8" });
+    expect(again.status, again.stderr).toBe(0);
   }, 120_000);
 });

@@ -14,8 +14,6 @@ function dmyToISO(dmy: string) {
 async function main() {
   const url = ownerUrl();
   if (!url) throw new Error("DATABASE_URL is not set");
-  const password = process.env.SEED_ADMIN_PASSWORD;
-  if (!password) throw new Error("SEED_ADMIN_PASSWORD is not set");
   const prisma = new PrismaClient({ adapter: new PrismaPg({ connectionString: url }), omit: LEGACY_OMIT });
   try {
     // The application's write key (approval requests and audit entries need it; see write-key.ts).
@@ -23,7 +21,7 @@ async function main() {
     console.log(`  ✓ database write key ${key}`);
     await runSeed(prisma, {
       adminUsername: process.env.SEED_ADMIN_USERNAME ?? "superadmin",
-      adminPassword: password,
+      adminPassword: process.env.SEED_ADMIN_PASSWORD ?? "", // needed only while there is no Super Admin; runSeed checks it then
       adminFullName: process.env.SEED_ADMIN_FULLNAME ?? "Super Administrator",
       adminEmail: process.env.SEED_ADMIN_EMAIL,
       companyName: process.env.SEED_COMPANY_NAME ?? "My Distribution Company",

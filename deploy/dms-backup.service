@@ -1,0 +1,30 @@
+# One backup now (docs/DEPLOYMENT.md §7): systemctl start dms-backup. Started every night by dms-backup.timer.
+[Unit]
+Description=DMS backup
+After=network-online.target postgresql.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/opt/dms/scripts/backup.sh
+TimeoutStartSec=8h
+Nice=10
+User=dms
+Group=dms
+WorkingDirectory=/opt/dms
+Environment=NODE_ENV=production NEXT_TELEMETRY_DISABLED=1 HOME=/var/lib/dms
+UMask=0077
+# It may write only to its own folders, and sees nothing of the rest of the machine it does not need.
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+CapabilityBoundingSet=
+InaccessiblePaths=-/opt/dms/.env.owner
+ReadWritePaths=/var/lib/dms /var/backups/dms

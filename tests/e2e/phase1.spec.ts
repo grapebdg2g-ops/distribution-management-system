@@ -149,6 +149,9 @@ test.describe.serial("Phase 1 foundation", () => {
     const outcome = page.getByRole("alert").or(page.getByText(/Backup dms-\d{8}-\d{6}\.tar created/)).first();
     await expect(outcome).toBeVisible({ timeout: 90_000 });
     await expect(outcome).toHaveText(/Backup dms-\d{8}-\d{6}\.tar created/);
+    // The warning goes with the new backup; the note stays as long as no key is set.
+    await expect(page.getByText(/There is no backup yet|The last backup is older than 26 hours/)).toHaveCount(0);
+    await expect(page.getByText("Backups are not encrypted")).toBeVisible();
   });
 
   test("logout ends the session", async ({ page }) => {

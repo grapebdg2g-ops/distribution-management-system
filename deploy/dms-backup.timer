@@ -1,0 +1,10 @@
+# Every night at 02:30 in Dhaka. A night when the server was off is made up for at the next start.
+[Unit]
+Description=DMS nightly backup
+
+[Timer]
+OnCalendar=*-*-* 02:30:00 Asia/Dhaka
+Persistent=true
+
+[Install]
+WantedBy=timers.target
