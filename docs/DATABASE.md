@@ -334,12 +334,12 @@ Phase 1–2 (8), Phase 3 (9) and Phase 4 (10). The Phase 4 checks:
 
 Each failure names the records it found. The year-end close check runs all 27 checks and refuses to close while any fails.
 
-### Limits of the database protection (until Phase 6)
+### Limits of the database protection
 The triggers above refuse every ordinary `INSERT`, `UPDATE`, `DELETE`, `TRUNCATE` and `COPY` that would change a posted record, whatever program sends it, and the application's database role cannot switch them off for its session (`session_replication_role` needs a superuser; tested both ways: refused for the normal application role, while CI's superuser test database shows that a superuser can). They are **not tamper-proof**:
 
-- The application connects as the role that **owns** the tables (README: the database is created `OWNER dms`). An owner can `ALTER TABLE … DISABLE TRIGGER`, drop or replace a trigger function, or drop a table. Anyone holding the application's database credentials, or a PostgreSQL superuser, can therefore still change posted data. Phase 6 (deployment) will separate a migration-owner role from a runtime role that has only data privileges.
+- **Closed in Phase 6 Step 1 (OD-42):** the application used to connect as the role that owns the tables. It now has its own role that only reads and writes rows (section 13), so its login can no longer disable a trigger, replace a function or drop a table. The **owner's** login and a PostgreSQL superuser still can: keep `.env.owner` away from the running server.
 - Approval requests and audit entries need the application's write key (migration `…001100`). Without it, plain SQL can neither insert an approval request (pending or decided), nor decide, cancel, change or delete one, nor add an audit entry. With it — that is, for anyone who holds **both** the application server's environment (`DMS_DB_WRITE_KEY`) and the database login — the workflow rules still hold (pending first, a second entitled and active person decides, decided requests never change), but such a person can act in the name of any entitled user, as the application itself does after checking the session. The database checks who decides; it cannot check that that user really pressed the button. Keep the key only in the server's environment, never in the repository, and rotate it if it may have leaked (`.env.example`).
-- The owner role can also replace `dms_app_key_hash()` (registering a key of its own) with DDL, the same class of change as disabling a trigger above; Phase 6's separate roles close this too.
+- The owner's role can also replace `dms_app_key_hash()` (registering a key of its own); the application's role cannot.
 - The key travels to PostgreSQL as a bound parameter, so it does not appear in `pg_stat_activity` or in statement logs; a server configured to log bind parameters (`log_parameter_max_length`, `auto_explain` with parameters) would record it, so do not enable that in production. The web server and the worker at their start, and `db:verify`, warn for each of `log_parameter_max_length` and `log_parameter_max_length_on_error` that is not `0` or cannot be read (P5-Q20). PostgreSQL's own default for the first is `-1`, so **set both once on every production server**, as the PostgreSQL superuser:
 
   ```sql
@@ -392,3 +392,20 @@ Plan: docs/PHASE5_PLAN.md. Forward-only; the 23 Phase 1–4 migrations are uncha
 **Seed (idempotent, additive):** account **6860 SR/DSR Cash Shortage Write-off** (expense, under 6000, system key `SR_SHORTAGE_WRITE_OFF`, B7); if code 6860 is already used by a Settings-created account the seed stops with a message instead of using it. New permission modules `salary` (VIEW, CREATE, POST, APPROVE, EXPORT, PRINT) and `field_collections` (CREATE). A permission key that did not exist before the run is granted once to the existing system roles whose default matrix holds it — `salary:*` to Admin and Accountant, `field_collections:CREATE` to Admin, Accountant and Sales Representative (Super Admin holds everything) — and no other grant is added or removed; a later edit in Settings → Roles is respected.
 
 **Salary masking (Step 6e; S11, P6, Q4; no migration).** Readers without `salary:VIEW` never receive salary identity or document data; the classification is the 6a function `dms_is_salary_entry(entry_id)` (source `SALARY` / `SALARY_PAYMENT`, or a `REVERSAL` of one), applied in the services (`src/server/modules/salary/masking.ts`) before rows reach a page, the API or a CSV. General Ledger and Cashbook: all salary lines of the account on one date become one row `Salary — restricted` with that date's debit and credit totals (no entry number, document, memo, party or employee); running balances, opening, closing and totals equal the unmasked figures. Dashboard recent transactions: salary entries collapsed per date and source. Audit-logs viewer: for salary entities and `JournalEntry` entries of salary journals, record id and before / after read `Salary — restricted` (OD-13); entries are never hidden. Account totals (trial balance, P&L, balance sheet, cash position, cash flow) are unchanged; cash flow shows salary payments as operating "Salaries paid" (OD-11). **Accepted residual risk (Q4):** when an account and date hold a single salary payment, its aggregated row equals that payment; identity and document data stay hidden. Backups contain the whole database, as for every table (not a report). Step 6f (no migration) added an endpoint-walk test: every `GET` API route, called as Manager, Sales Manager and an accounting-only custom role on salary test data, returns no salary identity or document data.
+
+## 13. Database roles and search path (Phase 6 Step 1, OD-42)
+
+Migration `20261223000000_phase6_function_search_path`; rights: `prisma/seed/app-role.ts`, set by `npm run db:grant`.
+
+| Right of the application's role | Tables |
+|---|---|
+| SELECT | All |
+| INSERT | All except `_prisma_migrations` |
+| UPDATE | All except `_prisma_migrations`, `audit_logs`, `journal_entry_lines`, `login_history`, `stock_movements` |
+| DELETE | Only the tables the application deletes from (`DELETE_TABLES`; a test compares the list with the source). The guards still refuse it for posted documents |
+| TRUNCATE, structure, temporary tables, `setval` | None |
+
+- **Fixed search path.** Every function has `SET search_path = public, pg_temp`. Otherwise PostgreSQL looks among the session's temporary tables first, and a temporary table named like a real one could mislead a guard. **A migration that creates or replaces a function must add this line**; `CREATE OR REPLACE` drops the setting. `db:verify` names any function without it.
+- **Backups** are made with the application's role and contain no rights (`--no-privileges`); a restore needs the owner and sets the rights again.
+- **`db:verify`** has one check more (59). It belongs to the installation, not to the books, so the year-end close does not run it.
+- **Remaining limit:** whoever holds the application's login **and** `DMS_DB_WRITE_KEY` can act as an entitled user, as the application does. The workflow rules and the fixed history still bind them.

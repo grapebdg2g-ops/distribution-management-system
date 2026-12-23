@@ -1,6 +1,6 @@
 # Phase 6 — Hardening, attachments and going live: plan
 
-> **Status:** PLAN, 23-12-2026, written at the owner's request ("Plan Phase 6"). **Nothing is built.** Decisions OD-41 – OD-49 (§10) wait for the owner. Branch `phase-6` from `main` @ `fad05b8`.
+> **Status:** OD-41 – OD-49 **accepted as recommended, 23-12-2026 ("Accept OD, start Step 1")**. **Step 1 is built and awaits the owner's review (§13).** Branch `phase-6` from `main` @ `fad05b8`.
 >
 > Tags: **[RECOMMENDED]** = a technical way of carrying out an approved item; **[OD-·]** = needs the owner's decision.
 
@@ -143,6 +143,8 @@ One draft PR for the phase; CI green and the owner's review after every step. Ea
 
 ## 10. Owner decisions
 
+**All accepted as recommended, option (a), on 23-12-2026.** The server (OD-48) and the place for the backup copies (OD-49) are named by the owner before going live.
+
 | # | Question | Options | Recommendation |
 |---|---|---|---|
 | **OD-41** | Scope and order | (a) §9 as it stands. (b) Steps 1, 2, 3, 6 and 7 first, go live, attachments and load test afterwards | **(a)**; (b) if you want to start using the system sooner |
@@ -178,3 +180,30 @@ One draft PR for the phase; CI green and the owner's review after every step. Ea
 5. The speed targets are met, or the owner has decided on each miss.
 6. A restore drill has succeeded with an encrypted copy.
 7. Upgrade from `fad05b8` keeps every row; all tests pass; nothing Critical or High is open.
+
+---
+
+## 13. Implementation record — Step 1 (23-12-2026)
+
+**Built as planned (§3).** Migration `20261223000000_phase6_function_search_path` (44 in all); `prisma/seed/app-role.ts`; `scripts/db-grant.ts`; `scripts/owner-env.mjs`; the new check of `db:verify` (59). Details: docs/DATABASE.md §13; steps for an installation: README, "Two database roles".
+
+**Worth knowing**
+- `DATABASE_OWNER_URL` lives in its own file, `.env.owner`, because the web server reads everything in `.env`.
+- Commands of the owner refuse to run when the two settings name different databases.
+- Also without UPDATE for the application: audit log, journal lines, sign-in history and stock movements. The application never changes these rows.
+- An installation that still has one role keeps working after the update; `db:migrate` and `db:verify` report it.
+- The year-end close does not run the new check: the set-up of the server is not a rule of the books.
+- No accounting rule, permission or row changed. The application needed no change to work with the smaller role.
+
+**Tests**
+- The application now runs with the ordinary role in all integration tests, the browser tests and CI. Tests that damage data on purpose, or prove that a guard refuses, use the owner: the guard is then tested against the stronger role. No test was removed or weakened. The server log of the full run showed no statement refused for lack of rights except the deliberate ones.
+- New: `tests/integration/phase6-database-role.test.ts` (28). It also shows that the temporary-table trick works on a function *without* the fixed path.
+
+| Check | Result |
+|---|---|
+| vitest | **929 / 929** (88 files) |
+| E2E | **92 / 92** |
+| Scale test | **53 / 53**; no slower: posting an invoice with payment takes about 0.08 s |
+| Update of a filled copy from the state of `main` | Every row identical; one-role settings reported; `db:verify` 59 / 59 with two roles |
+| Backup with the application's role, restore with the owner | Every row identical; an older backup that holds rights is restored too; a restore with the application's role is refused and changes nothing |
+| `tsc`, `eslint`, build, migration order, `npm audit` | Clean; 0 vulnerabilities |

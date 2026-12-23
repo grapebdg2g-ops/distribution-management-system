@@ -3,7 +3,7 @@
 Project: Distribution Management System (wholesale + retail, Bangladesh, BDT)
 
 ## Current status
-**Stage:** Phase 4 (Accounting) **completed and merged into `main`** (merge commit `712fded`, 17-12-2026; both CI jobs passed). **Phase 5 (Business operations) completed and merged into `main`** (merge commit `fad05b8`, 23-12-2026; both CI jobs passed); plan: docs/PHASE5_PLAN.md. **Phase 6 (hardening, attachments, going live): plan written, docs/PHASE6_PLAN.md; decisions OD-41 – OD-49 wait for the owner; nothing is built.** Nothing is deployed to production.
+**Stage:** Phase 4 (Accounting) **completed and merged into `main`** (merge commit `712fded`, 17-12-2026; both CI jobs passed). **Phase 5 (Business operations) completed and merged into `main`** (merge commit `fad05b8`, 23-12-2026; both CI jobs passed); plan: docs/PHASE5_PLAN.md. **Phase 6 (hardening, attachments, going live): authorized 23-12-2026, branch `phase-6`, draft PR #5, owner review after every step. Step 1 (database roles) awaits review; docs/PHASE6_PLAN.md.** Nothing is deployed to production.
 
 ## Phases
 | Phase | Scope | Status |
@@ -14,7 +14,7 @@ Project: Distribution Management System (wholesale + retail, Bangladesh, BDT)
 | 3 | Sales & Customers (wholesale/retail, delivery, returns, collections, orders, counts) | ✅ Merged into `main` 16-12-2026 (merge commit `7626619`) |
 | 4 | Accounting (vouchers, expenses/income, statements, opening balances, period lock, year-end close) | ✅ Merged into `main` 17-12-2026 (merge commit `712fded`, PR #3) |
 | 5 | Business operations (SR/DSR, commission, staff & salary, SMS/email, targets, reports & exports) | ✅ Complete, merged 23-12-2026 (`fad05b8`) |
-| 6 | Hardening, attachments, performance, deployment | Plan awaiting owner decisions (docs/PHASE6_PLAN.md) |
+| 6 | Hardening, attachments, performance, deployment | 🔨 In progress on branch `phase-6` (docs/PHASE6_PLAN.md) |
 
 ## Phase 1 — delivered
 
@@ -513,7 +513,7 @@ Branch `phase-4`, PR #3, merged into `main` by merge commit `712fded` (17-12-202
 | Audit log / ledger tampering: row triggers block UPDATE / DELETE, but **TRUNCATE** bypassed them (Medium) | ✅ **fixed**: migration `…000900` refuses TRUNCATE on 23 protected tables; tested |
 | Failed upgrade: a migration that fails part-way stays half-applied; `restore.sh` could not restore over it (Low / operational) | ✅ **fixed**: restore empties the schema inside its single transaction; tested on a broken upgrade |
 | Posted Phase 2 documents (purchase returns, stock adjustments, stock counts; purchases / supplier payments) had no database row guard — plain SQL could change them (Medium, since Phase 2) | ✅ **fixed** (owner's approval of 16-12-2026): migration `…001000_phase4_document_guards`; 24 direct-SQL attack tests (`phase4-document-guards`) |
-| **Database protection is not tamper-proof:** the application's database role owns the tables, so anyone with its credentials (or a superuser) can `ALTER TABLE … DISABLE TRIGGER`; its sessions cannot use `session_replication_role` (tested) (Medium, deployment) | ⚠️ open until Phase 6: separate migration-owner and runtime roles (docs/DATABASE.md §11, "Limits of the database protection") |
+| **Database protection is not tamper-proof:** the application's database role owns the tables, so anyone with its credentials (or a superuser) can `ALTER TABLE … DISABLE TRIGGER`; its sessions cannot use `session_replication_role` (tested) (Medium, deployment) | ✅ closed for the application's login in Phase 6 Step 1 (two roles; docs/PHASE6_PLAN.md §13). Was: open until Phase 6, separate migration-owner and runtime roles (docs/DATABASE.md §11, "Limits of the database protection") |
 | Direct SQL could insert an approval request already APPROVED naming two real users, decide a pending one, or add audit entries (Medium, needs direct database write access) | ✅ **fixed** (owner's approval of 16-12-2026, Phase 4 final review): migration `…001100_phase4_approval_audit_integrity`. Approval and audit writes need the application's write key (the database keeps only its SHA-256); a request starts PENDING; only an active second user with the type's permissions decides (SQL copy of `canDecide`); type / document / reason / payload / requester never change; a decided request never changes; no request is deleted; server timestamps. 17 direct-SQL attack tests (`phase4-approval-integrity`). **Remaining (Medium, deployment):** whoever holds both the server's `DMS_DB_WRITE_KEY` and the database login can act in any entitled user's name; the owner role can replace `dms_app_key_hash()` with DDL — both close with the Phase 6 database roles (docs/DATABASE.md §11) |
 | The write key reaches PostgreSQL as a bound parameter: it is not in `pg_stat_activity` or ordinary statement logs, but a server that logs query parameters (`log_parameter_max_length`, `log_parameter_max_length_on_error`, `auto_explain` with parameters) would write it to the log (Medium, operational) | ⚠️ open: production must keep parameter logging off (docs/DATABASE.md §11) |
 | No CSP / HSTS headers; cookie `secure` only in production (Low) | ⚠️ Phase 6 (HSTS at the reverse proxy) |
@@ -615,6 +615,11 @@ Release checklist item (any future deployment): confirm Steps 6e and 6f are comp
 | Secrets | None in the Step 8 diff (pattern scan); names and numbers in tests are invented |
 | Dependencies | `write-excel-file` 4.1.21, `pdfkit` 0.21.0 (OD-25), exact versions; `npm audit` 0 |
 
+## Phase 6 — in progress (authorized 23-12-2026)
+| Step | Commit | Status |
+|---|---|---|
+| 1 | `bf7e170` | **Done; awaiting owner review.** Separate database roles, fixed search path (docs/PHASE6_PLAN.md §13, docs/DATABASE.md §13) |
+
 ## Decisions log
 | Date | Decision |
 |---|---|
@@ -706,6 +711,7 @@ Release checklist item (any future deployment): confirm Steps 6e and 6f are comp
 | 23-12-2026 | Owner approved OD-40 and marking PR #4 ready for review ("Approve, mark PR ready"). Merge, production deployment and Phase 6 are not authorized |
 | 23-12-2026 | Owner approved the merge of PR #4 ("Merge PR 4"): merge commit `fad05b8`; both CI jobs passed on `main`. No deployment |
 | 23-12-2026 | Phase 6 plan written at the owner's request ("Plan Phase 6"): docs/PHASE6_PLAN.md, decisions OD-41 – OD-49. No code |
+| 23-12-2026 | Owner accepted OD-41 – OD-49 as recommended and authorized Phase 6 Step 1 ("Accept OD, start Step 1"). Built: two database roles, fixed search path (migration `20261223000000`); awaiting review |
 
 ## Known environment notes
 - `prisma migrate dev` names a new migration from the clock. Until 18-12-2026 that sorts before the existing Phase 2 migrations; rename the folder as the *Migration naming rule* says (CI refuses it otherwise).

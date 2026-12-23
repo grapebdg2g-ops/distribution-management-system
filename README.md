@@ -17,7 +17,8 @@ Currency is BDT (৳), dates are DD-MM-YYYY, and the time zone is Asia/Dhaka.
 
 1. **Create the databases** (one for the app and one for automated tests; the test database is wiped by every test run):
    ```sql
-   CREATE ROLE dms LOGIN PASSWORD 'choose-a-strong-password' CREATEDB;
+   CREATE ROLE dms     LOGIN PASSWORD 'choose-a-strong-password' CREATEDB;   -- owns the tables
+   CREATE ROLE dms_app LOGIN PASSWORD 'choose-another-password';             -- the application
    CREATE DATABASE dms_dev  OWNER dms;
    CREATE DATABASE dms_test OWNER dms;
    ```
@@ -27,13 +28,17 @@ Currency is BDT (৳), dates are DD-MM-YYYY, and the time zone is Asia/Dhaka.
    ```bash
    cp .env.example .env
    ```
-   Edit `.env`: set `DATABASE_URL` and `TEST_DATABASE_URL`, then choose `SEED_ADMIN_PASSWORD` (at least 10 characters), `SEED_COMPANY_NAME` and `SEED_FY_START`, and set `DMS_DB_WRITE_KEY` to a new random value (`openssl rand -hex 32`). The database accepts approval requests and audit entries only from the application's transactions, which carry this key; without it the application cannot save anything that is audited.
+   Put the owner's connection in a second file, `.env.owner` (see *Two database roles* below):
+   ```bash
+   echo 'DATABASE_OWNER_URL="postgresql://dms:PASSWORD@localhost:5432/dms_dev"' > .env.owner && chmod 600 .env.owner
+   ```
+   Edit `.env`: set `DATABASE_URL` (role `dms_app`), `TEST_DATABASE_URL` (role `dms`), `TEST_APP_USER` and `TEST_APP_PASSWORD` (role `dms_app`), then choose `SEED_ADMIN_PASSWORD` (at least 10 characters), `SEED_COMPANY_NAME` and `SEED_FY_START`, and set `DMS_DB_WRITE_KEY` to a new random value (`openssl rand -hex 32`). The database accepts approval requests and audit entries only from the application's transactions, which carry this key; without it the application cannot save anything that is audited.
    **Never commit `.env`.** The SMTP credentials also live only in `.env` (SMS is log-only: no SMS provider is approved).
 
 3. **Install, migrate and seed:**
    ```bash
    npm ci
-   npx prisma migrate deploy   # creates tables, constraints and integrity triggers
+   npm run db:migrate          # creates tables, constraints and integrity triggers; gives dms_app its rights
    npm run db:seed             # roles, permissions, chart of accounts, company, financial year, Super Admin; registers DMS_DB_WRITE_KEY
    ```
    The seed is idempotent: running it again changes nothing that already exists. It creates **configuration only**, never sample business data.
@@ -46,6 +51,17 @@ Currency is BDT (৳), dates are DD-MM-YYYY, and the time zone is Asia/Dhaka.
 
    For a production-like local run, use `npm run build && npm start`.
 
+### Two database roles
+
+| Role | Used by | Connection | May |
+|---|---|---|---|
+| Owner (`dms`) | `db:migrate`, `db:seed`, `db:register-write-key`, `db:grant`, `scripts/restore.sh` | `DATABASE_OWNER_URL` in `.env.owner` | Everything on this database |
+| Application (`dms_app`) | Web server, worker, `db:verify`, backups | `DATABASE_URL` in `.env` | Read and write rows, nothing else |
+
+- The application's role cannot switch a guard off, change or empty a table, create temporary tables, or delete from tables that hold history. It can delete only from the tables listed in `prisma/seed/app-role.ts`.
+- On a production server keep `.env.owner` out of reach of the account that runs the web server and the worker (another system user, mode 600), or put it there only for an update.
+- `npm run db:grant` sets the rights again. `db:migrate` and `restore.sh` run it themselves; after a plain `npx prisma migrate deploy` run it by hand.
+
 ### Updating an existing installation
 
 After pulling a new phase, apply its migrations and run the seed again. The seed is idempotent: it only adds what is missing, such as the main warehouse and the standard units that came with Phase 2. From Phase 4 on, set `DMS_DB_WRITE_KEY` in `.env` first (`openssl rand -hex 32`); the seed registers it. Start the application only after these steps.
@@ -56,6 +72,15 @@ npm run db:migrate
 npm run db:seed
 npm run db:verify
 ```
+
+**From Phase 5 to Phase 6: the second database role.** Your present role stays the owner; the application gets a new one.
+
+1. Stop the application and the worker. Run `scripts/backup.sh` and copy the file to another disk.
+2. As the PostgreSQL superuser: `CREATE ROLE dms_app LOGIN PASSWORD '…';` (a new password).
+3. Move the present value of `DATABASE_URL` to `DATABASE_OWNER_URL` in `.env.owner`. In `.env`, set `DATABASE_URL` to the same database with the role `dms_app`.
+4. Run the four commands above and `npm run build`, then start the server and the worker.
+
+If step 2 or 3 is forgotten, `db:migrate` applies the migrations and then stops with a message that says so. No data is changed by this update.
 
 **From Phase 4 to Phase 5** (tested on a filled Phase 4 database, docs/PHASE5_STEP10_PLAN.md §10):
 
@@ -145,7 +170,8 @@ Run it as a second, always-on process next to `npm start` (for example a second 
 | `npm run typecheck` / `lint` | TypeScript and ESLint (including the rule that only the posting engine writes ledgers) |
 | `npm run test` / `test:unit` / `test:integration` / `test:e2e` | Automated tests |
 | `npm run test:scale` | Reports on two years of synthetic data: totals against the ledger, and speed (about 20 minutes; wipes `TEST_DATABASE_URL`) |
-| `npm run db:migrate` | Apply pending migrations (`prisma migrate deploy`) |
+| `npm run db:migrate` | Apply pending migrations, then `db:grant` |
+| `npm run db:grant` | Give the application's database role exactly its rights (repeatable) |
 | `npm run db:seed` | Seed configuration (idempotent) |
 | `npm run db:verify` | Ledger integrity check |
 | `npm run db:register-write-key` | Record `DMS_DB_WRITE_KEY` in the database (the seed does it too); to rotate, put the old key in `DMS_DB_WRITE_KEY_PREVIOUS` |
@@ -160,7 +186,8 @@ Run it as a second, always-on process next to `npm start` (for example a second 
 - Use a strong, unique database password and do not expose PostgreSQL to the internet.
 - Keep `DMS_DB_WRITE_KEY` only in the server's environment, separate from anyone who has database access; rotate it if it may have leaked.
 - Run the worker as its own always-on process, and restart it together with the server after an update or a change in `.env`.
-- Still open until Phase 6: separate database roles, CSP and HSTS headers. The full list of known limits: docs/PHASE5_STEP10_PLAN.md §11.4.
+- Run the server and the worker with the application's role only (*Two database roles*); `npm run db:verify` fails when `DATABASE_URL` is the owner.
+- Still open: CSP and HSTS headers (Phase 6 Step 3). The full list of known limits: docs/PHASE5_STEP10_PLAN.md §11.4.
 - Keep `.env`, `storage/` and `backups/` out of version control and readable only by the app user.
 - Posted financial records cannot be edited or deleted, even directly in SQL: database triggers refuse it. Corrections are made by reversal entries.
 
