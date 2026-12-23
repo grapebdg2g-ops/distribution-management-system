@@ -220,7 +220,7 @@ Rules:
 | Data scoping | Sales Representatives see only their assigned customers / own sales (row-level filter in queries). |
 | CSRF | SameSite=Lax cookie + check `Origin`/`Host` on all state-changing requests + double-submit CSRF token header for non-GET. |
 | Input validation | Zod on every request body/query; Prisma parameterised queries; raw SQL only through tagged templates. File uploads: type allow-list, size limit, random file names, stored outside `public/`, served via authorised route. |
-| XSS / headers | React escaping; CSP, `X-Frame-Options: DENY`, `Referrer-Policy`, security headers in `next.config.ts`; HSTS at the HTTPS reverse proxy. Message templates rendered with escaping. |
+| XSS / headers | React escaping; Content-Security-Policy with a new nonce per page answer and HSTS (`src/proxy.ts`, `src/server/http/security-headers.ts`); `X-Frame-Options: DENY`, `Referrer-Policy` and others in `next.config.ts`. Message templates rendered with escaping. |
 | Financial integrity | DB transactions; `SELECT … FOR UPDATE` on inventory & sequences; idempotency keys; immutability triggers on posted ledgers; balanced-entry trigger; closed-FY lock. |
 | Audit | `audit_logs` for create/update/post/reverse/approve/settings/permission changes with before/after JSON, user, IP, request id. Audit table is insert-only (trigger). |
 | Secrets | `.env` only (`DATABASE_URL`, `SESSION_SECRET`, `SMS_*`, `SMTP_*`). `.env.example` committed without values. Never logged. |

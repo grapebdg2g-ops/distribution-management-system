@@ -3,7 +3,7 @@
 Project: Distribution Management System (wholesale + retail, Bangladesh, BDT)
 
 ## Current status
-**Stage:** Phase 4 (Accounting) **completed and merged into `main`** (merge commit `712fded`, 17-12-2026; both CI jobs passed). **Phase 5 (Business operations) completed and merged into `main`** (merge commit `fad05b8`, 23-12-2026; both CI jobs passed); plan: docs/PHASE5_PLAN.md. **Phase 6 (hardening, attachments, going live): authorized 23-12-2026, branch `phase-6`, draft PR #5, owner review after every step. Steps 1 (database roles) and 2 (linked reversals) approved; Step 2a (mirror rule) awaits review; docs/PHASE6_PLAN.md.** Nothing is deployed to production.
+**Stage:** Phase 4 (Accounting) **completed and merged into `main`** (merge commit `712fded`, 17-12-2026; both CI jobs passed). **Phase 5 (Business operations) completed and merged into `main`** (merge commit `fad05b8`, 23-12-2026; both CI jobs passed); plan: docs/PHASE5_PLAN.md. **Phase 6 (hardening, attachments, going live): authorized 23-12-2026, branch `phase-6`, draft PR #5, owner review after every step. Steps 1 (database roles) and 2 (linked reversals) approved; Step 2a (mirror rule) approved; Step 3 (browser protection) awaits review; docs/PHASE6_PLAN.md.** Nothing is deployed to production.
 
 ## Phases
 | Phase | Scope | Status |
@@ -19,7 +19,7 @@ Project: Distribution Management System (wholesale + retail, Bangladesh, BDT)
 ## Phase 1 — delivered
 
 ### Project & database
-- Next.js 16.5.1 (App Router), React 19.3, TypeScript 5.9 (strict), Tailwind 4.3, Lucide, Recharts 3.11. Dependency versions are pinned exactly.
+- Next.js 16.5.3 (App Router), React 19.3, TypeScript 5.9 (strict), Tailwind 4.3, Lucide, Recharts 3.11. Dependency versions are pinned exactly.
 - PostgreSQL 16, Prisma 7.10.1 (`prisma-client` generator, `@prisma/adapter-pg`). The schema has **63 tables** (complete for all phases, so later phases add no breaking redesign).
 - Migrations:
   - `…_init`: tables, enums, foreign keys, indexes.
@@ -397,7 +397,7 @@ Unit tests: `tests/unit/migration-order.test.ts`.
 - ~~Physical stock count sheets~~, ~~low-stock notifications~~, ~~customer screens~~, ~~credit-override approvals~~: done in Phase 3.
 - ~~Approval screens for reversals and journal vouchers~~: done in Phase 4 (Accounting → Approvals).
 - A Sales Representative's dashboard limited to their own customers: delivered in Phase 5 Step 2 for logins linked to an SR/DSR record.
-- Content-Security-Policy with nonces and HSTS: Phase 6 (HSTS belongs on the HTTPS reverse proxy).
+- ~~Content-Security-Policy with nonces and HSTS~~: Phase 6 Step 3 (docs/PHASE6_PLAN.md §16).
 - Dark mode: not planned unless requested.
 - Back-dated stock documents are refused (Option A). Exact restating of old costs (Option B) is not planned unless needed. Closed-period protection: done in Phase 4 (period lock, enforced by the database on every posting path).
 - Movements posted before 15-12-2026 may already be out of date order (back-dated with the old Admin approval); the rule applies to new documents.
@@ -620,7 +620,8 @@ Release checklist item (any future deployment): confirm Steps 6e and 6f are comp
 |---|---|---|
 | 1 | `bf7e170` | **Approved 23-12-2026.** Separate database roles, fixed search path (docs/PHASE6_PLAN.md §13, docs/DATABASE.md §13); test for CI corrected in `a91d496` |
 | 2 | `2c5a395` | **Approved 23-12-2026.** No unlinked reversals, migration `20261224000000` (docs/PHASE6_PLAN.md §14, docs/DATABASE.md §14) |
-| 2a | `e1d7d29` | **Done; awaiting owner review.** OD-50 (a): a reversal is the exact opposite of its original, migration `20261225000000` (docs/PHASE6_PLAN.md §15) |
+| 2a | `e1d7d29` | **Approved 23-12-2026.** OD-50 (a): a reversal is the exact opposite of its original, migration `20261225000000` (docs/PHASE6_PLAN.md §15) |
+| 3 | `ce683d3` | **Done; awaiting owner review.** Content-Security-Policy, HSTS, Next.js 16.5.3; no migration (docs/PHASE6_PLAN.md §16) |
 
 ## Decisions log
 | Date | Decision |
@@ -715,7 +716,8 @@ Release checklist item (any future deployment): confirm Steps 6e and 6f are comp
 | 23-12-2026 | Phase 6 plan written at the owner's request ("Plan Phase 6"): docs/PHASE6_PLAN.md, decisions OD-41 – OD-49. No code |
 | 23-12-2026 | Owner accepted OD-41 – OD-49 as recommended and authorized Phase 6 Step 1 ("Accept OD, start Step 1"). Built: two database roles, fixed search path (migration `20261223000000`); awaiting review |
 | 23-12-2026 | Owner approved Phase 6 Step 1 and authorized Step 2 ("Approve, start Step 2"). Built: migration `20261224000000_phase6_linked_reversals`; awaiting review, with OD-50 (lines of a reversal) |
-| 23-12-2026 | Owner approved Phase 6 Step 2 and accepted OD-50 (a) ("Approve, start Step 2a"). Built: migration `20261225000000_phase6_mirror_reversals`; awaiting review |
+| 23-12-2026 | Owner approved Phase 6 Step 2 and accepted OD-50 (a) ("Approve, start Step 2a"). Built: migration `20261225000000_phase6_mirror_reversals` |
+| 23-12-2026 | Owner approved Phase 6 Step 2a and authorized Step 3 ("Approve, start Step 3"). Built: Content-Security-Policy, HSTS (one day to begin with), Next.js 16.5.3; no migration; awaiting review |
 
 ## Known environment notes
 - `prisma migrate dev` names a new migration from the clock. Until 18-12-2026 that sorts before the existing Phase 2 migrations; rename the folder as the *Migration naming rule* says (CI refuses it otherwise).

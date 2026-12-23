@@ -1,6 +1,6 @@
 # Phase 6 — Hardening, attachments and going live: plan
 
-> **Status:** OD-41 – OD-49 accepted as recommended (23-12-2026). **Steps 1 (§13) and 2 (§14) approved 23-12-2026; OD-50 accepted as (a). Step 2a is built and awaits the owner's review (§15).** Branch `phase-6` from `main` @ `fad05b8`.
+> **Status:** OD-41 – OD-49 accepted as recommended (23-12-2026). **Steps 1 (§13), 2 (§14) and 2a (§15) approved 23-12-2026; OD-50 accepted as (a). Step 3 is built and awaits the owner's review (§16).** Branch `phase-6` from `main` @ `fad05b8`.
 >
 > Tags: **[RECOMMENDED]** = a technical way of carrying out an approved item; **[OD-·]** = needs the owner's decision.
 
@@ -278,3 +278,45 @@ Migration `20261225000000_phase6_mirror_reversals` (46 in all); one more check i
 | Update of a filled copy | Every row identical; `db:verify` 61 / 61 |
 | Update of a copy with a wrong reversal (another amount) | Stops, names the entry; rows and functions unchanged |
 | `tsc`, `eslint`, build, migration order, `npm audit` | Clean; 0 vulnerabilities |
+
+---
+
+## 16. Implementation record — Step 3 (23-12-2026)
+
+No migration, no new permission, no changed business rule.
+
+**Content-Security-Policy** (`src/server/http/security-headers.ts`, sent by `src/proxy.ts`). Every page answer, also sign-in, "not found" and redirects, carries a policy with a new random value of 144 bits:
+- scripts: only those marked with that value, and what they load; no inline script, no event handler in the HTML, no `eval`;
+- everything else only from the application itself; no frames, neither in the application nor around it; forms only to the application;
+- style *attributes* are allowed, nothing else inline (OD-44 (a)).
+
+Answers of the API are data, pictures and files. Opened on their own they may load and run nothing (`next.config.ts`).
+
+**HSTS.** In production every page answer says `max-age=86400` (one day). `HSTS_MAX_AGE` in `.env` raises it to one year (`31536000`) after the first weeks; a value that is not a number keeps one day. It covers this host name only, not its subdomains. Browsers ignore it on plain HTTP, so `http://localhost` keeps working. The proxy in front must not send a second one.
+
+**Next.js** 16.5.1 → 16.5.3 with `eslint-config-next`; no other package changed its version by hand.
+
+**What had to change for it**
+- The style blocks of the four print pages moved to `globals.css` as named pages (`@page`), chosen by a class. The browser would have refused them whenever a print page was opened by a link. The paper is the same as before: compared in the PDF the browser makes, for all kinds.
+- Every page is now made per request. Only Next.js's own "not found" page was built in advance, and such a page cannot carry the value.
+- A page of our own for a failure of the page frame itself (`src/app/global-error.tsx`), instead of the built-in one.
+- The checking library Zod tries at start whether `eval` is allowed. The policy refused it, harmlessly. It is now told not to try (`src/instrumentation-client.ts`), so that a blocked `eval` always means something.
+
+**Worth knowing**
+- `next dev` needs `eval`, inline styles and a web socket for its own tools; they are allowed only there.
+- A script or style from another site, a chart service or a web font will not load. That is the purpose; adding one means changing the policy.
+
+**Tests**
+
+| Check | Result |
+|---|---|
+| **Every** browser test now also fails if the policy blocks anything on any page it opens, in any window (`tests/e2e/test.ts`) | Nothing blocked. This is how the `eval` of Zod was found |
+| New: `tests/e2e/phase6-browser-protection.spec.ts` (6) | All pass: every page file opened with a real record, every report and statement, edit pages on real drafts; chart, progress bar, indents; paper of a print page opened by a link; headers; a visitor's own policy header is ignored |
+| Attack: a page with foreign HTML in it (inline script, guessed value, event handler, `javascript:` link, script, picture and frame from another site, style block) | Nothing ran; a real server standing in for the other site received no request |
+| New: `tests/unit/security-headers.test.ts` (4) | All pass |
+| vitest | **966 / 966** (91 files) |
+| E2E | **98 / 98** |
+| `next dev` with the policy, and `HSTS_MAX_AGE` read at start | Both checked by hand: sign-in and dashboard work without a message; one year is sent when set |
+| `tsc`, `eslint`, build, migration order, `npm audit` | Clean; 0 vulnerabilities |
+
+The scale test belongs to steps 1, 2, 5 and 7; it was not run here (no change in the database or in a query).
